@@ -9879,9 +9879,11 @@ impl Host {
         }
         keep_small(number, (lease, list), Vec::new());
         self.card_sent(crate::queues::GRAPHICS);
-        // Until this submission has finished (it is counted started).
-        for buffer in buffers {
-            retire(buffer);
+        // All of these uploads belong to this list. Retire their COM handles
+        // as one group after the submission, instead of registering one
+        // retirement per upload.
+        if !buffers.is_empty() {
+            retire(buffers);
         }
         drop(seen);
         drop(ops);
@@ -17981,6 +17983,28 @@ mod execute_own_retirement_tests {
         assert!(panicked.is_err());
         assert_eq!(SUBMIT_WINDOW.lock().unwrap().active.len(), 0);
         assert!(unwound.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn one_retirement_holds_every_upload_in_a_submission_group() {
+        let _state = StateGuard::enter(40, 40);
+        let first = Arc::new(AtomicBool::new(false));
+        let second = Arc::new(AtomicBool::new(false));
+        let guard = enter_submit_guard();
+
+        retire(vec![FlagOnDrop(first.clone()), FlagOnDrop(second.clone())]);
+        assert!(!first.load(Ordering::SeqCst));
+        assert!(!second.load(Ordering::SeqCst));
+
+        assert_eq!(guard.advance_started(), 41);
+        bury(40);
+        assert!(!first.load(Ordering::SeqCst));
+        assert!(!second.load(Ordering::SeqCst));
+
+        FINISHED.store(41, Ordering::SeqCst);
+        bury(41);
+        assert!(first.load(Ordering::SeqCst));
+        assert!(second.load(Ordering::SeqCst));
     }
 
     #[test]

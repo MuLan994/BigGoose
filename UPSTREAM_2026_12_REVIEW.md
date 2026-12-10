@@ -72,3 +72,11 @@
 本轮只改 PE 解析器：`cargo test -p larp-pe` 的 11 项测试和 `cargo build --release -p fusion-runtime` 通过。没有在游戏中或 AMD/NVIDIA 多显卡上验证 GPU 热路径，也没有把上游的性能数字当作 BigGoose 的收益。以上源码修复尚未进入已发布的 BigGoose 1.0 ZIP。
 
 来源：<https://github.com/larpcity/larp/commit/2533ecb4>、<https://github.com/larpcity/larp/commit/0605797f>、<https://github.com/larpcity/larp/commit/cdaa2a70>、<https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1>、<https://github.com/ByBogdy/victory-bogdy/releases/tag/v1.8.0>、<https://github.com/Androtim/MiniXS/releases/tag/v2.1.1>。
+
+### 本轮 BigGoose 提交路径优化
+
+对照 LarpCity 的 mip 上传缓冲回收改动后，检查 BigGoose `Host::mips_send`：同一条 GPU 列表使用的每个上传缓冲都调用一次 `retire`，而这些缓冲都只需保持到同一次提交完成。现把本列表的缓冲作为一个 `Vec` 登记一次，保留原有的回收门、完成序号和释放时机；有 N 个上传操作时，登记次数从 N 次变成 1 次。重复的 COM 引用仍由原 `Vec` 持有和释放，没有新建资源缓存或显存预算策略。
+
+槽位查询与描述符重建之间存在状态依赖：前一次重建可能改变后一次查询结果，因此本轮保留逐次查询。没有移植上游的槽位批量快照实现，也没有把登记次数的减少写成已测得的 FPS 收益。
+
+验证：新增分组回收在提交完成前不得释放任一成员的测试；`execute_own_retirement_tests` 共 12 项通过，`cargo build --release -p fusion-runtime` 通过。游戏内 p95/p99 帧时间和 AMD/NVIDIA 长时间运行仍待验证。本节源码改动未包含在已发布的 BigGoose 1.0 ZIP。
