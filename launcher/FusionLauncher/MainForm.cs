@@ -466,7 +466,7 @@ internal sealed class MainForm : Form
         {
             ("sprint", "跳跃 / 确认", "对应手柄 A 键"),
             ("jump", "近战", "对应手柄 X 键"),
-            ("reload", "下蹲 / 返回", "对应手柄 B 键"),
+            ("reload", "下蹲 / 返回", "车内左 Ctrl 返回/收手机；右 Ctrl 后仰"),
             ("enter_vehicle", "进入 / 离开载具", "对应手柄 Y 键"),
             ("interact", "互动", "按当前预设映射"),
             ("weapon_wheel", "武器轮盘", "按当前预设映射"),

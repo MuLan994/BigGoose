@@ -121,6 +121,7 @@ internal static class LauncherLocale
         ["近战"] = "Melee",
         ["默认 Space；对应手柄 X 键"] = "Default Space; gamepad X",
         ["下蹲 / 返回"] = "Crouch / Back",
+        ["车内左 Ctrl 返回/收手机；右 Ctrl 后仰"] = "In vehicle: Left Ctrl back/phone; Right Ctrl lean back",
         ["默认 R；对应手柄 B 键"] = "Default R; gamepad B",
         ["进入 / 离开载具"] = "Enter / Leave vehicle",
         ["默认 F；对应手柄 Y 键"] = "Default F; gamepad Y",

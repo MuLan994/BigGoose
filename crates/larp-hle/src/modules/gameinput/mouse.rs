@@ -3043,24 +3043,33 @@ fn eval_buttons(
 ) -> u32 {
     // Horn / radio / headlights keys act only at the wheel; their on-foot action stays on foot.
     let in_vehicle = driving;
-    // At the wheel Shift / Ctrl lean, and the configurable handbrake key (default
+    // At the wheel Shift / right Ctrl lean, and the configurable handbrake key (default
     // Space) acts as Xbox A handbrake instead of its on-foot binding — yielding
     // back to its on-foot binding (Xbox X) in Cinematic Camera so holding Space
     // enables/disables Auto Drive as prompted on screen.
     let lean_key = |vk: u8| matches!(vk, 0x10 | 0x11 | 0xA0..=0xA3);
+    let left_ctrl_held = key_held(keys, 0xA2) || keys.iter().any(|k| k.virtual_key == 0x11);
     let handbrake_active = driving && !cinematic && cfg.handbrake_vk != 0;
     let mut buttons = cfg
         .buttons
         .iter()
-        .filter(|&&(vk, _)| {
-            !(driving && lean_key(vk))
+        .filter(|&&(vk, bit)| {
+            // Left Ctrl must still emit B for vehicle prompts and the phone.
+            // Right Ctrl remains the backward lean key; do not emit B with it.
+            (!driving
+                || !lean_key(vk)
+                || (bit == B && matches!(vk, 0x11 | 0xA2) && left_ctrl_held))
                 && !(handbrake_active && vk == cfg.handbrake_vk)
                 // Horn / radio keys do that, not their on-foot action, at the wheel.
                 && !(in_vehicle
                     && (cfg.horn_vks.contains(&vk)
                         || cfg.radio_vks.contains(&vk)
                         || cfg.headlights_vks.contains(&vk)))
-                && bound_vk_held(keys, mb, vk)
+                && (if driving && bit == B && matches!(vk, 0x11 | 0xA2) {
+                    left_ctrl_held
+                } else {
+                    bound_vk_held(keys, mb, vk)
+                })
         })
         .fold(0u32, |all, &(_, bit)| all | bit);
     if in_vehicle {
@@ -3134,7 +3143,7 @@ fn apply_driving_overrides(
             0.0
         }
     };
-    // Move up / down are gas / brake, Shift / Ctrl lean, and the handbrake key
+    // Move up / down are gas / brake, Shift / right Ctrl lean, and the handbrake key
     // sends A (in `eval_buttons`). In normal driving, LMB fires RB without RMB
     // strobing the LB wheel; in Cinematic Camera, RMB / LMB stay LT / RT so
     // `SPEED 1 / 2 / 3 [RMB] [LMB]` prompts work directly alongside W / S.
@@ -3148,7 +3157,7 @@ fn apply_driving_overrides(
             *buttons |= RIGHT_SHOULDER;
         }
     }
-    *left_y = on(0x10) - on(0x11);
+    *left_y = on(0x10) - on(0xA3);
 }
 
 /// The game's stick dead zone, cleared radially for the puzzle drag (as the
@@ -4281,6 +4290,30 @@ mod tests {
             0,
             "Space must not also trigger on-foot X binding"
         );
+    }
+
+    #[test]
+    fn vehicle_left_ctrl_returns_while_right_ctrl_only_leans() {
+        let cfg = build_bindings(&parse_ini_text("reload = CTRL\ncancel = BACKSPACE"));
+        for key in [0xA2, 0x11] {
+            let keys = [ks(key)];
+            assert_ne!(eval_buttons(&cfg, &keys, 0, true, false, false) & B, 0);
+            let (mut buttons, mut lt, mut rt, mut ly) = (0, 0.0, 0.0, 0.0);
+            apply_driving_overrides(
+                &cfg, &keys, 0, false, false,
+                &mut buttons, &mut lt, &mut rt, &mut ly,
+            );
+            assert_eq!(ly, 0.0, "vehicle return must not also lean");
+        }
+        let right_ctrl = [ks(0xA3)];
+        assert_eq!(eval_buttons(&cfg, &right_ctrl, 0, true, false, false) & B, 0);
+        let (mut buttons, mut lt, mut rt, mut ly) = (0, 0.0, 0.0, 0.0);
+        apply_driving_overrides(
+            &cfg, &right_ctrl, 0, false, false,
+            &mut buttons, &mut lt, &mut rt, &mut ly,
+        );
+        assert_eq!(ly, -1.0);
+        assert_ne!(eval_buttons(&cfg, &[ks(0x08)], 0, true, false, false) & B, 0);
     }
 
     #[test]
