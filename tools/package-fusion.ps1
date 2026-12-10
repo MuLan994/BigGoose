@@ -269,6 +269,7 @@ $hashes = Get-ChildItem -LiteralPath $fullDestination -Recurse -File | ForEach-O
     [pscustomobject]@{ path = Get-RelPath $fullDestination $_.FullName; sha256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant() }
 }
 $manifest = [ordered]@{
+    version = (Get-Item -LiteralPath $launcherExe).VersionInfo.ProductVersion
     baseCommit = (git -C $root rev-parse HEAD).Trim()
     workingTreeDirty = [bool]@(git -C $root status --porcelain).Count
     packagedAt = (Get-Date).ToUniversalTime().ToString('o')

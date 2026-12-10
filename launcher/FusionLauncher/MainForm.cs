@@ -145,7 +145,7 @@ internal sealed class MainForm : Form
         settings = LauncherSettings.Load(settingsPath);
         LauncherLocale.Use(settings.UiLanguage);
         launchButton.Text = LauncherLocale.T("启动游戏");
-        Text = "BigGoose";
+        Text = $"BigGoose {Application.ProductVersion}";
         ClientSize = new Size(1220, 820);
         MinimumSize = new Size(1020, 720);
         StartPosition = FormStartPosition.CenterScreen;
@@ -286,7 +286,7 @@ internal sealed class MainForm : Form
             Padding = new Padding(14, 21, 14, 12),
             Margin = new Padding(0, 0, 16, 0)
         };
-        var brand = new BrandMark { Size = new Size(194, 52), Margin = new Padding(0, 0, 0, 8) };
+        var brand = new BrandMark { Size = new Size(194, 52), Margin = new Padding(0, 0, 0, 8), SubText = $"FUSION CONTROL · {Application.ProductVersion}" };
         navigation.Controls.Add(brand);
         var navShell = new SoftPanel { Dock = DockStyle.Fill, BackColor = LauncherTheme.Sidebar, Margin = new Padding(0, 0, 16, 0), CornerRadius = 15 };
         navigation.Margin = Padding.Empty;

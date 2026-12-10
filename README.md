@@ -1,19 +1,98 @@
 # BigGoose
 
-BigGoose 是面向 GTA VI PC 移植版的 Windows 启动器与独立融合运行核心。它把画面、输入、帧生成和故障排查设置集中在外部界面，支持简体中文和英语。项目基于开源 LARP 系列的设计与代码继续开发；保留上游版权与许可声明。**发行包不包含游戏文件，使用时需要自行选择已有的游戏目录。**
+**简体中文** · [English](README.en.md)
 
-## 下载与使用
+BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-从 [Releases](https://github.com/MuLan994/BigGoose/releases) 下载完整 ZIP，解压到可写目录，运行根目录的 `BigGoose.exe`。在首页选择游戏目录，检查游戏文件，再按需应用推荐设置和启动游戏。不要直接在 ZIP 内运行。启动器目录保存管线缓存；存档等用户数据保存在 Windows 用户目录。
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.0) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+>
+> 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
-发行包带有 DLSS、FSR、XeSS，以及 Streamline、DittoSR 和可选 SDL3 组件。文件存在不代表显卡或驱动一定能启用对应功能；运行状态以游戏日志为准。`manifest.json` 列出打包文件的 SHA-256，可在启动器“故障排查”页校验。遇到设备移除时，先关闭帧生成在相同场景复测，保存两次运行日志。
+## 文档导航
 
-## 构建
+| 需要什么 | 查看 |
+| --- | --- |
+| 安装、更新与校验 | [五步启动](#五步启动)、[更新与数据位置](#更新与数据位置) |
+| 画面、按键、存档和高级设置 | [功能一览](#功能一览)、[启动器详细说明](launcher/README.md) |
+| 闪退、黑屏、组件提示 | [快速排查](#快速排查)、[提交问题](#提交问题) |
+| 开发与上游取舍 | [构建](#从源码构建)、[环境变量](docs/environment-variables.md)、[四库复查](UPSTREAM_2026_12_REVIEW.md) |
 
-需要 Windows、Rust 工具链、.NET 9 SDK、PowerShell 7，以及打包脚本所需的官方组件归档。先运行 `cargo build --release -p fusion-runtime`，再运行 `pwsh -NoProfile -File tools/test-launcher.ps1`；测试脚本会构建启动器、生成完整发行目录并校验组件与文件哈希。组件来源和版本固定在 `tools/package-fusion.ps1`，首次打包可能需要联网。更多设置说明见 [启动器文档](launcher/README.md)。
+## 下载与要求
 
-## 项目状态与来源
+当前公开版本是 **[v1.0 预发布](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**。下载完整的 `BigGoose-v1.0-windows-x64.zip`（约 174 MB），无需叠加 LARP 或其他启动器。ZIP 的 SHA-256 请以发行页为准。
 
-此版通过了自动测试、Release 构建和发行包校验。GPU 帧生成与长期稳定性仍取决于显卡、驱动和游戏场景，尚不能以自动测试代替多硬件实机验证。已知取舍见 [上游对比记录](UPSTREAM_2026_12_REVIEW.md)。
+需要 Windows 10 1909 或更新版本、Windows 11（x64），以及支持核心所需 D3D12 能力的显卡。启动器可检查 DXR、SV_Barycentrics 和 Mesh Shader；缺少必要硬件能力不能靠调低画质补齐。普通用户只需运行随包 `BigGoose.exe`，**无需安装 Rust、.NET SDK 或 PowerShell 7**。实际运行取决于 GPU、驱动和游戏场景。
 
-核心沿用并改造了 [LarpCity](https://github.com/larpcity/larp) 等开源实现；上游原说明保存在 [文档归档](docs/UPSTREAM_LARPCITY_README.md)。[larp-amd](https://github.com/iceboerg00/larp-amd)、[Victory Bogdy](https://github.com/ByBogdy/victory-bogdy) 与 [MiniXS](https://github.com/Androtim/MiniXS) 的相关设计和修复已逐项对照，实际移植范围记录在上游对比文档。项目源码按 [GPL-3.0](LICENSE) 发布；发行包内附带第三方组件各自的许可证与声明。
+## 五步启动
+
+1. 下载完整 ZIP，解压到**可写**目录。不要在压缩包预览窗口里直接运行，也不要只拷贝 EXE。
+2. 双击根目录 `BigGoose.exe`。首次打开会检测硬件和现有缓存；发现旧 LARP 缓存时，会显示来源并等待确认后复制。
+3. 在“首页 · 启动”选择自己的游戏目录，应包含 `game_scarlett_master.exe`。点击“检测游戏文件”查看缺失或空文件。
+4. 查看推荐设置并按需应用，在“画面与性能”确认超分和帧生成。选项修改后自动保存。首次启动或驱动变更后，管线准备可能需要一段时间。
+5. 点击“启动游戏”。核心控制台在后台运行，启动器隐藏；游戏退出后重新显示启动器。游戏内 F10 设置已停用，改动设置后请重启游戏。
+
+游戏布局清单没有文件哈希。文件检查只能验证列出的路径存在且非空，**不能证明文件内容完全正确**；BigGoose 不会下载或补齐游戏文件。
+
+## 功能一览
+
+| 功能 | 当前能力 | 边界 |
+| --- | --- | --- |
+| 外部界面 | 简体中文、英语或跟随系统；左侧导航；设置选中即保存 | 切换语言会重新打开启动器 |
+| 推荐配置 | 根据显存、内存、处理器线程、屏幕和本包组件选择 Series 档位、分辨率、原生帧率、纹理、流预算、超分与帧生成 | 推荐是起点，不保证每台机器的帧时或稳定性 |
+| 超分与帧生成 | 随包 DLSS、FSR、XeSS 相关组件；FSR FG 请求 2x，MVFG 最高请求 6x，XeSS FG 最高请求 4x；DLSS FG 可选 NGX 或 Streamline 路径 | 请求倍率不等于实测倍率；DittoSR 0.7.1 在本包仅用于超分 |
+| 输入 | 可直接设 W/A/S/D 和常用动作键；高级 `controls.ini`；可选 SDL3 手柄后端 | SDL3 默认关闭，键鼠、XInput 和原生 PlayStation HID 不依赖它 |
+| 迁移 | 可导入旧 LARP 管线缓存及存档；自动检测旧 BigGoose 缓存 | 旧 LARP 缓存在用户确认后复制；普通管线导入不自动备份 |
+| 诊断 | 游戏文件检查、包哈希校验、日志打包、GPU 能力检查、DRED、NVIDIA 着色器堆工具 | 退出码只能给出线索，不能单独证明根因 |
+| 可选工具 | 内建 WorldSmith 核心，工具页显式开启 | 默认关闭，仅面向单人游戏；部分依赖静态目录的菜单可能为空 |
+
+NVIDIA DLSS **超分**与 DLSS **帧生成**是两种功能。RTX 30 系列可使用 DLSS 超分，但不支持 NVIDIA DLSS FG；可根据日志和实际画面测试 FSR 或 MVFG。AMD 显卡可先测试 FSR。DLL 存在并不表示驱动已成功初始化相应功能。帧生成先从 2x 测试，关注原生帧时间、拖影与界面效果；`F9` 指标和运行日志比单看显示帧数更可靠。
+
+原生帧率上限不等于实际吞吐，帧生成也不能替代原生帧率。显卡持续满载时可逐级测试超分质量；显存接近预算时再考虑降低纹理。若 GPU 不忙而 CPU 准备时间较高，单纯降分辨率可能无效。请一次只改一个选项，在相同场景比较帧时间；目前没有 BigGoose 与各上游在同硬件上的完整 A/B 数据。
+
+## 更新与数据位置
+
+保持完整目录结构：根目录 `BigGoose.exe`、`bin/fusion-runtime.exe`、`bin/shader-replace`、`bin/D3D12` 及各组件文件夹。移动或更新时，若要保留已编译管线，请连同根目录 `cache` 一起移动。新位置没有缓存时，启动器会尝试寻找旧 BigGoose 缓存；旧 LARP 缓存只在确认后复制，旧目录保留。
+
+| 数据 | 默认位置 |
+| --- | --- |
+| 管线、着色器、DirectStorage 缓存 | 启动器目录的 `cache` |
+| 存档与游戏设置 | `%LOCALAPPDATA%\FusionLarp\data\<标题 ID>` |
+| 启动器界面设置 | `%LOCALAPPDATA%\FusionLarp\launcher-settings.json` |
+| 运行日志 | `%LOCALAPPDATA%\FusionLarp\logs\run-*.log` |
+
+旧 LARP 存档导入复制 `saves` 与 `storage`，不会导入旧画面设置；目标已有存档时会先备份，导入前请退出游戏。普通管线缓存导入不会生成额外备份，只有主动选择“备份并重建本机缓存”才会备份本机缓存。GPU、驱动或着色器源码变化后，部分管线重新编译是正常的。
+
+## 快速排查
+
+| 现象或日志 | 先做什么 |
+| --- | --- |
+| 启动按钮不可用／游戏文件缺失 | 检查选中的游戏目录；在首页运行文件检查。启动器不会修复游戏文件。 |
+| 退出代码 `78`／GPU 能力不足 | 选择兼容独显、更新驱动，并在故障排查页检查 D3D12 能力。硬件缺失无法靠降画质解决。 |
+| `0x887A0005` 或 `0x887A0006`／设备丢失 | 保留 DRED 和完整日志；先关闭帧生成在同一场景复测。若日志报告 Windows 提交内存余量不足，检查分页文件及其他程序；NVIDIA 512 MiB 着色器堆提示可在故障排查页核对。单个错误码不能确定根因。 |
+| DLSS FG 不可用或 `nvngx_dlssg.dll` 提示 | 检查 GPU 代际、驱动及本次日志。RTX 30 不支持 NVIDIA DLSS FG；可测试 FSR/MVFG。 |
+| 重影、帧率骤降或水下黑屏 | 记录场景与设置，先关帧生成，再逐项对照超分和画质；保存两份日志。不要把可选组件提示直接当成画面问题根因。 |
+| 首次准备久／模型缺失 | 等待管线准备，查看日志有无 `shader: does not translate` 或 dropped draw，保存对应 shader hash。 |
+| 导入缓存后仍重新编译 | 缓存受 GPU、驱动、管线和着色器身份约束，不保证全部命中；工具页可手动检测或主动重建本机缓存。 |
+
+故障排查页会按本次游戏进程匹配 `run-*.log` 并解释常见错误。分享日志前请检查其中是否包含个人路径或不愿公开的信息。
+
+## 提交问题
+
+请在 [Issues](https://github.com/MuLan994/BigGoose/issues) 提供：BigGoose 版本、GPU 与驱动、Windows 版本、分辨率、超分与帧生成设置、出错场景及本次 `run-*.log`。若可复现，最好附同一场景“关闭／开启帧生成”的两份日志；画面问题可附截图。请勿上传游戏文件或存档。只有退出数字通常不足以定位 GPU 故障。
+
+## 从源码构建
+
+开发者需要 Windows、Rust 工具链、.NET 9 SDK 和 PowerShell 7。打包脚本优先查找本机完整的 DLSS/FSR/XeSS 组件及许可证，再获取并校验固定版本的 Streamline、DittoSR、SDL3 和 DirectX 12 Agility SDK。首次打包可能需要联网；源码仓库不保存这些预编译 DLL。
+
+```powershell
+cargo build --release -p fusion-runtime
+pwsh -NoProfile -File tools/test-launcher.ps1
+```
+
+测试脚本构建 EXE、生成完整发行目录，检查启动参数、界面、组件、文件哈希及篡改检测。也可单独运行 `pwsh -NoProfile -File tools/package-fusion.ps1`。自动测试不能代替多 GPU 实机游戏验证。详细设置见[启动器文档](launcher/README.md)和[环境变量参考](docs/environment-variables.md)。
+
+## 来源与许可
+
+BigGoose 使用并改造了 [LarpCity](https://github.com/larpcity/larp) 的开源基础；其原说明保存在[上游文档归档](docs/UPSTREAM_LARPCITY_README.md)。项目还对照了 [larp-amd](https://github.com/iceboerg00/larp-amd)、[Victory Bogdy](https://github.com/ByBogdy/victory-bogdy) 和 [MiniXS](https://github.com/Androtim/MiniXS)；**对照不代表它们的全部改动已移植**，实际取舍见[复查记录](UPSTREAM_2026_12_REVIEW.md)。可选 WorldSmith 功能的来源与声明在发行包 `licenses/WorldSmith-NOTICE.md`。
+
+本仓库源码按 [GPL-3.0](LICENSE) 发布。随包第三方组件遵循各自许可，声明放在对应组件目录或 `licenses`。使用或再分发前请阅读相关条款。BigGoose 不是上述上游项目的官方版本。
