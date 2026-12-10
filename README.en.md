@@ -19,7 +19,7 @@ BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Grap
 
 ## Download and requirements
 
-The current public build is **[v1.0 pre-release](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**. Download the complete `BigGoose-v1.0-windows-x64.zip` (about 174 MB). No separate LARP or other launcher package is needed. Check the release page for the ZIP SHA-256 digest.
+The current public build is **[v1.0](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**. Download the complete `BigGoose-v1.0-windows-x64.zip` (about 174 MB). No separate LARP or other launcher package is needed. ZIP SHA-256: `8C53F9EB089346A753C32A75D98D21D8244914754B5CB752A43543774F913320`.
 
 You need Windows 10 1909 or newer, or Windows 11 (x64), and a GPU with the required D3D12 capabilities. The launcher checks DXR, SV_Barycentrics, and mesh shaders. Lowering graphics settings cannot add missing hardware features. The bundled `BigGoose.exe` includes its .NET runtime: **end users do not need Rust, the .NET SDK, or PowerShell 7**. Actual behavior depends on the GPU, driver, and game scene.
 

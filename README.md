@@ -19,7 +19,7 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 下载与要求
 
-当前公开版本是 **[v1.0 预发布](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**。下载完整的 `BigGoose-v1.0-windows-x64.zip`（约 174 MB），无需叠加 LARP 或其他启动器。ZIP 的 SHA-256 请以发行页为准。
+当前公开版本是 **[v1.0](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**。下载完整的 `BigGoose-v1.0-windows-x64.zip`（约 174 MB），无需叠加 LARP 或其他启动器。ZIP 的 SHA-256：`8C53F9EB089346A753C32A75D98D21D8244914754B5CB752A43543774F913320`。
 
 需要 Windows 10 1909 或更新版本、Windows 11（x64），以及支持核心所需 D3D12 能力的显卡。启动器可检查 DXR、SV_Barycentrics 和 Mesh Shader；缺少必要硬件能力不能靠调低画质补齐。普通用户只需运行随包 `BigGoose.exe`，**无需安装 Rust、.NET SDK 或 PowerShell 7**。实际运行取决于 GPU、驱动和游戏场景。
 
