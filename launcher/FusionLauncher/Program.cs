@@ -175,6 +175,21 @@ internal static class SelfTest
             var removedExit = RunExitDiagnostics.For(5, 5678, logFixture);
             Check(removedExit.Evidence!.Contains("0x887A0005") && removedExit.Advice.Length > 15,
                 "GPU device removal must give actionable advice");
+            Check(!removedExit.FrontMessage.Contains("0x887A") &&
+                removedExit.Details.Contains("0x887A0005") &&
+                removedExit.FrontMessage.Contains(LauncherLocale.English ? "Troubleshooting" : "故障排查"),
+                "front message must be plain language while diagnostics keep the error code");
+            File.WriteAllText(Path.Combine(logFixture, "run-1-5680.log"),
+                "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n" +
+                "ERROR device removed: 0x887A0005\n");
+            var heapExit = RunExitDiagnostics.For(5, 5680, logFixture);
+            Check(heapExit.Advice.Contains("2048 MiB") &&
+                heapExit.Advice.Contains(LauncherLocale.English ? "Troubleshooting" : "故障排查"),
+                "NVIDIA heap warning with actual device loss must point to the in-app 2048 action");
+            File.WriteAllText(Path.Combine(logFixture, "run-1-5681.log"),
+                "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n");
+            Check(!RunExitDiagnostics.For(5, 5681, logFixture).Reason.Contains("设备丢失"),
+                "advisor warning alone must not be mistaken for a device-removed crash");
             File.WriteAllText(Path.Combine(logFixture, "run-1-5679.log"),
                 "WARN pipelines: Windows commit headroom fell below 4 GiB; headroom_mib=3061\n" +
                 "WARN queues: a wait for a memory value was not met at a present\n" +
@@ -200,8 +215,12 @@ internal static class SelfTest
             Check(RunExitDiagnostics.For(9, 9999, logFixture).LogPath is null,
                 "unknown exits must not borrow a previous run's log");
             var accessViolation = RunExitDiagnostics.For(unchecked((int)0xC0000005), 9999, logFixture);
-            Check(accessViolation.Reason.Length > 15 && accessViolation.Message.Contains("0xC0000005"),
+            Check(accessViolation.Reason.Length > 15 && accessViolation.Details.Contains("0xC0000005") &&
+                !accessViolation.FrontMessage.Contains("0xC0000005"),
                 "Windows exception exits must show a readable reason and hex code");
+            var missingDll = RunExitDiagnostics.For(unchecked((int)0xC0000135), 9999, logFixture);
+            Check(missingDll.Advice.Contains("Visual C++") && missingDll.Advice.Contains("ZIP"),
+                "missing DLL exit must explain package and external runtime recovery");
             Check(RunExitDiagnostics.For(78, 1234, logFixture,
                 DateTime.UtcNow.AddMinutes(1)).LogPath is null,
                 "reused process IDs must not attach a log from an older run");

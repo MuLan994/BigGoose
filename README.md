@@ -4,7 +4,7 @@
 
 BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.0) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.1) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
 >
 > 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
@@ -19,7 +19,13 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 下载与要求
 
-当前公开版本是 **[v1.0](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**。下载完整的 `BigGoose-v1.0-windows-x64.zip`（约 174 MB），无需叠加 LARP 或其他启动器。ZIP 的 SHA-256：`8C53F9EB089346A753C32A75D98D21D8244914754B5CB752A43543774F913320`。
+当前公开版本是 **[v1.1](https://github.com/MuLan994/BigGoose/releases/tag/v1.1)**。下载完整的 `BigGoose-v1.1-windows-x64.zip`，无需叠加 LARP 或其他启动器。ZIP 的 SHA-256 会在发行页列出。
+
+### 1.1 更新内容
+
+- 游戏异常退出和启动操作失败时，前台用简明文字提示，故障排查页给出日志依据和可执行步骤。NVIDIA 512 MiB 着色器堆提示与实际设备丢失同时出现时，会指向页内的 2048 MiB 设置；这仍是排查线索，不能单独证明闪退原因。
+- 键位可点击输入框后直接按键录入；改动的键位单独显示“恢复默认”，并与高级 `controls.ini` 编辑同步。
+- 核心修复 PE TLS 的零大小目录处理，并减少 GPU 纹理上传后的回收记录开销；具体收益随场景变化，尚无跨设备帧率 A/B 结果。
 
 需要 Windows 10 1909 或更新版本、Windows 11（x64），以及支持核心所需 D3D12 能力的显卡。启动器可检查 DXR、SV_Barycentrics 和 Mesh Shader；缺少必要硬件能力不能靠调低画质补齐。普通用户只需运行随包 `BigGoose.exe`，**无需安装 Rust、.NET SDK 或 PowerShell 7**。实际运行取决于 GPU、驱动和游戏场景。
 

@@ -13,6 +13,7 @@ internal sealed class MainForm : Form
     private static readonly Color Accent = LauncherTheme.Accent;
     private static readonly Color Good = LauncherTheme.Mint;
     private readonly string root;
+    private readonly string? classicPresetText;
     private readonly string? settingsFile;
     private readonly TextBox gameDirectory = new();
     private readonly Label hardwareText = new();
@@ -22,6 +23,8 @@ internal sealed class MainForm : Form
     private readonly Label gameHint = new();
     private readonly Label renderPreview = new();
     private readonly Label cacheStatus = new();
+    private readonly TextBox diagnosticText = new();
+    private string? currentDiagnostic;
     private readonly CheckBox worldSmithEnabled = new();
     private readonly CheckBox gpuCrashDiagnostics = new();
     private readonly Button launchButton = Button("启动游戏", true);
@@ -30,6 +33,8 @@ internal sealed class MainForm : Form
     private readonly Dictionary<string, ComboBox> inputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ComboBox> titleInputs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, ComboBox> controlInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, TextBox> keyInputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Button> keyResets = new(StringComparer.Ordinal);
     private readonly HashSet<string> titleTouched = new(StringComparer.Ordinal);
     private readonly TextBox controlsEditor = new();
     private bool controlsEditorDirty;
@@ -109,12 +114,14 @@ internal sealed class MainForm : Form
 
     internal bool MovementKeysRoundTrip()
     {
-        var combo = controlInputs["move_up"];
-        combo.SelectedItem = combo.Items.Cast<SettingChoice>().First(item => item.Value == "Z");
-        var changed = ReadIniValue(controlsEditor.Text, "move_up") == "Z";
+        var input = keyInputs["move_up"];
+        controlsEditor.Text = UpsertIniValue(controlsEditor.Text, "move_up", "Z");
+        var changed = ReadIniValue(controlsEditor.Text, "move_up") == "Z" &&
+            input.Text == "Z" && IsChangedKey("move_up", input.Text);
         controlsEditor.Text = UpsertIniValue(controlsEditor.Text, "move_up", "W");
-        var synced = (combo.SelectedItem as SettingChoice)?.Value == "W";
-        return changed && synced;
+        var synced = input.Text == "W" && !IsChangedKey("move_up", input.Text);
+        return changed && synced && CapturedKey(Keys.A) == "A" &&
+            CapturedKey(Keys.NumPad7) == "Num7" && CapturedKey(Keys.OemQuestion) == "Slash";
     }
 
     internal string[] UntranslatedEnglishUi()
@@ -141,6 +148,8 @@ internal sealed class MainForm : Form
     internal MainForm(string packageRoot, string? settingsPath = null, bool autoDiscoverCache = false)
     {
         root = packageRoot;
+        var presetPath = Path.Combine(root, "controls.example.ini");
+        classicPresetText = File.Exists(presetPath) ? File.ReadAllText(presetPath) : null;
         settingsFile = settingsPath;
         settings = LauncherSettings.Load(settingsPath);
         LauncherLocale.Use(settings.UiLanguage);
@@ -448,27 +457,24 @@ internal sealed class MainForm : Form
         AddControlChoice(input, "vehicle_auto_center", "载具镜头回正", "开启、延迟回正或关闭", ["1", "auto", "0"]);
         AddControlChoice(input, "keyboard_driving", "键盘驾驶", "用 WASD 控制载具", ["0", "1"]);
         AddGroup(input.Content, "移动按键");
-        var keyChoices = Enumerable.Range('A', 26).Select(code => ((char)code).ToString())
-            .Concat(["Up", "Down", "Left", "Right", "Shift", "Ctrl", "Alt", "Space", "Tab", "CapsLock", "Esc", "none"])
-            .ToArray();
-        AddControlChoice(input, "move_up", "向前 / 油门", "步行向前；键盘驾驶开启时用于油门", keyChoices);
-        AddControlChoice(input, "move_down", "向后 / 刹车", "步行向后；键盘驾驶开启时用于刹车", keyChoices);
-        AddControlChoice(input, "move_left", "向左 / 左转", "步行横移或载具左转", keyChoices);
-        AddControlChoice(input, "move_right", "向右 / 右转", "步行横移或载具右转", keyChoices);
+        AddKeyBinding(input, "move_up", "向前 / 油门", "步行向前；键盘驾驶开启时用于油门");
+        AddKeyBinding(input, "move_down", "向后 / 刹车", "步行向后；键盘驾驶开启时用于刹车");
+        AddKeyBinding(input, "move_left", "向左 / 左转", "步行横移或载具左转");
+        AddKeyBinding(input, "move_right", "向右 / 右转", "步行横移或载具右转");
         AddGroup(input.Content, "常用动作按键");
         foreach (var (key, title, description) in new (string, string, string)[]
         {
-            ("sprint", "跳跃 / 确认", "默认 Shift；对应手柄 A 键"),
-            ("jump", "近战", "默认 Space；对应手柄 X 键"),
-            ("reload", "下蹲 / 返回", "默认 R；对应手柄 B 键"),
-            ("enter_vehicle", "进入 / 离开载具", "默认 F；对应手柄 Y 键"),
-            ("interact", "互动", "默认 E"),
-            ("weapon_wheel", "武器轮盘", "默认 Tab"),
-            ("cover", "掩体", "默认 Q"),
-            ("crouch", "冲刺 / 喇叭", "默认 Ctrl；对应手柄左摇杆按下"),
-            ("look_behind", "向后看", "默认 C"),
-            ("handbrake", "手刹", "默认 Space")
-        }) AddControlChoice(input, key, title, description, keyChoices);
+            ("sprint", "跳跃 / 确认", "对应手柄 A 键"),
+            ("jump", "近战", "对应手柄 X 键"),
+            ("reload", "下蹲 / 返回", "对应手柄 B 键"),
+            ("enter_vehicle", "进入 / 离开载具", "对应手柄 Y 键"),
+            ("interact", "互动", "按当前预设映射"),
+            ("weapon_wheel", "武器轮盘", "按当前预设映射"),
+            ("cover", "掩体", "按当前预设映射"),
+            ("crouch", "冲刺 / 喇叭", "对应手柄左摇杆按下"),
+            ("look_behind", "向后看", "按当前预设映射"),
+            ("handbrake", "手刹", "按当前预设映射")
+        }) AddKeyBinding(input, key, title, description);
         var expandControls = Button("展开高级按键与手柄映射");
         expandControls.Width = 650;
         expandControls.Margin = new Padding(0, 10, 0, 10);
@@ -540,24 +546,22 @@ internal sealed class MainForm : Form
         problemIntro.Width = 650;
         problemIntro.Height = 60;
         problems.Content.Controls.Add(problemIntro);
-        var lastLog = new TextBox
-        {
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Both,
-            WordWrap = false,
-            Width = 650,
-            Height = 300,
-            BackColor = Card,
-            ForeColor = TextColor,
-            Font = new Font("Consolas", 10.5f),
-            Margin = new Padding(0, 0, 0, 12)
-        };
-        problems.Content.Controls.Add(lastLog);
-        lastLog.Text = ReadLatestLogClues();
+        diagnosticText.Multiline = true;
+        diagnosticText.ReadOnly = true;
+        diagnosticText.ScrollBars = ScrollBars.Both;
+        diagnosticText.WordWrap = true;
+        diagnosticText.Width = 650;
+        diagnosticText.Height = 340;
+        diagnosticText.BackColor = Card;
+        diagnosticText.ForeColor = TextColor;
+        diagnosticText.Font = new Font("Microsoft YaHei UI", 10.5f);
+        diagnosticText.Margin = new Padding(0, 0, 0, 12);
+        problems.Content.Controls.Add(diagnosticText);
+        diagnosticText.Text = ReadDiagnosticText();
         AddToolButton(problems.Content, "刷新最近运行日志", async () =>
         {
-            lastLog.Text = await Task.Run(ReadLatestLogClues);
+            var clues = await Task.Run(ReadLatestLogClues);
+            diagnosticText.Text = FormatDiagnosticText(clues);
             statusText.Text = LauncherLocale.English ? "Loaded clues from the latest run log." : "已读取最近运行日志中的错误线索。";
         });
         AddToolButton(problems.Content, "打开日志目录", () =>
@@ -568,6 +572,7 @@ internal sealed class MainForm : Form
             return Task.CompletedTask;
         });
         AddToolButton(problems.Content, "打包诊断日志", async () => await RunCoreToolAsync("zip-logs"));
+        AddToolButton(problems.Content, "校验启动器文件", VerifyPackageAsync);
         AddGroup(problems.Content, "NVIDIA 着色器堆");
         var shaderHeapNote = Label("日志提示默认 512 MiB 时，可检查当前值。2048 MiB 适合显存较充裕的 NVIDIA 显卡；8 GiB 显卡需留意显存压力。修改驱动配置需要管理员授权，重启游戏后生效。", 10f, color: Muted);
         shaderHeapNote.Width = 610;
@@ -716,6 +721,93 @@ internal sealed class MainForm : Form
         controlInputs[key] = combo;
     }
 
+    private void AddKeyBinding((Panel Page, FlowLayoutPanel Content) page, string key,
+        string title, string description)
+    {
+        var row = new SoftPanel { Height = 98, Width = 610, Margin = new Padding(0, 0, 0, 9) };
+        var titleLabel = Label(title, 11.5f, true).WithBounds(16, 12, 310, 31);
+        var help = Label(description, 10f, color: Muted).WithBounds(16, 47, 310, 43);
+        row.Controls.Add(titleLabel);
+        row.Controls.Add(help);
+        var input = new TextBox
+        {
+            ReadOnly = true,
+            ShortcutsEnabled = false,
+            TextAlign = HorizontalAlignment.Center,
+            BackColor = Field,
+            ForeColor = TextColor,
+            Font = new Font("Microsoft YaHei UI", 11f)
+        };
+        input.SetBounds(455, 31, 130, 36);
+        new ToolTip().SetToolTip(input, LauncherLocale.T("点击后按下要设置的键"));
+        input.KeyDown += (_, e) =>
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            var value = CapturedKey(e.KeyCode);
+            if (value is not null) controlsEditor.Text = UpsertIniValue(controlsEditor.Text, key, value);
+        };
+        var reset = Button("恢复默认");
+        reset.SetBounds(345, 30, 100, 38);
+        reset.Visible = false;
+        reset.Click += (_, _) => controlsEditor.Text = UpsertIniValue(controlsEditor.Text, key, DefaultKey(key));
+        row.Controls.Add(reset);
+        row.Controls.Add(input);
+        row.Resize += (_, _) =>
+        {
+            input.Left = row.ClientSize.Width - input.Width - 16;
+            reset.Left = input.Left - reset.Width - 10;
+            titleLabel.Width = Math.Max(120, reset.Left - 32);
+            help.Width = titleLabel.Width;
+        };
+        page.Content.Controls.Add(row);
+        keyInputs[key] = input;
+        keyResets[key] = reset;
+    }
+
+    private string DefaultKey(string key)
+    {
+        if (ReadIniValue(controlsEditor.Text, "profile")?.Equals("classic", StringComparison.OrdinalIgnoreCase) == true &&
+            classicPresetText is not null && ReadIniValue(classicPresetText, key) is { } classic)
+            return classic;
+        return key switch
+        {
+            "move_up" => "W", "move_down" => "S", "move_left" => "A", "move_right" => "D",
+            "sprint" => "Shift", "jump" or "handbrake" => "Space", "reload" => "R",
+            "enter_vehicle" => "F", "interact" => "E", "weapon_wheel" => "Tab",
+            "cover" => "Q", "crouch" => "Ctrl", "look_behind" => "C",
+            _ => throw new ArgumentOutOfRangeException(nameof(key), key, null)
+        };
+    }
+
+    private bool IsChangedKey(string key, string value) =>
+        !value.Equals(DefaultKey(key), StringComparison.OrdinalIgnoreCase);
+
+    private static string? CapturedKey(Keys key)
+    {
+        if (key >= Keys.A && key <= Keys.Z) return key.ToString();
+        if (key >= Keys.D0 && key <= Keys.D9) return ((int)(key - Keys.D0)).ToString();
+        if (key >= Keys.NumPad0 && key <= Keys.NumPad9) return "Num" + (int)(key - Keys.NumPad0);
+        if (key >= Keys.F1 && key <= Keys.F12) return key.ToString();
+        return key switch
+        {
+            Keys.Space => "Space", Keys.Tab => "Tab", Keys.Enter => "Enter", Keys.Escape => "Esc",
+            Keys.Back => "Backspace", Keys.ShiftKey or Keys.LShiftKey or Keys.RShiftKey => "Shift",
+            Keys.ControlKey or Keys.LControlKey or Keys.RControlKey => "Ctrl",
+            Keys.Menu or Keys.LMenu or Keys.RMenu => "Alt", Keys.CapsLock => "CapsLock",
+            Keys.Up => "Up", Keys.Down => "Down", Keys.Left => "Left", Keys.Right => "Right",
+            Keys.Insert => "Insert", Keys.Delete => "Delete", Keys.Home => "Home", Keys.End => "End",
+            Keys.PageUp => "PageUp", Keys.PageDown => "PageDown",
+            Keys.Multiply => "NumMultiply", Keys.Add => "NumAdd", Keys.Subtract => "NumSubtract",
+            Keys.Decimal => "NumDecimal", Keys.Divide => "NumDivide",
+            Keys.OemMinus => "Minus", Keys.Oemplus => "Equals", Keys.Oemcomma => "Comma",
+            Keys.OemPeriod => "Period", Keys.OemQuestion => "Slash", Keys.OemSemicolon => "Semicolon",
+            Keys.OemOpenBrackets => "LBracket", Keys.Oem6 => "RBracket", Keys.Oem5 => "Backslash",
+            Keys.Oemtilde => "Grave", Keys.Oem7 => "Quote",
+            _ => null
+        };
+    }
+
     private static string DisplayControlValue(string key, string value) => LauncherLocale.T((key, value) switch
     {
         ("vehicle_auto_center", "auto") => "延迟回正",
@@ -800,15 +892,18 @@ internal sealed class MainForm : Form
                 var fallback = key switch
                 {
                     "sensitivity" => "1.0", "vehicle_auto_center" or "keyboard_driving" => "1",
-                    "move_up" => "W", "move_down" => "S", "move_left" => "A", "move_right" => "D",
-                    "sprint" => "Shift", "jump" or "handbrake" => "Space", "reload" => "R",
-                    "enter_vehicle" => "F", "interact" => "E", "weapon_wheel" => "Tab",
-                    "cover" => "Q", "crouch" => "Ctrl", "look_behind" => "C", _ => "0"
+                    _ => "0"
                 };
                 if (value is not null && !combo.Items.Cast<SettingChoice>().Any(item => item.Value == value))
                     combo.Items.Add(new SettingChoice(value, value));
                 combo.SelectedItem = combo.Items.Cast<SettingChoice>().FirstOrDefault(item => item.Value == value)
                     ?? combo.Items.Cast<SettingChoice>().First(item => item.Value == fallback);
+            }
+            foreach (var (key, input) in keyInputs)
+            {
+                var value = ReadIniValue(controlsEditor.Text, key) ?? DefaultKey(key);
+                input.Text = value;
+                keyResets[key].Visible = IsChangedKey(key, value);
             }
         }
         finally { syncingControls = false; }
@@ -1671,8 +1766,10 @@ internal sealed class MainForm : Form
                 {
                     var report = RunExitDiagnostics.For(process.ExitCode, process.Id,
                         launchedUtc: launchedUtc);
-                    statusText.Text = report.Reason;
-                    MessageBox.Show(this, report.Message,
+                    currentDiagnostic = report.Details;
+                    diagnosticText.Text = ReadDiagnosticText();
+                    statusText.Text = LauncherLocale.English ? "Game closed unexpectedly. See Troubleshooting." : "游戏意外关闭，请查看“故障排查”。";
+                    MessageBox.Show(this, report.FrontMessage,
                         LauncherLocale.English ? "Game exit diagnosis" : "游戏退出诊断",
                         MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
@@ -1776,9 +1873,33 @@ internal sealed class MainForm : Form
     private void ShowError(string message)
     {
         message = LauncherLocale.Error(message);
-        statusText.Text = message;
-        MessageBox.Show(this, message, LauncherLocale.English ? "Operation failed" : "无法完成操作", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+        var advice = message.Contains("GPU", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("显卡", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("DXR", StringComparison.OrdinalIgnoreCase)
+            ? LauncherLocale.English ? "In Graphics & Performance select a compatible discrete GPU, then update its driver outside BigGoose. Graphics settings cannot add missing hardware features."
+                : "在“画面与性能”中选择兼容独显，并在启动器外更新驱动。降低画质无法补齐显卡缺少的硬件能力。"
+            : message.Contains("file", StringComparison.OrdinalIgnoreCase) ||
+              message.Contains("文件", StringComparison.OrdinalIgnoreCase) ||
+              message.Contains("DLL", StringComparison.OrdinalIgnoreCase) ||
+              message.Contains("缺少", StringComparison.OrdinalIgnoreCase)
+                ? LauncherLocale.English ? "In Troubleshooting verify the complete BigGoose package, then check the game files on the Home page. Re-extract the package if a component is missing."
+                    : "到“故障排查”校验启动器文件，并在“首页”检查游戏文件；若组件缺失，重新完整解压发行包。"
+                : LauncherLocale.English ? "Check the relevant setting, then retry. If it repeats, refresh and bundle the logs in Troubleshooting."
+                    : "检查相关设置后重试。若反复发生，到“故障排查”刷新并打包日志。";
+        currentDiagnostic = (LauncherLocale.English ? "Operation failed: " : "操作失败：") + message +
+            "\r\n\r\n" + (LauncherLocale.English ? "What to do: " : "处理办法：") + advice;
+        diagnosticText.Text = ReadDiagnosticText();
+        statusText.Text = LauncherLocale.English ? "Could not complete the operation. See Troubleshooting." : "操作未完成，请查看“故障排查”。";
+        MessageBox.Show(this, LauncherLocale.English ? "This action could not be completed. Open Troubleshooting for the reason and next steps."
+            : "这项操作未能完成。请打开“故障排查”，查看原因和处理办法。",
+            LauncherLocale.English ? "Operation failed" : "无法完成操作", MessageBoxButtons.OK, MessageBoxIcon.Warning);
     }
+
+    private string ReadDiagnosticText() => FormatDiagnosticText(ReadLatestLogClues());
+
+    private string FormatDiagnosticText(string clues) => currentDiagnostic is null ? clues :
+        (LauncherLocale.English ? "Current issue and next steps" : "本次问题与处理办法") +
+        "\r\n\r\n" + currentDiagnostic + "\r\n\r\n" + new string('─', 32) + "\r\n\r\n" + clues;
 }
 
 internal static class ControlExtensions

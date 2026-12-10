@@ -4,7 +4,7 @@
 
 BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Graphics, frame generation, input, cache migration, and troubleshooting live in an external interface. The game runs through the packaged `bin/fusion-runtime.exe`. This runtime integrates and adapts open-source code; it does not launch a separate `larp.exe` in the background.
 
-> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.0) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
+> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.1) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
 >
 > Neither this repository nor the release package contains game files. Users must provide their own game directory. This project is not affiliated with or endorsed by the game's developer or publisher.
 
@@ -19,7 +19,13 @@ BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Grap
 
 ## Download and requirements
 
-The current public build is **[v1.0](https://github.com/MuLan994/BigGoose/releases/tag/v1.0)**. Download the complete `BigGoose-v1.0-windows-x64.zip` (about 174 MB). No separate LARP or other launcher package is needed. ZIP SHA-256: `8C53F9EB089346A753C32A75D98D21D8244914754B5CB752A43543774F913320`.
+The current public build is **[v1.1](https://github.com/MuLan994/BigGoose/releases/tag/v1.1)**. Download the complete `BigGoose-v1.1-windows-x64.zip`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+
+### What's new in 1.1
+
+- Plain-language failure prompts now lead to detailed causes, log evidence, and recovery steps in Troubleshooting. When an NVIDIA 512 MiB shader heap warning accompanies an actual device-loss crash, the guide points to the built-in 2048 MiB action; the warning alone does not prove the cause.
+- Click a key field and press a key to bind it. A changed binding shows its own Restore default button and stays in sync with the advanced `controls.ini` editor.
+- The runtime fixes PE TLS directories with zero VirtualSize and reduces GPU texture-upload retirement bookkeeping. Frame-rate gains have not been measured across devices.
 
 You need Windows 10 1909 or newer, or Windows 11 (x64), and a GPU with the required D3D12 capabilities. The launcher checks DXR, SV_Barycentrics, and mesh shaders. Lowering graphics settings cannot add missing hardware features. The bundled `BigGoose.exe` includes its .NET runtime: **end users do not need Rust, the .NET SDK, or PowerShell 7**. Actual behavior depends on the GPU, driver, and game scene.
 
