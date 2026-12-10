@@ -57,3 +57,18 @@
 本轮自检还确认：发行包有 DLSS、FSR、XeSS、Streamline、DittoSR 和可选 SDL3；Streamline 生产版 DLL 签名有效。打包器新增 HLSL/HLSLI 与 DXIL 时间戳检查，避免源码更新后误发旧着色器。尚未做 RTX 40/50 的 Streamline 实机对照，也没有 AMD 的长期稳定性实测。
 
 源码：<https://github.com/larpcity/larp/commit/0f50bf7b>、<https://github.com/larpcity/larp/commit/5ef4c229>、<https://github.com/ByBogdy/victory-bogdy/commit/7be67f31>、<https://github.com/Androtim/MiniXS/commit/8a58d63b>、<https://github.com/iceboerg00/larp-amd/commit/6b5c936a>。
+
+## 12 月 10 日：四库再次核对
+
+核对时的默认分支：LarpCity `main` `0605797f`；larp-amd `main` `6b5c936a`；Victory Bogdy `main` `0f4a0261`、引擎分支 `engine/v1` `7be67f31`；MiniXS `main` `8a58d63b`。发行版分别为 LarpCity `v1.3.0`、larp-amd `amd-4.6.1`、Victory Bogdy `v1.8.0`、MiniXS `v2.1.1`。默认分支提交与发行版不一定相同，以下按源码和发行说明分别判断。
+
+| 来源 | 新发现与 BigGoose 现状 | 处理 |
+|---|---|---|
+| LarpCity | 近期修复 `VirtualSize=0` 的 PE 节中 TLS 目录读取失败；BigGoose 的 RVA 映射已认可这种节，但 TLS 解析仍使用另一规则。又有 mip 上传缓冲回收去重、批量查找显示槽位，以及 GPU shadow 失败写入追踪。 | **已合入 TLS 映射修复和回归测试**，复用同一文件范围规则；mip 和 shadow 改动涉及 GPU 资源生命周期，留待对应日志、帧时和长时间测试。 |
+| larp-amd | `amd-4.6.1` 的 FSR 黑闪、tile 映射竞态和 XeSS 资源寿命修复仍是 AMD 机器的高优先级候选；本次默认分支未见新的实现提交。 | BigGoose 已提供 FSR/XeSS 入口，但不能因此认定这些同步修复已经包含。先在 RX 设备上收集黑帧、DRED 和帧时间，再逐项移植。 |
+| Victory Bogdy | `v1.8.0` 的 HDR 自动切换、8 GiB 显存节约和 FPS 模式有明确使用场景；发行说明只给出其测试机器的数据。BigGoose 已有原生画质档和低显存推荐预算。 | 不全局改 HDR、对象密度或显存上限；先分别比较 SDR/HDR、纹理清晰度、显存峰值和 p95/p99 帧时间。启动器选项传给核心的能力已有，不再建第二套。 |
+| MiniXS | `v2.1.1` 的堆打包、缓存修剪、动态显存策略与结构化 Doctor 诊断值得评估；高性能 DXGI 适配器与 XeSS/Streamline 入口 BigGoose 已有同类实现。 | 缓存修剪要先明确可删除项和缓存身份；显存策略须比较 8 GiB/12 GiB 卡的画质与卡顿。故障排查可借鉴错误码归类，但沿用 BigGoose 现有日志和外部界面。 |
+
+本轮只改 PE 解析器：`cargo test -p larp-pe` 的 11 项测试和 `cargo build --release -p fusion-runtime` 通过。没有在游戏中或 AMD/NVIDIA 多显卡上验证 GPU 热路径，也没有把上游的性能数字当作 BigGoose 的收益。以上源码修复尚未进入已发布的 BigGoose 1.0 ZIP。
+
+来源：<https://github.com/larpcity/larp/commit/2533ecb4>、<https://github.com/larpcity/larp/commit/0605797f>、<https://github.com/larpcity/larp/commit/cdaa2a70>、<https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1>、<https://github.com/ByBogdy/victory-bogdy/releases/tag/v1.8.0>、<https://github.com/Androtim/MiniXS/releases/tag/v2.1.1>。
