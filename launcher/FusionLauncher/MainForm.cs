@@ -1124,6 +1124,8 @@ internal sealed class MainForm : Form
         var optionalSdlMissing = false;
         var shaderHeapDefault = false;
         var mvfgActive = false;
+        var memoryExhausted = false;
+        var lowCommit = false;
         foreach (var raw in File.ReadLines(latest.FullName))
         {
             var line = System.Text.RegularExpressions.Regex.Replace(raw, "\\x1B\\[[0-9;]*[A-Za-z]", "");
@@ -1135,12 +1137,24 @@ internal sealed class MainForm : Form
             if (line.Contains("SDL3.dll not loaded", StringComparison.OrdinalIgnoreCase)) optionalSdlMissing = true;
             if (line.Contains("着色器堆仍为默认 512 MiB", StringComparison.OrdinalIgnoreCase)) shaderHeapDefault = true;
             if (line.Contains("MVFG frame generation: on", StringComparison.OrdinalIgnoreCase)) mvfgActive = true;
+            if (line.Contains("LLVM ERROR: out of memory", StringComparison.OrdinalIgnoreCase) ||
+                (line.Contains("host mesh pipeline: refused", StringComparison.OrdinalIgnoreCase) &&
+                 line.Contains("0x8007000E", StringComparison.OrdinalIgnoreCase))) memoryExhausted = true;
+            if (line.Contains("Windows commit headroom fell below 4 GiB", StringComparison.OrdinalIgnoreCase)) lowCommit = true;
             if (!new[] { "error", "panic", "failed", "0x887a", "device removed", "not available", "frame generation" }
                 .Any(term => line.Contains(term, StringComparison.OrdinalIgnoreCase))) continue;
             if (lines.Count == 16) lines.Dequeue();
             lines.Enqueue(line);
         }
         var hints = new List<string>();
+        if (memoryExhausted)
+            hints.Add(LauncherLocale.English
+                ? "• The driver ran out of system commit while compiling pipelines. Set the Windows page file to system managed, keep free disk space, close memory-heavy apps, and retry with the current cache. The 512 MiB shader-heap warning alone does not explain this failure."
+                : "• 编译管线时系统提交内存不足。请把 Windows 分页文件设为系统管理，确保磁盘有空余空间，关闭占内存的程序，并保留当前缓存重试。仅凭 512 MiB 着色器堆提示不能解释这次故障。");
+        else if (lowCommit)
+            hints.Add(LauncherLocale.English
+                ? "• Windows commit headroom fell below 4 GiB. Check the system-managed page file and close memory-heavy apps."
+                : "• Windows 提交内存余量低于 4 GiB。请检查系统管理的分页文件并关闭占内存的程序。");
         if (rtx30 && dlssFgUnavailable)
             hints.Add(LauncherLocale.English
                 ? "• RTX 30 supports DLSS upscaling, but not NVIDIA DLSS Frame Generation. Try FSR or MVFG for frame generation."
@@ -1152,7 +1166,7 @@ internal sealed class MainForm : Form
             hints.Add(LauncherLocale.English
                 ? "• SDL3 is bundled but off by default. Enable SDL3 controller support under Input & Latency to use it."
                 : "• SDL3 已随包提供，默认关闭。需要时在“输入与延迟”中开启 SDL3 手柄兼容。");
-        if (shaderHeapDefault)
+        if (shaderHeapDefault && !memoryExhausted)
             hints.Add(LauncherLocale.English
                 ? "• NVIDIA shader heap is at the driver's 512 MiB default. Check its current value below; 2048 MiB can be set with administrator access. This warning alone does not establish the crash cause."
                 : "• NVIDIA 着色器堆仍为默认 512 MiB。可在下方检查当前值并以管理员权限设置 2048 MiB；此提示本身不能确定闪退原因。");

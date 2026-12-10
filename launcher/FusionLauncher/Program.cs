@@ -190,6 +190,19 @@ internal static class SelfTest
                 "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n");
             Check(!RunExitDiagnostics.For(5, 5681, logFixture).Reason.Contains("设备丢失"),
                 "advisor warning alone must not be mistaken for a device-removed crash");
+            File.WriteAllText(Path.Combine(logFixture, "run-1-5682.log"),
+                "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n" +
+                "WARN pipelines: Windows commit headroom fell below 4 GiB; headroom_mib=3111\n" +
+                "LLVM ERROR: out of memory\n" +
+                "WARN host mesh pipeline: refused error=内存资源不足，无法完成此操作。 (0x8007000E)\n" +
+                "INFO memory: process 24699 MB private and resident\n");
+            var memoryExit = RunExitDiagnostics.For(5, 5682, logFixture);
+            Check(memoryExit.Reason.Contains(LauncherLocale.English ? "committed memory" : "提交内存") &&
+                memoryExit.Advice.Contains(LauncherLocale.English ? "page file" : "分页文件") &&
+                memoryExit.Evidence!.Contains("headroom_mib=3111") &&
+                !memoryExit.FrontMessage.Contains("0x8007000E") &&
+                !memoryExit.Advice.Contains("设置为 2048 MiB"),
+                "pipeline compiler OOM must take precedence over the shader-heap advisor warning");
             File.WriteAllText(Path.Combine(logFixture, "run-1-5679.log"),
                 "WARN pipelines: Windows commit headroom fell below 4 GiB; headroom_mib=3061\n" +
                 "WARN queues: a wait for a memory value was not met at a present\n" +

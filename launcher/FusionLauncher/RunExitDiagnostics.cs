@@ -1,11 +1,13 @@
 namespace FusionLauncher;
 
 internal sealed record RunExitReport(int ExitCode, string Reason, string Advice, string? Evidence,
-    string? LogPath)
+    string? LogPath, string? PlainCause = null)
 {
-    internal string FrontMessage => LauncherLocale.English
-        ? "The game closed unexpectedly. Open Troubleshooting to see what happened and how to try again."
-        : "游戏意外关闭。请打开“故障排查”，查看可能原因和处理步骤。";
+    internal string FrontMessage => (PlainCause is null
+        ? LauncherLocale.English ? "The game closed unexpectedly." : "游戏意外关闭。"
+        : PlainCause) + (LauncherLocale.English
+        ? " Open Troubleshooting for the cause and next steps."
+        : "请打开“故障排查”，查看原因和处理步骤。");
 
     internal string Details => $"{(LauncherLocale.English ? "Game exit code: " : "游戏退出码：")}{ExitCode}" +
         (ExitCode < 0 ? $" (0x{unchecked((uint)ExitCode):X8})" : "") + "\n\n" +
@@ -41,6 +43,24 @@ internal static class RunExitDiagnostics
                 LauncherLocale.English ? "Select a compatible discrete GPU in Graphics & Performance, then update its driver. Graphics presets cannot add missing hardware features."
                     : "在“画面与性能”中选择兼容独显并更新驱动。降低画质或关闭帧生成无法补齐缺失的硬件能力。",
                 Brief(unsupported), path);
+        var outOfMemory = Find("LLVM ERROR: out of memory") ??
+            lines.LastOrDefault(line => line.Contains("host mesh pipeline: refused", StringComparison.OrdinalIgnoreCase) &&
+                (line.Contains("0x8007000E", StringComparison.OrdinalIgnoreCase) ||
+                 line.Contains("内存资源不足", StringComparison.OrdinalIgnoreCase)));
+        if (outOfMemory is not null)
+        {
+            var lowCommit = Find("Windows commit headroom fell below 4 GiB");
+            var processMemory = Find("memory: process ");
+            var evidence = string.Join(" | ", new[] { outOfMemory, lowCommit, processMemory }
+                .Where(line => line is not null).Select(line => Brief(line)!));
+            return new(exitCode,
+                LauncherLocale.English ? "The NVIDIA driver could not create mesh pipelines because Windows ran short of committed memory."
+                    : "NVIDIA 驱动创建网格管线时遇到系统提交内存不足。",
+                LauncherLocale.English ? "In Windows virtual-memory settings, set the page file to system managed and ensure its disk has free space. Close memory-heavy apps and restart Windows, then retry without clearing the existing pipeline cache. If it repeats, bundle this run's logs in Troubleshooting; changing the NVIDIA shader heap is not the first fix for this error."
+                    : "在 Windows 虚拟内存设置中将分页文件改为“系统管理”，并确认所在磁盘有空余空间；关闭占内存的程序、重启电脑后，保留现有管线缓存再试。若仍复现，到“故障排查”打包日志。这类内存不足不应优先靠修改 NVIDIA 着色器堆处理。",
+                evidence, path,
+                LauncherLocale.English ? "The game may have run out of system memory." : "游戏可能因系统内存不足而停止运行。");
+        }
         var removed = lines.LastOrDefault(line =>
             !line.Contains("[advisor]", StringComparison.OrdinalIgnoreCase) &&
             (line.Contains("device removed", StringComparison.OrdinalIgnoreCase) ||
