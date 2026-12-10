@@ -1,0 +1,7 @@
+/target
+**/*.rs.bk
+**/__pycache__/
+/dist/
+/launcher/FusionLauncher/bin/
+/launcher/FusionLauncher/obj/
+
