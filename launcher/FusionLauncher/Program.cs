@@ -186,6 +186,16 @@ internal static class SelfTest
             Check(heapExit.Advice.Contains("2048 MiB") &&
                 heapExit.Advice.Contains(LauncherLocale.English ? "Troubleshooting" : "故障排查"),
                 "NVIDIA heap warning with actual device loss must point to the in-app 2048 action");
+            File.WriteAllText(Path.Combine(logFixture, "run-1-5683.log"),
+                "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n" +
+                "dlss frame generation off at the start\n" +
+                "ERROR host GPU device removed; no list was in flight and no page fault: the device was removed outside our command lists; device removed: 0x887A0005\n");
+            var noPageFaultExit = RunExitDiagnostics.For(5, 5683, logFixture);
+            Check(noPageFaultExit.Advice.Contains("2048 MiB") &&
+                noPageFaultExit.Advice.Contains(LauncherLocale.English ? "already off" : "原本就处于关闭状态") &&
+                noPageFaultExit.Reason.Contains("DRED") &&
+                !noPageFaultExit.Reason.Contains(LauncherLocale.English ? "committed memory" : "提交内存"),
+                "NVIDIA removal without page fault must not be confused with commit exhaustion or disabled frame generation");
             File.WriteAllText(Path.Combine(logFixture, "run-1-5681.log"),
                 "[advisor] NVIDIA 着色器堆仍为默认 512 MiB（可能导致 0x887A0005 设备丢失崩溃）。\n");
             Check(!RunExitDiagnostics.For(5, 5681, logFixture).Reason.Contains("设备丢失"),

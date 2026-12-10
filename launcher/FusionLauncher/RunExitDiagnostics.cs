@@ -81,6 +81,18 @@ internal static class RunExitDiagnostics
                     (LauncherLocale.English ? "In Windows virtual memory settings, use a system-managed page file and close memory-heavy apps. In Graphics & Performance turn frame generation off, then retry the same scene. Keep GPU crash details on in Tools."
                         : "在 Windows 虚拟内存设置中将分页文件改为系统管理，并关闭占用大量内存的程序；到“画面与性能”关闭帧生成，在同一场景复测。“工具”中保留 GPU 崩溃详情记录。") + heapAdvice,
                     Brief(stalledQueue) + " | " + Brief(lowCommit), path);
+            var noPageFault = Find("no list was in flight and no page fault");
+            if (noPageFault is not null && shaderHeap is not null)
+                return new(exitCode,
+                    LauncherLocale.English ? "The NVIDIA GPU device was lost outside the recorded command lists; DRED found no page fault. The 512 MiB shader-heap warning is a possible lead, not proof of the cause."
+                        : "NVIDIA 显卡在已记录的命令列表之外失去响应；DRED 未发现页错误。512 MiB 着色器堆提示是排查线索，不能证明根因。",
+                    (LauncherLocale.English ? "In Troubleshooting, check the NVIDIA shader heap and try Set to 2048 MiB (administrator), then restart the game and retry the same scene. On an 8 GiB GPU, watch VRAM pressure. If it repeats, update or clean-install the NVIDIA driver outside BigGoose and bundle this run's logs."
+                        : "到“故障排查”检查 NVIDIA 着色器堆，可尝试“设置为 2048 MiB（管理员）”，重启游戏后在同一场景复测；8 GiB 显存留意占用。若仍复现，在启动器外更新或干净安装 NVIDIA 驱动，并在“故障排查”打包本次日志。") +
+                    (Find("frame generation off at the start") is not null
+                        ? LauncherLocale.English ? " Frame generation was already off in this run."
+                            : " 本次帧生成原本就处于关闭状态。"
+                        : ""),
+                    Brief(noPageFault) + " | " + Brief(shaderHeap), path);
             return new(exitCode,
                 LauncherLocale.English ? "The D3D12 GPU device was lost during this run. The log alone does not establish why."
                     : "本次运行中 D3D12 显卡设备丢失；仅凭退出码无法确定具体诱因。",
