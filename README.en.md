@@ -4,7 +4,7 @@
 
 BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Graphics, frame generation, input, cache migration, and troubleshooting live in an external interface. The game runs through the packaged `bin/fusion-runtime.exe`. This runtime integrates and adapts open-source code; it does not launch a separate `larp.exe` in the background.
 
-> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.1) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
+> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.2) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
 >
 > Neither this repository nor the release package contains game files. Users must provide their own game directory. This project is not affiliated with or endorsed by the game's developer or publisher.
 
@@ -19,7 +19,15 @@ BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Grap
 
 ## Download and requirements
 
-The current public build is **[v1.1](https://github.com/MuLan994/BigGoose/releases/tag/v1.1)**. Download the complete `BigGoose-v1.1-windows-x64.zip`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+The current public build is **[v1.2](https://github.com/MuLan994/BigGoose/releases/tag/v1.2)**. Download the complete `BigGoose-v1.2-windows-x64.zip`. Its root contains `BigGoose.exe` and `bin` directly. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+
+### What's new in 1.2
+
+- Fixed vehicle Left Ctrl back and phone dismissal. Right Ctrl keeps the backward lean action; Backspace still goes back.
+- Only one launcher instance runs per user session. Launching it again brings the existing window forward.
+- The release ZIP no longer adds an extra enclosing folder.
+- Hardware recommendations now choose a concrete frame generator: DLSS on supported RTX 40/50 cards, otherwise FSR or built-in MVFG according to bundled components. Under 10 GiB of VRAM, the runtime adjusts the streaming budget from the live card budget. XeSS remains a manual option.
+- Troubleshooting now gives clearer steps for pipeline compilation memory exhaustion and NVIDIA device removal.
 
 ### What's new in 1.1
 

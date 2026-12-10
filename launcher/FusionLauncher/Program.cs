@@ -110,8 +110,22 @@ internal static class Program
                     if (!OperationProgressDialog.SmokeTest()) throw new InvalidOperationException("Progress dialog did not finish");
                     Console.WriteLine("PROGRESS_OK");
                     return 0;
+                case "--instance-probe":
+                    if (args.Length < 2) throw new ArgumentException("--instance-probe requires a test name");
+                    using (var probe = LauncherInstance.TryAcquire(args[1]))
+                    {
+                        if (probe is null) { Console.WriteLine("SECOND_SIGNALLED"); return 0; }
+                        Console.WriteLine("OWNER_READY");
+                        return probe.WaitForActivation(TimeSpan.FromSeconds(15)) ? 0 : 1;
+                    }
                 default:
-                    Application.Run(new MainForm(root, autoDiscoverCache: true));
+                    using (var instance = LauncherInstance.TryAcquire())
+                    {
+                        if (instance is null) return 0;
+                        using var form = new MainForm(root, autoDiscoverCache: true);
+                        instance.Listen(form);
+                        Application.Run(form);
+                    }
                     return 0;
             }
         }
@@ -321,21 +335,30 @@ internal static class SelfTest
         var midChoice = Recommender.For(middle, new SdkFiles(true, false, false, false, false)).Settings;
         Check(midChoice.Console == "series-s" && midChoice.Resolution == "1080p" && midChoice.Upscaler == "dlss", "middle hardware tier");
         Check(midChoice.Reflex == "on" && midChoice.FrameGeneration == "2x" &&
-            midChoice.Generator == "auto" && midChoice.StreamBudget == "2500", "NVIDIA 8 GiB complete recommendation");
+            midChoice.Generator == "mvfg" && midChoice.StreamBudget == "auto", "NVIDIA 8 GiB complete recommendation");
         var measuredEight = middle with { Gpus = [new Gpu("RTX 3060 Ti", (ulong)(7.8 * (1UL << 30)), 0x10DE)] };
-        Check(Recommender.For(measuredEight, new SdkFiles(true, false, false, false, false)).Settings.StreamBudget == "2500",
-            "reported 7.8 GiB VRAM must map to the 8 GB budget tier");
+        Check(Recommender.For(measuredEight, new SdkFiles(true, false, false, false, false)).Settings.StreamBudget == "auto",
+            "reported 7.8 GiB VRAM must use the core's live budget tier");
+        var ampere = Recommender.For(measuredEight,
+            new SdkFiles(true, true, true, false, true) { FsrFg = true }).Settings;
+        Check(ampere.Generator == "fsr" && ampere.FrameGeneration == "2x" && ampere.Upscaler == "dlss",
+            "RTX 30 must not be recommended unavailable DLSS frame generation");
         var high = new Hardware("High", 16, 32, "Windows", 3840, 2160, [new Gpu("Radeon high", 16UL << 30, 0x1002)]);
         var highChoice = Recommender.For(high, new SdkFiles(false, false, true, false, false)).Settings;
         Check(highChoice.Console == "series-x" && highChoice.Resolution == "1440p" && highChoice.Upscaler == "fsr", "high hardware tier");
         Check(highChoice.Reflex == "off" && highChoice.AntiLag2 == "off", "AMD defaults");
-        Check(highChoice.FrameGeneration == "2x" && highChoice.Generator == "auto" &&
+        Check(highChoice.FrameGeneration == "2x" && highChoice.Generator == "mvfg" &&
             highChoice.StreamBudget == "auto", "high VRAM recommendation has a fallback generator");
         var amdWithFsrFg = Recommender.For(high, new SdkFiles(false, false, true, false, false) { FsrFg = true }).Settings;
-        Check(amdWithFsrFg.Generator == "auto" && amdWithFsrFg.FrameGeneration == "2x", "AMD FSR recommendation");
+        Check(amdWithFsrFg.Generator == "fsr" && amdWithFsrFg.FrameGeneration == "2x", "AMD FSR recommendation");
+        var smallAmd = high with { Gpus = [new Gpu("Radeon RX 6600", 8UL << 30, 0x1002)] };
+        var smallChoice = Recommender.For(smallAmd,
+            new SdkFiles(false, false, true, false, true) { FsrFg = true }).Settings;
+        Check(smallChoice.Generator == "fsr" && smallChoice.StreamBudget == "auto",
+            "8 GiB AMD recommendation uses core VRAM budget and does not select XeSS by default");
         var ada = high with { Gpus = [new Gpu("GeForce RTX 4070", 12UL << 30, 0x10DE)] };
         var adaChoice = Recommender.For(ada, new SdkFiles(true, true, true, false, false) { FsrFg = true }).Settings;
-        Check(adaChoice.Console == "series-s" && adaChoice.Generator == "auto" && adaChoice.StreamBudget == "3000",
+        Check(adaChoice.Console == "series-s" && adaChoice.Generator == "dlss" && adaChoice.StreamBudget == "3000",
             "12 GiB RTX 40 recommendation");
         var picture = Recommender.RecommendedPictureOptions("en");
         Check(picture.Count == TitleSettingCatalog.All.Length && picture["language"] == "en" &&

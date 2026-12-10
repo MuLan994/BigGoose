@@ -1,5 +1,18 @@
 # 2026-12-09 上游融合核对
 
+## BigGoose 1.2：四库更新取舍（2026-12-10）
+
+| 来源 | 近期更新 | 1.2 的处理 |
+|---|---|---|
+| LarpCity v1.3.0 / v1.3.1 RC | 着色器缓存分域、输入与管线修复、低流预算模糊纹理提示 | 复用本核心现有的显存感知流预算：6–10 GiB 显卡推荐 `auto`，由运行时按实际 DXGI 预算决定，不再用启动器的固定值盖掉它。未把 RC 的 GPU 热路径批量搬入。 |
+| larp-amd 4.6.1 | FSR 帧生成黑闪修复，XeSS 在 8 GiB 显卡上可能严重降低游戏原生帧率 | 推荐配置明确选 DLSS、FSR 或 MVFG；XeSS 保留手动选择，不在低显存设备上自动启用。FSR 呈现修复需要 AMD 实机对照后单独移植。 |
+| Victory Bogdy V1.8 / launcher 1.3 | 启动器设置曾被启动脚本覆盖，现已修复；新增 HDR、原生画质及显存节约 | BigGoose 的设置继续从单一启动器生成运行参数；自检核对帧生成器与超分传递，不再叠加一套脚本覆盖。HDR 和对象密度不在缺少实测时改变默认值。 |
+| MiniXS v2.1 | 动态显存预算、零缓存可玩性、管线等待策略 | 采用“启动器不覆盖核心实时预算”的思路；核心已按当前显存预算调整小显卡的流预算。没有复制其堆分配器或声称相同的帧率、崩溃率。 |
+
+1.2 的具体输入修复、单实例与压缩包根目录属于 BigGoose 自身问题。四库的帧率与稳定性数字均来自各自测试机器，不能当作本包的实测结果。
+
+来源：[LarpCity v1.3.0](https://github.com/larpcity/larp/releases/tag/v1.3.0)、[v1.3.1 RC3](https://github.com/larpcity/larp/releases/tag/v1.3.1-rc.3)、[larp-amd 4.6.1](https://github.com/iceboerg00/larp-amd/releases/tag/amd-4.6.1)、[Victory Bogdy v1.8](https://github.com/ByBogdy/victory-bogdy/releases/tag/v1.8.0)、[MiniXS v2.1.0](https://github.com/Androtim/MiniXS/releases/tag/v2.1.0)。
+
 核对对象：LarpCity `v1.3.0`、larp-amd `amd-4.6.1`、Victory Bogdy `v1.5.0` 的发行说明，及本仓库现有源码。发行说明中的性能数据是各项目自己的测试，未对 BigGoose 做同机 A/B。
 
 | 上游优势 | 当前处理 | 后续验证 |

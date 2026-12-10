@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 $package = & (Join-Path $PSScriptRoot 'package-fusion.ps1')
 $manifest = Get-Content -LiteralPath (Join-Path $package 'manifest.json') -Raw -Encoding utf8 | ConvertFrom-Json
-if ($manifest.version -ne '1.1') { throw "launcher package version mismatch: $($manifest.version)" }
+if ($manifest.version -ne '1.2') { throw "launcher package version mismatch: $($manifest.version)" }
 foreach ($entry in $manifest.files) {
     $actual = (Get-FileHash -LiteralPath (Join-Path $package $entry.path) -Algorithm SHA256).Hash.ToLowerInvariant()
     if ($actual -ne $entry.sha256) { throw "package hash mismatch: $($entry.path)" }
@@ -20,7 +20,7 @@ foreach ($hash in @('926c46bab3b86bd6', '6871d6e4b3ac9a10')) {
 }
 $nativeLauncher = Join-Path $package 'BigGoose.exe'
 if (!(Test-Path -LiteralPath $nativeLauncher -PathType Leaf)) { throw 'native launcher missing from package' }
-if ((Get-Item -LiteralPath $nativeLauncher).VersionInfo.ProductVersion -ne '1.1') { throw 'launcher EXE product version mismatch' }
+if ((Get-Item -LiteralPath $nativeLauncher).VersionInfo.ProductVersion -ne '1.2') { throw 'launcher EXE product version mismatch' }
 foreach ($file in @('bin/dlss/nvngx_dlss.dll', 'bin/dlss/nvngx_dlssg.dll',
     'bin/fsr/amd_fidelityfx_loader_dx12.dll', 'bin/fsr/amd_fidelityfx_upscaler_dx12.dll',
     'bin/fsr/amd_fidelityfx_framegeneration_dx12.dll', 'bin/xess/libxess_fg.dll', 'bin/xess/libxell.dll',
@@ -66,6 +66,32 @@ function Invoke-NativeLauncher([string[]]$arguments) {
 
 $nativeSelfTest = Invoke-NativeLauncher @('--self-test')
 if ($nativeSelfTest.exitCode -ne 0 -or $nativeSelfTest.output -ne 'SELF_TEST_OK') { throw "native launcher self-test failed: $($nativeSelfTest.error)" }
+$probeName = 'BigGoose.Test.' + [guid]::NewGuid().ToString('N')
+$ownerOutput = Join-Path $env:TEMP ($probeName + '.out')
+$owner = Start-Process -FilePath $nativeLauncher -ArgumentList @('--instance-probe', $probeName) `
+    -WindowStyle Hidden -RedirectStandardOutput $ownerOutput -PassThru
+try {
+    $ready = $false
+    for ($attempt = 0; $attempt -lt 100; $attempt++) {
+        if ((Get-Content -LiteralPath $ownerOutput -Raw -ErrorAction SilentlyContinue) -match 'OWNER_READY') {
+            $ready = $true
+            break
+        }
+        if ($owner.HasExited) { break }
+        Start-Sleep -Milliseconds 100
+    }
+    if (!$ready) { throw 'single-instance owner did not become ready' }
+    $second = Invoke-NativeLauncher @('--instance-probe', $probeName)
+    if ($second.exitCode -ne 0 -or $second.output -ne 'SECOND_SIGNALLED') {
+        throw 'second launcher instance was not rejected and signalled'
+    }
+    if (!$owner.WaitForExit(10000) -or $owner.ExitCode -ne 0) {
+        throw 'first launcher did not receive the second-instance activation'
+    }
+} finally {
+    if (!$owner.HasExited) { Stop-Process -Id $owner.Id -Force }
+    Remove-Item -LiteralPath $ownerOutput -Force -ErrorAction SilentlyContinue
+}
 $nativeUi = Invoke-NativeLauncher @('--ui-smoke')
 if ($nativeUi.exitCode -ne 0 -or $nativeUi.output -notmatch 'inputs=(\d+)' -or [int]$Matches[1] -lt 103) { throw "native launcher UI failed: $($nativeUi.error)" }
 $progressUi = Invoke-NativeLauncher @('--progress-smoke')

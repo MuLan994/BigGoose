@@ -4,7 +4,7 @@
 
 BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.1) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.2) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
 >
 > 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
@@ -19,7 +19,15 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 下载与要求
 
-当前公开版本是 **[v1.1](https://github.com/MuLan994/BigGoose/releases/tag/v1.1)**。下载完整的 `BigGoose-v1.1-windows-x64.zip`，无需叠加 LARP 或其他启动器。ZIP 的 SHA-256 会在发行页列出。
+当前公开版本是 **[v1.2](https://github.com/MuLan994/BigGoose/releases/tag/v1.2)**。下载完整的 `BigGoose-v1.2-windows-x64.zip`，无需叠加 LARP 或其他启动器。解压后直接看到 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+
+### 1.2 更新内容
+
+- 修复车内左 Ctrl 返回失效和手机无法收起：左 Ctrl 发送返回，右 Ctrl 保留车内后仰；Backspace 仍可返回。
+- 同一用户会话只保留一个启动器实例；再次双击会唤起已打开的窗口。
+- 发布 ZIP 不再内嵌一层同名文件夹。
+- 推荐设置明确选择可用帧生成器：RTX 40/50 且组件齐全时选 DLSS；其他设备按组件选择 FSR 或内置 MVFG。低于 10 GiB 显存时让核心按当前显存预算自动调整纹理流预算；XeSS 仍可手动选择。
+- 故障排查补充管线编译内存不足与 NVIDIA 设备丢失的具体建议。
 
 ### 1.1 更新内容
 

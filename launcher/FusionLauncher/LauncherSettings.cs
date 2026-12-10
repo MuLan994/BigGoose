@@ -146,6 +146,13 @@ internal static class Recommender
         var upscaler = gpu?.IsNvidia == true && sdk.Dlss ? "dlss"
             : sdk.Fsr ? "fsr" : sdk.Ditto ? "dittosr" : "auto";
         var generationRequested = vram >= 7.5 && upscaler != "auto";
+        // Make the recommendation executable: the runtime's automatic generator
+        // may try NGX on an RTX 20/30 even though those cards have no DLSS FG.
+        var generator = !generationRequested ? "auto"
+            : gpu?.IsNvidia == true && sdk.DlssFg &&
+              System.Text.RegularExpressions.Regex.IsMatch(gpu.Name, @"\bRTX\s*(40|50)\d{2}\b",
+                  System.Text.RegularExpressions.RegexOptions.IgnoreCase) ? "dlss"
+            : sdk.FsrFg && sdk.Fsr ? "fsr" : "mvfg";
         var settings = new LauncherSettings
         {
             Console = strong ? "series-x" : "series-s",
@@ -153,11 +160,13 @@ internal static class Recommender
                 : medium && hardware.ScreenHeight >= 1080 ? "1080p" : "720p",
             FrameRate = strong ? "40" : "30",
             TextureDetail = vram >= 7.5 ? "full" : vram >= 6 ? "1 level down" : "2 levels down",
-            StreamBudget = vram >= 15.5 ? "auto" : vram >= 11.5 ? "3000" : vram >= 7.5 ? "2500" : vram >= 5.5 ? "2000" : "1500",
+            // Below 10 GiB the core already sizes the title's pool from the
+            // current DXGI process budget; a fixed launcher value bypasses it.
+            StreamBudget = vram >= 15.5 ? "auto" : vram >= 11.5 ? "3000" : vram >= 5.5 ? "auto" : "1500",
             Upscaler = upscaler,
             UpscalerScale = strong || vram >= 10 ? "quality" : vram >= 6 ? "balanced" : "performance",
             FrameGeneration = generationRequested ? "2x" : "off",
-            Generator = "auto",
+            Generator = generator,
             Controls = "auto",
             Reflex = gpu?.IsNvidia == true ? "on" : "off",
             AntiLag2 = "off",
@@ -169,7 +178,7 @@ internal static class Recommender
               $"建议 {(settings.Console == "series-x" ? "Series X" : "Series S")} · {settings.Resolution} · {settings.FrameRate} FPS。";
         explanation += settings.FrameGeneration == "off"
             ? "\n缺少可用超分组件或显存不足；帧生成关闭。"
-            : $"\n自动选择可用的 DLSS / FSR / MVFG 帧生成 2x；纹理流预算 {settings.StreamBudget} MiB。";
+            : $"\n帧生成器 {generator.ToUpperInvariant()} 2x；纹理流预算 {(settings.StreamBudget == "auto" ? "随显存动态调整" : settings.StreamBudget + " MiB")}。";
         return new(settings, explanation);
     }
 }
