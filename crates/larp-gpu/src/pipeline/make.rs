@@ -2181,7 +2181,7 @@ fn memory_cap(ram_gib: Option<u64>) -> usize {
     match ram_gib {
         Some(gb) if gb <= 16 => 4,
         Some(gb) if gb <= 24 => 6,
-        Some(gb) if gb <= 32 => 12,
+        Some(gb) if gb <= 32 => 8,
         Some(gb) if gb <= 64 => 16,
         Some(_) => 24,
         None => 8,
@@ -2197,6 +2197,63 @@ fn hold_workers_for(logical: usize, ram_gib: Option<u64>) -> usize {
         .clamp(2, 24)
         .min(memory_cap(ram_gib))
         .max(default_workers_for(logical, ram_gib))
+}
+
+fn available_physical_bytes() -> Option<u64> {
+    use windows_sys::Win32::System::SystemInformation::{GlobalMemoryStatusEx, MEMORYSTATUSEX};
+    let mut mem = MEMORYSTATUSEX {
+        dwLength: size_of::<MEMORYSTATUSEX>() as u32,
+        ..unsafe { std::mem::zeroed() }
+    };
+    // SAFETY: `dwLength` and the writable buffer match MEMORYSTATUSEX.
+    (unsafe { GlobalMemoryStatusEx(&mut mem) } != 0).then_some(mem.ullAvailPhys)
+}
+
+fn compile_headroom() -> Option<(u64, u64)> {
+    Some((SystemCommit::sample()?.headroom(), available_physical_bytes()?))
+}
+
+fn memory_low(commit: u64, physical: u64, threshold: u64) -> bool {
+    commit < threshold || physical < threshold
+}
+
+/// Keep two pipeline workers active when startup compilation is close to the
+/// system commit or physical-memory limit. Check before taking a queued job,
+/// so throttled workers cannot hold a pipeline needed by the two active ones.
+fn wait_for_compile_headroom(worker: usize) {
+    const LOW: u64 = 2 << 30;
+    const RESUME: u64 = 3 << 30;
+    const SAMPLE_STRIDE: u64 = 8;
+    static CHECKS: AtomicU64 = AtomicU64::new(0);
+    static THROTTLED: AtomicBool = AtomicBool::new(false);
+    static WARNED: AtomicBool = AtomicBool::new(false);
+
+    if worker < 2 {
+        return;
+    }
+    let already = THROTTLED.load(Ordering::Relaxed);
+    if !already && !CHECKS.fetch_add(1, Ordering::Relaxed).is_multiple_of(SAMPLE_STRIDE) {
+        return;
+    }
+    let Some((mut commit, mut physical)) = compile_headroom() else {
+        return;
+    };
+    if !already && !memory_low(commit, physical, LOW) {
+        return;
+    }
+    THROTTLED.store(true, Ordering::Relaxed);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        tracing::warn!(commit_mib = commit >> 20, physical_mib = physical >> 20,
+            "pipeline workers: low Windows memory headroom; slowing startup compilation");
+    }
+    while memory_low(commit, physical, RESUME)
+        && (holding_input() || AT_PHASES.load(Ordering::Relaxed))
+    {
+        std::thread::sleep(Duration::from_millis(100));
+        let Some(next) = compile_headroom() else { break };
+        (commit, physical) = next;
+    }
+    THROTTLED.store(false, Ordering::Relaxed);
 }
 
 /// Whether worker `index` leaves: one of those only the hold has
@@ -2250,6 +2307,9 @@ fn workers() -> bool {
                         QUEUE.lock().unwrap_or_else(|e| e.into_inner()).done(i);
                         WORKERS.fetch_sub(1, Ordering::Relaxed);
                         return;
+                    }
+                    if holding_input() || AT_PHASES.load(Ordering::Relaxed) {
+                        wait_for_compile_headroom(i);
                     }
                     let asked = Instant::now();
                     let p = next(i);
@@ -2874,6 +2934,15 @@ mod tests {
     }
 
     #[test]
+    fn compile_pressure_checks_commit_and_physical_memory() {
+        let gib = 1 << 30;
+        assert!(!memory_low(2 * gib, 2 * gib, 2 * gib));
+        assert!(memory_low(gib, 8 * gib, 2 * gib));
+        assert!(memory_low(8 * gib, gib, 2 * gib));
+        assert!(!memory_low(3 * gib, 3 * gib, 3 * gib));
+    }
+
+    #[test]
     fn only_disk_warmed_unasked_pipelines_become_eligible_for_recreation() {
         let base = Arc::new(Pending::new(Vec::new(), None));
         let quad = Pending::quad_of(&base);
@@ -2943,9 +3012,9 @@ mod tests {
     #[test]
     fn default_workers_are_capped_by_memory_and_never_exceed_the_processors_share() {
         // 12 threads: 9 by the processors, 8 with 32 GiB (reported as 31).
-        assert_eq!(default_workers_for(12, Some(31)), 9);
-        assert_eq!(default_workers_for(12, Some(32)), 9);
-        assert_eq!(default_workers_for(24, Some(31)), 12);
+        assert_eq!(default_workers_for(12, Some(31)), 8);
+        assert_eq!(default_workers_for(12, Some(32)), 8);
+        assert_eq!(default_workers_for(24, Some(31)), 8);
         assert_eq!(default_workers_for(12, Some(15)), 4);
         assert_eq!(default_workers_for(12, Some(23)), 6);
         assert_eq!(default_workers_for(12, Some(63)), 9);
@@ -3040,10 +3109,10 @@ mod tests {
 
     #[test]
     fn the_hold_has_a_worker_for_each_processor_within_the_memory_and_the_extra_leave_after() {
-        assert_eq!(hold_workers_for(12, Some(31)), 12);
+        assert_eq!(hold_workers_for(12, Some(31)), 8);
         assert_eq!(hold_workers_for(12, Some(15)), 4);
         assert_eq!(hold_workers_for(12, Some(23)), 6);
-        assert_eq!(hold_workers_for(16, Some(31)), 12);
+        assert_eq!(hold_workers_for(16, Some(31)), 8);
         assert_eq!(hold_workers_for(32, Some(63)), 16);
         assert_eq!(hold_workers_for(64, Some(255)), 24);
         assert_eq!(hold_workers_for(1, None), 2);

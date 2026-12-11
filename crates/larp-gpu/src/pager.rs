@@ -184,7 +184,17 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     if physical == 0 || physical >= (10 << 30) {
         return 0;
     }
-    (process_budget.min(physical) / 3) & !0xFFFF
+    let available = process_budget.min(physical);
+    let third = available / 3;
+    // Below about 2.4 GiB the title can refuse enough streaming loads to
+    // leave roads and characters absent on 6 GiB cards. Keep half of the
+    // process budget as a hard ceiling for this floor under tighter pressure.
+    let floor = if physical >= (6 << 30) {
+        (2400 << 20).min(available / 2)
+    } else {
+        0
+    };
+    third.max(floor) & !0xFFFF
 }
 
 /// Where the title's pool budget came from: [`BUDGET_TITLES`] until
@@ -1387,13 +1397,16 @@ mod tests {
             auto_stream_budget(2000 * MIB, 16 << 30, 16 << 30),
             2000 * MIB
         );
-        // No ask: a third of the smaller of process budget and the adapter's
-        // physical memory, gated on the physical size being under 10 GiB.
+        // No ask: a third of the smaller budget, with a bounded 2.4 GiB
+        // streaming floor on 6-8 GiB cards to avoid missing world assets.
         assert_eq!(
             auto_stream_budget(0, 8 << 30, 8 << 30),
             ((8 << 30) / 3) & !0xFFFF
         );
-        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), 2 << 30);
+        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), 2400 * MIB);
+        assert_eq!(auto_stream_budget(0, 5100 * MIB, 6 << 30), 2400 * MIB);
+        assert_eq!(auto_stream_budget(0, 4 << 30, 6 << 30), 2 << 30);
+        assert_eq!(auto_stream_budget(0, 3 << 30, 4 << 30), 1 << 30);
         // A larger adapter whose process budget currently sits below the
         // gate (pressure, or a low --card-budget) is not a small card.
         assert_eq!(auto_stream_budget(0, 8 << 30, 16 << 30), 0);

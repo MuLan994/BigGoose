@@ -267,11 +267,16 @@ pub(crate) fn may_grow(bytes: u64) -> bool {
 /// counted with the use: a load makes many copies between two looks.
 pub(crate) fn may_place(bytes: u64) -> bool {
     let Some(f) = figures() else { return true };
-    let may = f.used + PLACED_SINCE.load(Relaxed) + bytes <= f.budget / 10 * 8;
-    if may {
-        PLACED_SINCE.fetch_add(bytes, Relaxed);
-    }
-    may
+    reserve_placement(&PLACED_SINCE, f.used, f.budget / 10 * 8, bytes)
+}
+
+fn reserve_placement(placed: &AtomicU64, used: u64, limit: u64, bytes: u64) -> bool {
+    placed
+        .fetch_update(Relaxed, Relaxed, |current| {
+            let next = current.checked_add(bytes)?;
+            (next <= limit.checked_sub(used)?).then_some(next)
+        })
+        .is_ok()
 }
 
 /// Whether the host copies of the title's alias pool share memory as the
@@ -303,6 +308,33 @@ const SHARE_UNDER: u64 = 10 << 30;
 
 /// The bytes [`may_place`] allowed since the last look at the system.
 static PLACED_SINCE: AtomicU64 = AtomicU64::new(0);
+
+#[cfg(test)]
+mod placement_budget_tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_reservations_stay_within_budget() {
+        let placed = AtomicU64::new(0);
+        let barrier = std::sync::Barrier::new(8);
+        let winners = std::thread::scope(|scope| {
+            let workers: Vec<_> = (0..8)
+                .map(|_| scope.spawn(|| {
+                    barrier.wait();
+                    reserve_placement(&placed, 16, 24, 8)
+                }))
+                .collect();
+            workers
+                .into_iter()
+                .map(|worker| usize::from(worker.join().unwrap()))
+                .sum::<usize>()
+        });
+        assert_eq!(winners, 1);
+        assert_eq!(placed.load(Relaxed), 8);
+        assert!(!reserve_placement(&placed, 25, 24, 0));
+        assert!(!reserve_placement(&placed, 0, u64::MAX, u64::MAX));
+    }
+}
 
 // What was given up and what went past the target, since the last line.
 const LOOKS: usize = 0;

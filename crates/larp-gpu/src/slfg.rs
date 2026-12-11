@@ -63,6 +63,11 @@ const VIEWPORT_FG: u32 = 0;
 /// the input copies of `crate::dlssfg`.
 const INPUT_STATE: u32 = 0x40;
 
+/// Streamline still fills DLSS-G state when it reports tight VRAM (SDK result 39).
+const fn dlssg_result_ok(code: i32) -> bool {
+    code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM
+}
+
 macro_rules! once {
     ($level:ident, $($arg:tt)*) => {{
         static ONCE: std::sync::Once = std::sync::Once::new();
@@ -1138,7 +1143,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
             .dlssg_get_state
             .map_or(-1, |get| unsafe { get(&viewport, &mut s, &options) });
         crate::mfg::try_unlock_loaded_providers();
-        let native_most = if code == 0 {
+        let native_most = if dlssg_result_ok(code) {
             s.num_frames_to_generate_max.clamp(1, 5)
         } else {
             1
@@ -1188,7 +1193,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
         result = abi::result_name(code),
         "Streamline: DLSS Frame Generation switched"
     );
-    if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+    if dlssg_result_ok(code) {
         if on && !was_on {
             crate::mfg::try_unlock_loaded_providers();
         }
@@ -1230,7 +1235,7 @@ fn switch(functions: &Functions, state: &mut State, on: bool, wanted: u32, size:
                 result = abi::result_name(code),
                 "Streamline: slDLSSGSetOptions stepped down generated frames"
             );
-            if code == abi::RESULT_OK || code == abi::RESULT_WARN_OUT_OF_VRAM {
+            if dlssg_result_ok(code) {
                 state.on = true;
                 state.generated = fallback;
                 state.most = state.most.min(fallback);
@@ -1271,8 +1276,11 @@ pub(crate) fn after_present() {
     let viewport = abi::ViewportHandle::new(VIEWPORT_FG);
     // SAFETY: a structure to fill, no options.
     let code = unsafe { get_state(&viewport, &mut state, std::ptr::null()) };
-    if code != 0 {
+    if !dlssg_result_ok(code) {
         return;
+    }
+    if code == abi::RESULT_WARN_OUT_OF_VRAM {
+        once!(info, "Streamline: DLSS-G state reports low VRAM; keeping the reported frame-generation state");
     }
     FG_PER.store(state.num_frames_actually_presented.max(1), Relaxed);
     SHOWN.fetch_add(u64::from(state.num_frames_actually_presented), Relaxed);
@@ -1365,6 +1373,14 @@ pub(crate) fn line(frames: f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dlssg_state_accepts_nonfatal_vram_warning() {
+        assert!(dlssg_result_ok(abi::RESULT_OK));
+        assert!(dlssg_result_ok(abi::RESULT_WARN_OUT_OF_VRAM));
+        assert!(!dlssg_result_ok(24));
+        assert!(!dlssg_result_ok(-1));
+    }
 
     #[test]
     fn backend_variable_asks_streamline_only_by_its_names() {
