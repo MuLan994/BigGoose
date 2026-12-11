@@ -301,6 +301,19 @@ internal static class SelfTest
             File.WriteAllText(Path.Combine(fakeShaders, "fixture.dxil"), "fixture");
             File.WriteAllText(Path.Combine(configFixture, "game_scarlett_master.exe"), "fixture");
             var launchSpec = LaunchLogic.CreateProcess(sample, fakeRoot);
+            Check(launchSpec.Environment["LARP_PROMPTS"] == "auto" &&
+                !launchSpec.Environment.ContainsKey("LARP_SKIP_INTRO"), "default prompt and intro choices");
+            sample.Controls = "pad";
+            sample.SkipIntro = true;
+            var padSpec = LaunchLogic.CreateProcess(sample, fakeRoot);
+            Check(padSpec.Environment["LARP_PROMPTS"] == "xbox" &&
+                padSpec.Environment["LARP_SKIP_INTRO"] == "1", "pad prompts and skip intro must reach runtime");
+            sample.PromptStyle = "playstation";
+            Check(LaunchLogic.CreateProcess(sample, fakeRoot).Environment["LARP_PROMPTS"] == "playstation",
+                "explicit prompt style must override input mode");
+            sample.Controls = "auto";
+            sample.SkipIntro = false;
+            sample.PromptStyle = "auto";
             Check(launchSpec.Environment["FUSION_RETURN_TO_LAUNCHER"] == "1", "game must return to launcher after exit");
             Check(launchSpec.Environment["LARP_CACHE_DIR"] == CacheManager.Root(fakeRoot), "cache should be beside launcher");
             Check(launchSpec.Environment["LARP_DATA_DIR"] == Path.Combine(

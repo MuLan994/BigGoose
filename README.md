@@ -4,7 +4,7 @@
 
 BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.2) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.3) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
 >
 > 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
@@ -19,13 +19,20 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 下载与要求
 
-当前公开版本是 **[v1.2](https://github.com/MuLan994/BigGoose/releases/tag/v1.2)**。下载完整的 `BigGoose-v1.2-windows-x64.zip`，无需叠加 LARP 或其他启动器。解压后直接看到 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+当前公开版本是 **[v1.3](https://github.com/MuLan994/BigGoose/releases/tag/v1.3)**。下载完整的 `BigGoose-v1.3-windows-x64.zip`，无需叠加 LARP 或其他启动器。发行包内统一为 `BigGoose/` 目录，里面是 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+
+### 1.3 更新内容
+
+- 首页顶部加入“关注作者抖音”按钮，用系统默认浏览器打开作者主页。
+- 首页启动按钮旁可勾选“跳过片头”；输入页可选 Xbox、PlayStation 或键盘图标，默认跟随输入方式。
+- 修复自动输入模式下手柄刚有动作时左 Ctrl／Backspace 暂时无法返回或收起手机的问题；右 Ctrl 仍用于车内后仰。
+- 发布 ZIP 名称继续带版本号，包内安装目录固定为 `BigGoose/`；合并升级可保留同目录的 `cache/` 管线缓存。
 
 ### 1.2 更新内容
 
 - 修复车内左 Ctrl 返回失效和手机无法收起：左 Ctrl 发送返回，右 Ctrl 保留车内后仰；Backspace 仍可返回。
 - 同一用户会话只保留一个启动器实例；再次双击会唤起已打开的窗口。
-- 发布 ZIP 不再内嵌一层同名文件夹。
+- 发布 ZIP 的内容直接位于压缩包根目录。
 - 推荐设置明确选择可用帧生成器：RTX 40/50 且组件齐全时选 DLSS；其他设备按组件选择 FSR 或内置 MVFG。低于 10 GiB 显存时让核心按当前显存预算自动调整纹理流预算；XeSS 仍可手动选择。
 - 故障排查补充管线编译内存不足与 NVIDIA 设备丢失的具体建议。
 
@@ -39,7 +46,7 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 五步启动
 
-1. 下载完整 ZIP，解压到**可写**目录。不要在压缩包预览窗口里直接运行，也不要只拷贝 EXE。
+1. 下载完整 ZIP，解压到**可写**目录。包内的 `BigGoose/` 可直接覆盖旧版同名目录，保留其中的 `cache/` 管线缓存。不要先删除旧目录，也不要在压缩包预览窗口里直接运行或只拷贝 EXE。Windows“全部解压”会默认另建一个与 ZIP 同名的外层目录；升级时请把解压目标选为旧 `BigGoose/` 的父目录，或将包内 `BigGoose/` 合并到旧目录。
 2. 双击根目录 `BigGoose.exe`。首次打开会检测硬件和现有缓存；发现旧 LARP 缓存时，会显示来源并等待确认后复制。
 3. 在“首页 · 启动”选择自己的游戏目录，应包含 `game_scarlett_master.exe`。点击“检测游戏文件”查看缺失或空文件。
 4. 查看推荐设置并按需应用，在“画面与性能”确认超分和帧生成。选项修改后自动保存。首次启动或驱动变更后，管线准备可能需要一段时间。

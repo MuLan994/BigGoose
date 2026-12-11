@@ -303,6 +303,26 @@ fn maps_keys() -> bool {
     )
 }
 
+fn keyboard_return_held(keys: &[KeyState]) -> bool {
+    keys.iter().any(|key| matches!(key.virtual_key, 0x08 | 0x11 | 0xA2))
+}
+
+#[cfg(test)]
+mod keyboard_return_tests {
+    use super::{KeyState, keyboard_return_held};
+
+    #[test]
+    fn left_ctrl_and_backspace_survive_auto_pad_handoff() {
+        let held = |vk| [KeyState { virtual_key: vk, ..KeyState::default() }];
+        for vk in [0x08, 0x11, 0xA2] {
+            assert!(keyboard_return_held(&held(vk)));
+        }
+        for vk in [0xA3, b'W', 0x20] {
+            assert!(!keyboard_return_held(&held(vk)));
+        }
+    }
+}
+
 #[cfg(test)]
 #[test]
 fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_another_pad() {
@@ -1097,6 +1117,13 @@ impl State {
         }
         let typed = if mapped {
             fallback(&keys)
+        } else if !blocked && mouse::controls_mode() == mouse::ControlsMode::Auto
+            && keyboard_return_held(&keys)
+        {
+            // Auto mode briefly gives the pad priority after pad activity.
+            // Keep the keyboard's return/phone-close action available during
+            // that hand-off without re-enabling movement or camera input.
+            PadState { buttons: B, ..PadState::default() }
         } else {
             PadState::default()
         };

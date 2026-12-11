@@ -19,6 +19,8 @@ internal sealed class LauncherSettings
     public string DlssBackend { get; set; } = "ngx";
     public string MvfgGhost { get; set; } = "0";
     public string Controls { get; set; } = "auto";
+    public string PromptStyle { get; set; } = "auto";
+    public bool SkipIntro { get; set; }
     public string SdlController { get; set; } = "off";
     public string Reflex { get; set; } = "off";
     public string AntiLag2 { get; set; } = "off";
@@ -199,6 +201,7 @@ internal static class LaunchLogic
         [nameof(LauncherSettings.DlssBackend)] = ["ngx", "streamline"],
         [nameof(LauncherSettings.MvfgGhost)] = ["0", "25", "50", "75", "100"],
         [nameof(LauncherSettings.Controls)] = ["auto", "mnk", "pad"],
+        [nameof(LauncherSettings.PromptStyle)] = ["auto", "xbox", "playstation", "keys"],
         [nameof(LauncherSettings.SdlController)] = ["off", "on"],
         [nameof(LauncherSettings.Reflex)] = ["off", "on", "boost"],
         [nameof(LauncherSettings.AntiLag2)] = ["off", "on"]
@@ -290,7 +293,8 @@ internal static class LaunchLogic
             "LARP_ADAPTER", "LARP_DLSS_PATH", "LARP_FSR_PATH", "LARP_DITTOSR_PATH",
             "LARP_PIPELINE_CACHE_DIR", "LARP_D3D12_DRED", "LARP_CONTROLS_INI",
             "LARP_LANGUAGE", "LARP_SHARPENING", "LARP_HUD_PLACEMENT", "LARP_HUD_SCALE",
-            "LARP_EXPOSURE", "LARP_CVV", "LARP_FIRST_PERSON", "LARP_IME_DETACH"
+            "LARP_EXPOSURE", "LARP_CVV", "LARP_FIRST_PERSON", "LARP_IME_DETACH",
+            "LARP_PROMPTS", "LARP_SKIP_INTRO"
         }) info.Environment.Remove(name);
         var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
         info.Environment["LARP_GAME_DIR"] = s.GameDirectory;
@@ -306,6 +310,13 @@ internal static class LaunchLogic
         info.Environment["LARP_FRAME_RATE"] = s.FrameRate;
         info.Environment["LARP_TEXTURE_DETAIL"] = s.TextureDetail;
         info.Environment["LARP_CONTROLS"] = s.Controls;
+        info.Environment["LARP_PROMPTS"] = s.PromptStyle == "auto" ? s.Controls switch
+        {
+            "mnk" => "keys",
+            "pad" => "xbox",
+            _ => "auto"
+        } : s.PromptStyle;
+        if (s.SkipIntro) info.Environment["LARP_SKIP_INTRO"] = "1";
         if (s.SdlController == "on") info.Environment["LARP_SDL_PATH"] = Path.Combine(root, "bin", "sdl");
         info.Environment["LARP_REFLEX"] = s.Reflex;
         info.Environment["LARP_ANTILAG2"] = s.AntiLag2;

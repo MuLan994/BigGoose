@@ -12,6 +12,7 @@ internal sealed class MainForm : Form
     private static readonly Color Muted = LauncherTheme.Muted;
     private static readonly Color Accent = LauncherTheme.Accent;
     private static readonly Color Good = LauncherTheme.Mint;
+    private const string AuthorDouyinUrl = "https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ?from_tab_name=main&is_search=0&list_name=follow&nt=0";
     private readonly string root;
     private readonly string? classicPresetText;
     private readonly string? settingsFile;
@@ -27,6 +28,7 @@ internal sealed class MainForm : Form
     private string? currentDiagnostic;
     private readonly CheckBox worldSmithEnabled = new();
     private readonly CheckBox gpuCrashDiagnostics = new();
+    private readonly CheckBox skipIntro = new();
     private readonly Button launchButton = Button("启动游戏", true);
     private Button? applyRecommendationButton;
     private readonly ComboBox languageChoice = new NoWheelComboBox();
@@ -221,7 +223,15 @@ internal sealed class MainForm : Form
         launchButton.Width = 190;
         launchButton.Font = new Font("Microsoft YaHei UI", 12.5f, FontStyle.Bold);
         launchButton.Click += (_, _) => StartGame();
+        skipIntro.Text = LauncherLocale.T("跳过片头");
+        skipIntro.AutoSize = true;
+        skipIntro.Dock = DockStyle.Right;
+        skipIntro.Padding = new Padding(0, 0, 16, 0);
+        skipIntro.ForeColor = TextColor;
+        skipIntro.Font = new Font("Microsoft YaHei UI", 10.5f);
+        skipIntro.CheckedChanged += (_, _) => PersistSettings();
         footer.Controls.Add(statusText);
+        footer.Controls.Add(skipIntro);
         footer.Controls.Add(launchButton);
         Controls.Add(footer);
 
@@ -352,6 +362,18 @@ internal sealed class MainForm : Form
         }
 
         var home = NewPage("首页");
+        var homeHero = home.Page.Controls.OfType<HeroPanel>().Single();
+        var followAuthor = Button("关注作者抖音");
+        followAuthor.SetBounds(0, 32, 164, 38);
+        followAuthor.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+        homeHero.Controls.Add(followAuthor);
+        homeHero.Resize += (_, _) => followAuthor.Left = homeHero.ClientSize.Width - followAuthor.Width - 20;
+        followAuthor.Left = homeHero.ClientSize.Width - followAuthor.Width - 20;
+        followAuthor.Click += (_, _) =>
+        {
+            try { Process.Start(new ProcessStartInfo(AuthorDouyinUrl) { UseShellExecute = true }); }
+            catch (Exception ex) { ShowError(LauncherLocale.English ? $"Could not open the author's Douyin page: {ex.Message}" : $"无法打开作者抖音主页：{ex.Message}"); }
+        };
         var gameCard = CardPanel(160);
         gameCard.Dock = DockStyle.None;
         gameCard.Width = 650;
@@ -446,6 +468,7 @@ internal sealed class MainForm : Form
         var input = NewPage("输入与延迟");
         AddGroup(input.Content, "响应与设备");
         AddChoice(input, nameof(LauncherSettings.Controls), "输入方式", "自动、键鼠或手柄", ["auto", "mnk", "pad"]);
+        AddChoice(input, nameof(LauncherSettings.PromptStyle), "游戏内按键图标", "默认跟随输入方式；自动输入会在启动时检测手柄", ["auto", "xbox", "playstation", "keys"]);
         AddChoice(input, nameof(LauncherSettings.SdlController), "SDL3 手柄兼容", "随包提供；开启后支持更多手柄，但会替代原生 PlayStation HID 读取", ["off", "on"]);
         AddChoice(input, nameof(LauncherSettings.Reflex), "NVIDIA Reflex", "仅 NVIDIA 显卡有效", ["off", "on", "boost"]);
         AddChoice(input, nameof(LauncherSettings.AntiLag2), "AMD Anti-Lag 2", "需支持该接口的 AMD 驱动", ["off", "on"]);
@@ -1062,6 +1085,7 @@ internal sealed class MainForm : Form
         ("language", "it") => "意大利语",
         ("hud_placement", "centered") => "居中",
         ("hud_placement", "screen edges") => "屏幕边缘",
+        (nameof(LauncherSettings.PromptStyle), "auto") => "跟随输入方式",
         (_, "auto") => "自动选择",
         (_, "off") => "关闭",
         (_, "on") => "开启",
@@ -1079,6 +1103,9 @@ internal sealed class MainForm : Form
         (nameof(LauncherSettings.UpscalerScale), "ultra performance") => "极致性能",
         (nameof(LauncherSettings.Controls), "mnk") => "键盘与鼠标",
         (nameof(LauncherSettings.Controls), "pad") => "手柄",
+        (nameof(LauncherSettings.PromptStyle), "xbox") => "Xbox 手柄图标",
+        (nameof(LauncherSettings.PromptStyle), "playstation") => "PlayStation 手柄图标",
+        (nameof(LauncherSettings.PromptStyle), "keys") => "键盘图标",
         (nameof(LauncherSettings.Reflex), "boost") => "开启 + Boost",
         (nameof(LauncherSettings.MvfgGhost), "0") => "默认（不调整）",
         (nameof(LauncherSettings.Generator), "ditto") => "DittoSR",
@@ -1315,6 +1342,8 @@ internal sealed class MainForm : Form
         recommended.PipelineCacheDirectory = settings.PipelineCacheDirectory;
         recommended.WorldSmithEnabled = worldSmithEnabled.Checked;
         recommended.GpuCrashDiagnostics = gpuCrashDiagnostics.Checked;
+        recommended.SkipIntro = skipIntro.Checked;
+        recommended.PromptStyle = before.PromptStyle;
         ShowSettings(recommended);
         if (pendingControls is not null)
         {
@@ -1580,6 +1609,7 @@ internal sealed class MainForm : Form
         gameDirectory.Text = source.GameDirectory;
         worldSmithEnabled.Checked = source.WorldSmithEnabled;
         gpuCrashDiagnostics.Checked = source.GpuCrashDiagnostics;
+        skipIntro.Checked = source.SkipIntro;
         foreach (var (key, combo) in inputs)
         {
             var value = key == nameof(LauncherSettings.Generator) && source.FrameGeneration.StartsWith("xess-", StringComparison.Ordinal)
@@ -1643,6 +1673,7 @@ internal sealed class MainForm : Form
         current.TitleOptions["language"] = LauncherLocale.GameLanguage;
         current.WorldSmithEnabled = worldSmithEnabled.Checked;
         current.GpuCrashDiagnostics = gpuCrashDiagnostics.Checked;
+        current.SkipIntro = skipIntro.Checked;
         foreach (var (key, combo) in inputs)
             typeof(LauncherSettings).GetProperty(key)!.SetValue(current, (combo.SelectedItem as SettingChoice)?.Value);
         foreach (var (key, combo) in titleInputs)
