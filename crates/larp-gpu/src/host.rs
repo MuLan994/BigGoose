@@ -3432,6 +3432,7 @@ fn create() -> windows::core::Result<Host> {
         let desc = adapter.as_ref().and_then(|adapter| adapter.GetDesc1().ok());
         let is_amd = desc.as_ref().is_some_and(|desc| desc.VendorId == 0x1002);
         larp_shader::emit::set_host_amd(is_amd);
+        larp_shader::emit::set_host_nvidia(desc.as_ref().is_some_and(|desc| desc.VendorId == 0x10de));
         let generation = desc
             .as_ref()
             .filter(|_| is_amd)

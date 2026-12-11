@@ -81,6 +81,7 @@ fn build() -> &'static [u8; 32] {
         // for them then): known once the host is made, as it is now.
         hash.update(&[
             u8::from(larp_shader::emit::host_uses_wave32()),
+            u8::from(larp_shader::emit::host_nvidia()),
             u8::from(larp_shader::emit::host_is_amd()),
             u8::from(larp_shader::emit::heap_first_lane()),
         ]);

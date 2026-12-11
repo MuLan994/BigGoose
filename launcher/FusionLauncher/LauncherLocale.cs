@@ -170,7 +170,7 @@ internal static class LauncherLocale
         ["快速转视角有重影或复杂场景掉帧时，可先关闭帧生成对照。"] = "If fast turns ghost or busy scenes slow down, compare with generation off.",
         ["输入方式"] = "Input method",
         ["游戏内按键图标"] = "In-game button icons",
-        ["默认跟随输入方式；自动输入会在启动时检测手柄"] = "Follows input mode by default; automatic input detects controllers at launch",
+        ["默认在启动时检测手柄类型；也可固定图标避免设备识别变化"] = "Detects the controller type at launch by default; you can lock the icon style to avoid device changes",
         ["跟随输入方式"] = "Follow input method",
         ["Xbox 手柄图标"] = "Xbox controller icons",
         ["PlayStation 手柄图标"] = "PlayStation controller icons",

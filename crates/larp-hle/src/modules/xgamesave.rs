@@ -1095,13 +1095,17 @@ extern "system" fn delete_blob(_: This, update: *mut Update, name: *const c_char
 }
 
 extern "system" fn submit_async(_: This, update: *const Update, block: *mut AsyncBlock) -> HRESULT {
+    let start = std::time::Instant::now();
     let hr = get(update).map_or(E_INVALIDARG, Update::submit);
+    tracing::info!(elapsed_ms = start.elapsed().as_millis(), result = hr,
+        "game save: submit completed");
     xasync::finished(block, (&raw const SUBMIT).cast(), hr)
 }
 extern "system" fn submit_result(_: This, block: *mut AsyncBlock) -> HRESULT {
     let none = std::ptr::null_mut();
     xasync::XAsyncGetResult(block, (&raw const SUBMIT).cast(), 0, none, none.cast())
 }
+
 
 static VTABLE: Methods<30> = Methods([
     missing::<0> as *const (),

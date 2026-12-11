@@ -110,9 +110,19 @@ internal static class RunExitDiagnostics
                     : "使用当前 BigGoose 版本重试并等待管线重新编译。若仍复现，请在启动器外更新 AMD 显卡驱动，并在“故障排查”打包运行日志。",
                 Brief(amdCompilerCrash), path);
         var shader = Find("shader: does not translate");
-        var failure = lines.LastOrDefault(line => line.Contains(" ERROR ", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("panicked at", StringComparison.OrdinalIgnoreCase) ||
-            line.Contains("fatal", StringComparison.OrdinalIgnoreCase));
+        // The NVIDIA driver updater may fail while the bundled Streamline plugin
+        // still initializes and enables DLSS-G. Do not report that updater line
+        // as the game's cause when a later Streamline success is recorded.
+        var updaterFailureIndex = Array.FindLastIndex(lines, IsDriverUpdaterFailure);
+        var dlssgStartedAfterUpdater = updaterFailureIndex >= 0 &&
+            lines.Skip(updaterFailureIndex + 1).Any(line =>
+                line.Contains("Streamline: DLSS Frame Generation switched on=true", StringComparison.OrdinalIgnoreCase) &&
+                line.Contains("result=\"ok\"", StringComparison.OrdinalIgnoreCase));
+        var failure = lines.LastOrDefault(line =>
+            !((dlssgStartedAfterUpdater && IsDriverUpdaterFailure(line))) &&
+            (line.Contains(" ERROR ", StringComparison.OrdinalIgnoreCase) ||
+             line.Contains("panicked at", StringComparison.OrdinalIgnoreCase) ||
+             line.Contains("fatal", StringComparison.OrdinalIgnoreCase)));
         if (shader is not null && (failure is null || Array.LastIndexOf(lines, shader) > Array.LastIndexOf(lines, failure)))
             return new(exitCode,
                 LauncherLocale.English ? "A shader failed to translate; some draws may be dropped. This may not be the direct cause of the exit."
@@ -164,8 +174,14 @@ internal static class RunExitDiagnostics
         using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         stream.Seek(Math.Max(0, stream.Length - (2L << 20)), SeekOrigin.Begin);
         using var reader = new StreamReader(stream);
-        return reader.ReadToEnd().Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var plain = System.Text.RegularExpressions.Regex.Replace(reader.ReadToEnd(), "\\x1B\\[[0-9;]*[A-Za-z]", "");
+        return plain.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     private static string? Brief(string? line) => line is null ? null : line.Length <= 360 ? line : line[..360] + "…";
+
+    internal static bool IsDriverUpdaterFailure(string line) =>
+        line.Contains("ota.cpp", StringComparison.OrdinalIgnoreCase) &&
+        line.Contains("Failed to create process", StringComparison.OrdinalIgnoreCase) &&
+        line.Contains("nvngx_update.exe", StringComparison.OrdinalIgnoreCase);
 }

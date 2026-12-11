@@ -484,7 +484,7 @@ internal sealed class MainForm : Form
         var input = NewPage("输入与延迟");
         AddGroup(input.Content, "响应与设备");
         AddChoice(input, nameof(LauncherSettings.Controls), "输入方式", "自动、键鼠或手柄", ["auto", "mnk", "pad"]);
-        AddChoice(input, nameof(LauncherSettings.PromptStyle), "游戏内按键图标", "默认跟随输入方式；自动输入会在启动时检测手柄", ["auto", "xbox", "playstation", "keys"]);
+        AddChoice(input, nameof(LauncherSettings.PromptStyle), "游戏内按键图标", "默认在启动时检测手柄类型；也可固定图标避免设备识别变化", ["auto", "xbox", "playstation", "keys"]);
         AddChoice(input, nameof(LauncherSettings.SdlController), "SDL3 手柄兼容", "随包提供；开启后支持更多手柄，但会替代原生 PlayStation HID 读取", ["off", "on"]);
         AddChoice(input, nameof(LauncherSettings.Reflex), "NVIDIA Reflex", "仅 NVIDIA 显卡有效", ["off", "on", "boost"]);
         AddChoice(input, nameof(LauncherSettings.AntiLag2), "AMD Anti-Lag 2", "需支持该接口的 AMD 驱动", ["off", "on"]);
@@ -1180,9 +1180,34 @@ internal sealed class MainForm : Form
         var mvfgActive = false;
         var memoryExhausted = false;
         var lowCommit = false;
+        var ignoredStreamBudget = false;
+        var streamRefusals = false;
+        var driverUpdaterFailed = false;
+        var streamlineFgStarted = false;
+        var seriesS = false;
+        var recentGameplayFps = new Queue<double>(5);
         foreach (var raw in File.ReadLines(latest.FullName))
         {
             var line = System.Text.RegularExpressions.Regex.Replace(raw, "\\x1B\\[[0-9;]*[A-Za-z]", "");
+            var fpsMatch = System.Text.RegularExpressions.Regex.Match(line,
+                @"larp_gpu::host: (\d+(?:\.\d+)?) fps,.*?(\d+) draws/frame");
+            if (fpsMatch.Success && int.Parse(fpsMatch.Groups[2].Value) > 1000 &&
+                double.TryParse(fpsMatch.Groups[1].Value, System.Globalization.NumberStyles.Float,
+                    System.Globalization.CultureInfo.InvariantCulture, out var fps))
+            {
+                if (recentGameplayFps.Count == 5) recentGameplayFps.Dequeue();
+                recentGameplayFps.Enqueue(fps);
+            }
+            if (line.Contains("the budget asked for (--stream-budget) is not below the title's", StringComparison.OrdinalIgnoreCase))
+                ignoredStreamBudget = true;
+            if (System.Text.RegularExpressions.Regex.IsMatch(line,
+                @"streamed memory:\s*[1-9]\d*\s+refusals of", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                streamRefusals = true;
+            if (RunExitDiagnostics.IsDriverUpdaterFailure(line)) driverUpdaterFailed = true;
+            if (line.Contains("Streamline: DLSS Frame Generation switched on=true", StringComparison.OrdinalIgnoreCase) &&
+                line.Contains("result=\"ok\"", StringComparison.OrdinalIgnoreCase)) streamlineFgStarted = true;
+            if (line.StartsWith("console", StringComparison.OrdinalIgnoreCase) &&
+                line.Contains("Xbox Series S", StringComparison.OrdinalIgnoreCase)) seriesS = true;
             if (line.Contains("selected adapter", StringComparison.OrdinalIgnoreCase) &&
                 System.Text.RegularExpressions.Regex.IsMatch(line, @"\bRTX\s*30\d{2}\b", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 rtx30 = true;
@@ -1201,6 +1226,22 @@ internal sealed class MainForm : Form
             lines.Enqueue(line);
         }
         var hints = new List<string>();
+        if (recentGameplayFps.Count >= 3 && recentGameplayFps.All(fps => fps < 30))
+            hints.Add(LauncherLocale.English
+                ? $"• Recent gameplay averaged about {recentGameplayFps.Average():F0} native FPS. Generated frames cannot make controls update faster. Turn frame generation off for a comparison, {(seriesS ? "try 936p or 720p" : "lower the console preset or resolution")}, and keep Reflex on. Re-enable at 2x only after native FPS improves."
+                : $"• 最近游戏场景约 {recentGameplayFps.Average():F0} 原生 FPS。生成帧不能加快操作响应。请先关闭帧生成对照，{(seriesS ? "把输出分辨率降至 936p 或 720p" : "降低主机档位或分辨率")}，并保持 Reflex 开启；原生帧率提高后再尝试 2x。");
+        if (ignoredStreamBudget)
+            hints.Add(LauncherLocale.English
+                ? "• The selected streaming budget exceeds the game's own limit, so this value was ignored. Choose Automatic or a lower value in Graphics & Performance."
+                : "• 当前纹理流预算高于游戏自身上限，设置没有生效。请在“画面与性能”中改为“自动”或更低的数值。");
+        if (streamRefusals)
+            hints.Add(LauncherLocale.English
+                ? "• Texture streaming requests were refused. Lower texture detail or the console preset; avoid raising the streaming budget beyond available VRAM."
+                : "• 游戏曾拒绝加载部分流式资源。可降低纹理细节或主机档位；不要把纹理流预算设到超过可用显存。");
+        if (driverUpdaterFailed && streamlineFgStarted)
+            hints.Add(LauncherLocale.English
+                ? "• The NVIDIA driver updater could not start, but Streamline later enabled DLSS frame generation. This updater error alone does not explain an exit or input lag."
+                : "• NVIDIA 驱动更新器未能启动，但随后 Streamline 已开启 DLSS 帧生成。这条更新器报错本身不能解释退出或操作延迟。");
         if (memoryExhausted)
             hints.Add(LauncherLocale.English
                 ? "• The driver ran out of system commit while compiling pipelines. Set the Windows page file to system managed, keep free disk space, close memory-heavy apps, and retry with the current cache. The 512 MiB shader-heap warning alone does not explain this failure."

@@ -186,11 +186,13 @@ fn auto_stream_budget(asked: u64, process_budget: u64, physical: u64) -> u64 {
     }
     let available = process_budget.min(physical);
     let third = available / 3;
-    // Below about 2.4 GiB the title can refuse enough streaming loads to
-    // leave roads and characters absent on 6 GiB cards. Keep half of the
-    // process budget as a hard ceiling for this floor under tighter pressure.
+    // 8 GiB cards with a ~7 GiB process budget have repeatedly stalled their
+    // map and save UI at the old 2.4 GiB floor. Give them 2.5 GiB while
+    // retaining half the process budget as the safety ceiling. 6 GiB cards
+    // keep the older, lower floor.
     let floor = if physical >= (6 << 30) {
-        (2400 << 20).min(available / 2)
+        let target = if physical >= (15 << 29) { 2500 } else { 2400 };
+        (target << 20).min(available / 2)
     } else {
         0
     };
@@ -1397,13 +1399,15 @@ mod tests {
             auto_stream_budget(2000 * MIB, 16 << 30, 16 << 30),
             2000 * MIB
         );
-        // No ask: a third of the smaller budget, with a bounded 2.4 GiB
-        // streaming floor on 6-8 GiB cards to avoid missing world assets.
+        // No ask: a third of the smaller budget, with a bounded floor
+        // of 2.4 GiB on 6 GiB cards and 2.5 GiB on 8 GiB cards.
         assert_eq!(
             auto_stream_budget(0, 8 << 30, 8 << 30),
             ((8 << 30) / 3) & !0xFFFF
         );
-        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), 2400 * MIB);
+        assert_eq!(auto_stream_budget(0, 6 << 30, 6 << 30), 2400 * MIB);
+        assert_eq!(auto_stream_budget(0, 6 << 30, 8 << 30), 2500 * MIB);
+        assert_eq!(auto_stream_budget(0, 7 << 30, 8 << 30), 2500 * MIB);
         assert_eq!(auto_stream_budget(0, 5100 * MIB, 6 << 30), 2400 * MIB);
         assert_eq!(auto_stream_budget(0, 4 << 30, 6 << 30), 2 << 30);
         assert_eq!(auto_stream_budget(0, 3 << 30, 4 << 30), 1 << 30);

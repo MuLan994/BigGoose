@@ -4,7 +4,7 @@
 
 BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Graphics, frame generation, input, cache migration, and troubleshooting live in an external interface. The game runs through the packaged `bin/fusion-runtime.exe`. This runtime integrates and adapts open-source code; it does not launch a separate `larp.exe` in the background.
 
-> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.4) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
+> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.5) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
 >
 > Neither this repository nor the release package contains game files. Users must provide their own game directory. This project is not affiliated with or endorsed by the game's developer or publisher.
 
@@ -19,7 +19,15 @@ BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Grap
 
 ## Download and requirements
 
-The current public build is **[v1.4](https://github.com/MuLan994/BigGoose/releases/tag/v1.4)**. Download the complete `BigGoose-v1.4-windows-x64.zip`. Its stable `BigGoose/` folder contains `BigGoose.exe` and `bin`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+The current public build is **[v1.5](https://github.com/MuLan994/BigGoose/releases/tag/v1.5)**. Download the complete `BigGoose-v1.5-windows-x64.zip`. Its stable `BigGoose/` folder contains `BigGoose.exe` and `bin`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+
+### What's new in 1.5
+
+- Changed how NVIDIA graphics shaders read per-draw constants to address locally black models, faces, and floors. Affected pipelines will compile once again; the visual result still needs verification on affected PCs.
+- On 8 GiB cards, the automatic streaming floor rises from about 2400 MiB to 2500 MiB when the live VRAM budget allows it. Recommended texture detail drops one level. This targets heavy streaming refusals associated with stalled maps, menus, and save screens. Save submission now logs its duration and result to distinguish disk writes from UI stalls on a future report.
+- Automatic input ignores small stick drift during keyboard/controller handoff. Controller-only mode with automatic icons detects PlayStation pads; users can still lock an icon style.
+- Troubleshooting covers low native FPS, ignored streaming budgets, and refused resource loads. It no longer reports zero refusals as a problem or mistakes a nonfatal NVIDIA updater error for failed frame generation.
+- Core and launcher tests and package verification passed. A player experiencing a persistent black screen while saving should retest this build. Keep the existing `cache/` and saves when updating.
 
 ### What's new in 1.4
 

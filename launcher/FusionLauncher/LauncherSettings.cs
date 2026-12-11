@@ -161,7 +161,9 @@ internal static class Recommender
             Resolution = strong && hardware.ScreenHeight >= 1440 ? "1440p"
                 : medium && hardware.ScreenHeight >= 1080 ? "1080p" : "720p",
             FrameRate = strong ? "40" : "30",
-            TextureDetail = vram >= 7.5 ? "full" : vram >= 6 ? "1 level down" : "2 levels down",
+            // On 8 GiB cards the automatic streaming pool is about 2.4 GiB.
+            // Full textures repeatedly exhaust that pool in actual gameplay logs.
+            TextureDetail = vram >= 11.5 ? "full" : vram >= 6 ? "1 level down" : "2 levels down",
             // Below 10 GiB the core already sizes the title's pool from the
             // current DXGI process budget; a fixed launcher value bypasses it.
             StreamBudget = vram >= 15.5 ? "auto" : vram >= 11.5 ? "3000" : vram >= 5.5 ? "auto" : "1500",
@@ -313,7 +315,8 @@ internal static class LaunchLogic
         info.Environment["LARP_PROMPTS"] = s.PromptStyle == "auto" ? s.Controls switch
         {
             "mnk" => "keys",
-            "pad" => "xbox",
+            // Let the runtime distinguish a PlayStation pad from XInput.
+            "pad" => "auto",
             _ => "auto"
         } : s.PromptStyle;
         if (s.SkipIntro) info.Environment["LARP_SKIP_INTRO"] = "1";

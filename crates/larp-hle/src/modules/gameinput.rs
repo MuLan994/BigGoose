@@ -257,6 +257,17 @@ impl PadState {
             .iter()
             .any(|v| v.abs() > 0.25)
     }
+
+    /// A deliberate pad action for automatic keyboard/pad hand-off. Small
+    /// analog drift can exceed `pressed`'s 0.25 threshold without reaching
+    /// the title's 0.5 direction threshold, so it must not steal the input.
+    fn active_for_auto(&self) -> bool {
+        self.buttons != 0
+            || [self.left_trigger, self.right_trigger].iter().any(|v| *v > 0.5)
+            || [self.left_x, self.left_y, self.right_x, self.right_y]
+                .iter()
+                .any(|v| v.abs() > 0.5)
+    }
 }
 
 /// A pad of the host's (not the script, not the keyboard) has pressed
@@ -271,7 +282,7 @@ impl PadActivity {
     }
 
     fn observe(&self, slot: usize, pad: &PadState, now: u64) {
-        if pad.pressed() {
+        if pad.active_for_auto() {
             self.0[slot].store(now.saturating_add(300_000), Ordering::Relaxed);
         }
     }
@@ -341,6 +352,16 @@ fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_ano
         10,
     );
     assert!(activity.maps_keys(Auto, false, 10));
+    let drift = PadState {
+        left_x: 0.35,
+        right_y: -0.35,
+        left_trigger: 0.35,
+        ..Default::default()
+    };
+    assert!(drift.pressed());
+    assert!(!drift.active_for_auto());
+    activity.observe(0, &drift, 50);
+    assert!(activity.maps_keys(Auto, false, 51));
     activity.observe(0, &pressed, 100);
     assert!(!activity.maps_keys(Auto, true, 101));
     assert!(activity.maps_keys(Mnk, true, 101));
@@ -354,6 +375,13 @@ fn idle_or_disconnected_pads_hand_mapped_input_back_without_stealing_it_from_ano
     activity.gone(1);
     assert!(activity.maps_keys(Auto, true, 610_001));
     assert!(!activity.maps_keys(Pad, true, 610_001));
+    let moved = PadState {
+        left_x: 0.55,
+        ..Default::default()
+    };
+    assert!(moved.active_for_auto());
+    activity.observe(0, &moved, 620_000);
+    assert!(!activity.maps_keys(Auto, true, 620_001));
 }
 /// Per host slot: the times the host's state for it changed (its packet
 /// number), since the last report.
@@ -400,7 +428,7 @@ impl Packets {
             self.down[slot] = down;
         }
         ACTIVITY.observe(slot, pad, now());
-        if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.pressed() {
+        if !HOST_PAD_USED.load(Ordering::Relaxed) && pad.active_for_auto() {
             HOST_PAD_USED.store(true, Ordering::Relaxed);
             tracing::debug!(slot, "input: first activity on a host pad");
         }

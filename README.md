@@ -4,7 +4,7 @@
 
 BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.4) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.5) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
 >
 > 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
@@ -19,7 +19,15 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 
 ## 下载与要求
 
-当前公开版本是 **[v1.4](https://github.com/MuLan994/BigGoose/releases/tag/v1.4)**。下载完整的 `BigGoose-v1.4-windows-x64.zip`，无需叠加 LARP 或其他启动器。发行包内统一为 `BigGoose/` 目录，里面是 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+当前公开版本是 **[v1.5](https://github.com/MuLan994/BigGoose/releases/tag/v1.5)**。下载完整的 `BigGoose-v1.5-windows-x64.zip`，无需叠加 LARP 或其他启动器。发行包内统一为 `BigGoose/` 目录，里面是 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+
+### 1.5 更新内容
+
+- 针对 NVIDIA 上局部发黑的模型、人物和地面，调整图形着色器读取绘制常量的方式；新管线会重新编译一次，实际画面仍需在报告问题的电脑上复测。
+- 8 GiB 显卡在显存余量允许时将自动纹理流预算下限从约 2400 MiB 调至 2500 MiB，并把推荐纹理细节降一级，以缓解资源加载被大量拒绝时的地图、菜单和保存界面卡住。存档提交新增耗时与结果日志，便于确认下次故障发生在写盘还是界面阶段。
+- 自动输入不再把轻微摇杆漂移当成手柄操作；“仅手柄＋自动图标”会识别 PlayStation 手柄，仍可手动固定图标类型。
+- 故障排查补充低原生帧率、无效纹理流预算和资源加载受阻的建议；修正零次加载拒绝的误报，以及 NVIDIA 更新器报错被误判为帧生成失败的问题。
+- 已通过核心与启动器自动测试和发行包校验。保存时持续黑屏的玩家仍需用本版复测；更新时保留旧 `cache/` 和存档。
 
 ### 1.4 更新内容
 

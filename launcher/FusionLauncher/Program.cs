@@ -249,6 +249,11 @@ internal static class SelfTest
                 "2026-12-10 ERROR unexpected runtime failure\n");
             Check(RunExitDiagnostics.For(42, 1357, logFixture).Evidence!.Contains("unexpected runtime failure"),
                 "unclassified exit must display the actual error line");
+            File.WriteAllText(Path.Combine(logFixture, "run-1-1358.log"),
+                "ERROR streamline: ota.cpp:134 Failed to create process C:\\Windows\\nvngx_update.exe\n" +
+                "INFO Streamline: DLSS Frame Generation switched \u001b[3mon\u001b[0m=\u001b[0mtrue times=3 code=0 result=\"ok\"\n");
+            Check(RunExitDiagnostics.For(42, 1358, logFixture).Evidence is null,
+                "a failed driver updater followed by successful DLSS-G must not be blamed for game exit");
             Check(RunExitDiagnostics.For(9, 9999, logFixture).LogPath is null,
                 "unknown exits must not borrow a previous run's log");
             var accessViolation = RunExitDiagnostics.For(unchecked((int)0xC0000005), 9999, logFixture);
@@ -306,8 +311,11 @@ internal static class SelfTest
             sample.Controls = "pad";
             sample.SkipIntro = true;
             var padSpec = LaunchLogic.CreateProcess(sample, fakeRoot);
-            Check(padSpec.Environment["LARP_PROMPTS"] == "xbox" &&
+            Check(padSpec.Environment["LARP_PROMPTS"] == "auto" &&
                 padSpec.Environment["LARP_SKIP_INTRO"] == "1", "pad prompts and skip intro must reach runtime");
+            sample.PromptStyle = "xbox";
+            Check(LaunchLogic.CreateProcess(sample, fakeRoot).Environment["LARP_PROMPTS"] == "xbox",
+                "explicit Xbox prompts must remain available");
             sample.PromptStyle = "playstation";
             Check(LaunchLogic.CreateProcess(sample, fakeRoot).Environment["LARP_PROMPTS"] == "playstation",
                 "explicit prompt style must override input mode");
@@ -349,6 +357,7 @@ internal static class SelfTest
         Check(midChoice.Console == "series-s" && midChoice.Resolution == "1080p" && midChoice.Upscaler == "dlss", "middle hardware tier");
         Check(midChoice.Reflex == "on" && midChoice.FrameGeneration == "2x" &&
             midChoice.Generator == "mvfg" && midChoice.StreamBudget == "auto", "NVIDIA 8 GiB complete recommendation");
+        Check(midChoice.TextureDetail == "1 level down", "8 GiB recommendation must leave room for streaming textures");
         var measuredEight = middle with { Gpus = [new Gpu("RTX 3060 Ti", (ulong)(7.8 * (1UL << 30)), 0x10DE)] };
         Check(Recommender.For(measuredEight, new SdkFiles(true, false, false, false, false)).Settings.StreamBudget == "auto",
             "reported 7.8 GiB VRAM must use the core's live budget tier");
@@ -373,6 +382,7 @@ internal static class SelfTest
         var adaChoice = Recommender.For(ada, new SdkFiles(true, true, true, false, false) { FsrFg = true }).Settings;
         Check(adaChoice.Console == "series-s" && adaChoice.Generator == "dlss" && adaChoice.StreamBudget == "3000",
             "12 GiB RTX 40 recommendation");
+        Check(adaChoice.TextureDetail == "full", "12 GiB recommendation may keep full textures");
         var picture = Recommender.RecommendedPictureOptions("en");
         Check(picture.Count == TitleSettingCatalog.All.Length && picture["language"] == "en" &&
             picture["motion_blur"] == "default" && picture["rt_directional_shadows"] == "default",
