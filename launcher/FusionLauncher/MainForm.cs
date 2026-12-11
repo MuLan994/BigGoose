@@ -13,6 +13,8 @@ internal sealed class MainForm : Form
     private static readonly Color Accent = LauncherTheme.Accent;
     private static readonly Color Good = LauncherTheme.Mint;
     private const string AuthorDouyinUrl = "https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ?from_tab_name=main&is_search=0&list_name=follow&nt=0";
+    private const string BaiduGameUrl = "https://pan.baidu.com/s/1ObcBJAJQarkWYhfxdBkrtA?pwd=ng69";
+    private const string QuarkGameUrl = "https://pan.quark.cn/s/166b2928069d";
     private readonly string root;
     private readonly string? classicPresetText;
     private readonly string? settingsFile;
@@ -420,6 +422,20 @@ internal sealed class MainForm : Form
         checkCache.Click += async (_, _) => await DetectCacheAsync(automatic: false);
         gameCard.Controls.Add(checkCache);
         home.Content.Controls.Add(gameCard);
+        var gameLinks = CardPanel(102);
+        gameLinks.Dock = DockStyle.None;
+        gameLinks.Width = 650;
+        gameLinks.Margin = new Padding(0, 0, 0, 10);
+        gameLinks.Controls.Add(Label("获取游戏本体", 12.5f, true).WithBounds(18, 8, 350, 28));
+        var baiduLink = Button("百度网盘（提取码 ng69）");
+        baiduLink.SetBounds(18, 45, 244, 40);
+        baiduLink.Click += (_, _) => OpenGameLink(BaiduGameUrl);
+        gameLinks.Controls.Add(baiduLink);
+        var quarkLink = Button("夸克网盘");
+        quarkLink.SetBounds(276, 45, 190, 40);
+        quarkLink.Click += (_, _) => OpenGameLink(QuarkGameUrl);
+        gameLinks.Controls.Add(quarkLink);
+        home.Content.Controls.Add(gameLinks);
         BuildHardwarePanel(home.Content);
         AddSection("首页 · 启动", home);
 
@@ -688,6 +704,17 @@ internal sealed class MainForm : Form
                 control.Width = Math.Max(360, content.ClientSize.Width - 25);
         };
         return (page, content);
+    }
+
+    private void OpenGameLink(string url)
+    {
+        try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+        catch (Exception ex)
+        {
+            ShowError(LauncherLocale.English
+                ? $"Could not open the download link: {ex.Message}"
+                : $"无法打开下载链接：{ex.Message}");
+        }
     }
 
     private static void AddGroup(FlowLayoutPanel page, string title)

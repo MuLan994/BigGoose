@@ -23,7 +23,7 @@ The current public build is **[v1.3](https://github.com/MuLan994/BigGoose/releas
 
 ### What's new in 1.3
 
-- Added a Douyin author link at the top of Home, opened in the system browser.
+- Added Baidu Netdisk and Quark Drive links for game files on Home; the Baidu button shows the extraction code.
 - Added Skip intro beside Launch and a choice of Xbox, PlayStation, or keyboard prompts. The default follows the selected input mode.
 - Kept Left Ctrl and Backspace return/phone-close available during the brief controller handoff in automatic input mode; Right Ctrl still leans back in vehicles.
 - The ZIP filename remains versioned, while its installation folder is always `BigGoose/`; merging an update preserves the adjacent `cache/` pipeline cache.
