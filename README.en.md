@@ -4,7 +4,7 @@
 
 BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Graphics, frame generation, input, cache migration, and troubleshooting live in an external interface. The game runs through the packaged `bin/fusion-runtime.exe`. This runtime integrates and adapts open-source code; it does not launch a separate `larp.exe` in the background.
 
-> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.3) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
+> [Download the full package](https://github.com/MuLan994/BigGoose/releases/tag/v1.4) · [Report an issue](https://github.com/MuLan994/BigGoose/issues) · [Detailed launcher guide (Chinese)](launcher/README.md)
 >
 > Neither this repository nor the release package contains game files. Users must provide their own game directory. This project is not affiliated with or endorsed by the game's developer or publisher.
 
@@ -15,11 +15,19 @@ BigGoose is a Windows launcher and integrated runtime for a GTA VI PC port. Grap
 | Install, update, and verify | [Five-step quick start](#five-step-quick-start), [Updates and data locations](#updates-and-data-locations) |
 | Graphics, controls, saves, and advanced options | [Features](#features-and-limits), [detailed launcher guide (Chinese)](launcher/README.md) |
 | Crashes, black screens, and component messages | [Fast self-diagnosis](#fast-self-diagnosis), [reporting issues](#reporting-issues) |
-| Development and upstream decisions | [Build](#building-from-source), [environment variables](docs/environment-variables.md), [upstream review (Chinese)](UPSTREAM_2026_12_REVIEW.md) |
+| Development and upstream decisions | [Build](#building-from-source), [environment variables](docs/environment-variables.md), [five-project core review (Chinese)](docs/five-upstream-review-2026-12-11.md) |
 
 ## Download and requirements
 
-The current public build is **[v1.3](https://github.com/MuLan994/BigGoose/releases/tag/v1.3)**. Download the complete `BigGoose-v1.3-windows-x64.zip`. Its stable `BigGoose/` folder contains `BigGoose.exe` and `bin`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+The current public build is **[v1.4](https://github.com/MuLan994/BigGoose/releases/tag/v1.4)**. Download the complete `BigGoose-v1.4-windows-x64.zip`. Its stable `BigGoose/` folder contains `BigGoose.exe` and `bin`. No separate LARP or other launcher package is needed. The release page lists the ZIP SHA-256.
+
+### What's new in 1.4
+
+- GPU waits now check for device removal and wait failures and report long waits. Geometry tile mappings are ordered after pending copy-queue writes to reduce resource races on AMD.
+- Card-memory placement is reserved atomically. The automatic stream budget on 6–8 GiB cards has a process-budget-limited floor to reduce missing world assets caused by an excessively low budget.
+- Bulk pipeline compilation monitors both physical and committed memory. The default worker cap on 32 GiB PCs is eight, with additional throttling under low memory headroom.
+- A nonfatal Streamline low-VRAM warning no longer makes BigGoose discard valid DLSS Frame Generation state.
+- Shader translation and replacement shaders are unchanged. Keep the existing `cache/` when upgrading. The in-game effects still require validation on AMD and 6 GiB GPUs. See the [five-project core review](docs/five-upstream-review-2026-12-11.md).
 
 ### What's new in 1.3
 

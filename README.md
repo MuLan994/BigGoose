@@ -4,7 +4,7 @@
 
 BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心。它把画面、帧生成、输入、缓存迁移和故障排查集中到外部界面；游戏由本包的 `bin/fusion-runtime.exe` 运行。该核心整合并改造了开源代码，不会在后台调用另一个 `larp.exe`。
 
-> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.3) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
+> [下载完整包](https://github.com/MuLan994/BigGoose/releases/tag/v1.4) · [报告问题](https://github.com/MuLan994/BigGoose/issues) · [启动器详细说明](launcher/README.md)
 >
 > 仓库与发行包**不包含游戏文件**。使用者需自行提供游戏目录。本项目与游戏开发商或发行商无关联。
 
@@ -15,11 +15,19 @@ BigGoose 是用于 GTA VI PC 移植版的 Windows 启动器和融合运行核心
 | 安装、更新与校验 | [五步启动](#五步启动)、[更新与数据位置](#更新与数据位置) |
 | 画面、按键、存档和高级设置 | [功能一览](#功能一览)、[启动器详细说明](launcher/README.md) |
 | 闪退、黑屏、组件提示 | [快速排查](#快速排查)、[提交问题](#提交问题) |
-| 开发与上游取舍 | [构建](#从源码构建)、[环境变量](docs/environment-variables.md)、[四库复查](UPSTREAM_2026_12_REVIEW.md) |
+| 开发与上游取舍 | [构建](#从源码构建)、[环境变量](docs/environment-variables.md)、[五库核心对照](docs/five-upstream-review-2026-12-11.md) |
 
 ## 下载与要求
 
-当前公开版本是 **[v1.3](https://github.com/MuLan994/BigGoose/releases/tag/v1.3)**。下载完整的 `BigGoose-v1.3-windows-x64.zip`，无需叠加 LARP 或其他启动器。发行包内统一为 `BigGoose/` 目录，里面是 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+当前公开版本是 **[v1.4](https://github.com/MuLan994/BigGoose/releases/tag/v1.4)**。下载完整的 `BigGoose-v1.4-windows-x64.zip`，无需叠加 LARP 或其他启动器。发行包内统一为 `BigGoose/` 目录，里面是 `BigGoose.exe`、`bin` 等内容；ZIP 的 SHA-256 会在发行页列出。
+
+### 1.4 更新内容
+
+- GPU 等待改为定期检查设备丢失和等待失败，长时间等待会记录诊断信息；几何稀疏资源映射与复制队列按顺序执行，减少 AMD 上的资源竞争风险。
+- 显存预算预留改为原子操作；6–8 GiB 显卡的自动纹理流预算增加受进程显存余量约束的下限，减少道路、人物等资源因过低预算无法载入的风险。
+- 首次批量编译管线时同时监测物理内存与提交内存；32 GiB 机器默认最多使用 8 个编译工作线程，内存余量过低时继续限流。
+- Streamline 返回非致命的显存紧张警告时，继续读取 DLSS 帧生成状态，避免误判为帧生成失效。
+- 此版未改动着色器翻译器或替换着色器；升级时保留原 `cache/`，无需主动清理。上述游戏内效果仍需在 AMD 和 6 GiB 显卡上验证。具体取舍见[五库核心对照](docs/five-upstream-review-2026-12-11.md)。
 
 ### 1.3 更新内容
 
