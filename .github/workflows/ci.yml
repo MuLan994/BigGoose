@@ -161,6 +161,12 @@ jobs:
           # Hosted TEMP can contain an 8.3 alias or a redirected profile folder.
           $fixture = Join-Path $env:GITHUB_WORKSPACE 'build-temp/ci-tests'
           $env:TMP = $env:TEMP = (New-Item -ItemType Directory -Force -Path $fixture).FullName
+          # The replacement shader test launches Windows PowerShell 5.1 from
+          # Cargo. Use its own Get-FileHash module instead of the pwsh module.
+          $env:PSModulePath = "$env:WINDIR\System32\WindowsPowerShell\v1.0\Modules"
+          # Compare DXIL using the Windows SDK selected for the release build.
+          $releaseDxc = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe"
+          if (Test-Path -LiteralPath $releaseDxc) { $env:DXC = $releaseDxc }
           cargo test --workspace --locked --no-fail-fast
 
       - name: Check the 2.0 launcher and game settings
