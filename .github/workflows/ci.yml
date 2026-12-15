@@ -205,14 +205,21 @@ jobs:
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           }
 
-      - name: Check native cache identities across adapter changes
+      - name: Check pipeline manifest identities and legacy format isolation
         working-directory: fusion-vodka/upstream
-        run: cargo test -p larp-gpu --lib shared_blob_directory_keeps_both_identities_across_a_b_a
-
-      - name: Verify PR #376 Windows PSO blob scoping test
-        if: steps.filter.outputs.code_changed == 'true'
-        working-directory: fusion-vodka/upstream
-        run: cargo test -p larp-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory
+        run: |
+          $results = cargo test --locked -p larp-gpu --lib pipeline::manifest::tests:: -- --color never
+          $results
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($test in @(
+            'shared_blob_directory_keeps_both_identities_across_a_b_a'
+            'every_part_changes_the_identity'
+            'v1_is_never_imported_or_overwritten_even_when_publication_retries'
+          )) {
+            if ($results -notcontains "test pipeline::manifest::tests::${test} ... ok") {
+              throw "Missing pipeline manifest test: $test"
+            }
+          }
 
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'
