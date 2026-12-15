@@ -4,7 +4,7 @@
 
 BigGoose is a Windows x64 launcher and runtime for a user-provided game installation. This release uses a Vodka 0.7.5 based runtime with the Series S profile. The project is independent of the game developer and publisher. Game files are not included.
 
-**[Download the complete Windows x64 package · 337.2 MiB](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)**
+**[Download the complete Windows x64 package · 337.0 MiB](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)**
 
 > **Upgrading from 1.5?** Keep your old installation. Extract 2.0 to a new writable folder. Back up your 1.5 saves and cache first. The [1.5 release](https://github.com/MuLan994/BigGoose/releases/tag/v1.5) and [source](https://github.com/MuLan994/BigGoose/tree/v1.5) remain available.
 
@@ -28,13 +28,16 @@ Upscaling and frame generation can use different providers. Actual support depen
 
 ## Data and troubleshooting
 
+- The launcher and runtime are unsigned. Windows may show an unknown publisher warning. The [release notes](docs/release-v2.0.md#sha-256) include the archive SHA-256.
+- If the browser does not appear after clicking Douyin or Bilibili, select **Copy link** and paste the address in your browser.
+
 - Back up `%LOCALAPPDATA%\FusionLarp\data` and the old installation’s `cache` folder. Save imports replace corresponding data and cannot combine game progress. Compatible pipeline records can be merged. Recompilation may still be necessary.
 - The 2.0 installation stores game data under `data`, caches under `cache` and migration backups under `migration-backups`. Graphics settings use `config/fusion.ini`. The default key binding file is `bindings.ini`.
 - Export the runtime log before restarting. Review it for personal information. Include reproduction steps, GPU, driver, settings and cache history when reporting an issue. Do not upload saves or game files.
 
 ## Build and test
 
-Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC, .NET Framework and Node.js. See [runtime build instructions](BUILD.txt) and [launcher source](fusion-vodka/launcher). Use an unused copy of the extracted Windows release for the WebView2 assemblies, redistributables and artwork.
+Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. See [runtime build instructions](BUILD.txt) and [launcher source](fusion-vodka/launcher). Use an unused copy of the extracted Windows release for the WebView2 assemblies, redistributables and artwork.
 
 ```powershell
 $dist = 'C:\Build\BigGoose 2.0'

@@ -4,7 +4,7 @@
 
 BigGoose 是 Windows x64 启动器和运行工具，提供启动核验、画面与输入设置、数据迁移和日志诊断。2.0 采用基于 Vodka 0.7.5 的运行内核，使用 Series S 配置。项目与游戏开发商、发行商无关联，需自行准备游戏文件。
 
-**[下载 BigGoose 2.0 完整包 · Windows x64 · 337.2 MiB](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)**
+**[下载 BigGoose 2.0 完整包 · Windows x64 · 337.0 MiB](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)**
 
 > **从 1.5 升级请保留旧目录。** 2.0 变更了内核与文件布局，请解压到新的可写目录。先备份旧存档和缓存，确认新版读档正常后再处理旧目录。[1.5 发行包](https://github.com/MuLan994/BigGoose/releases/tag/v1.5)和[对应源码](https://github.com/MuLan994/BigGoose/tree/v1.5)仍可查看。
 
@@ -28,13 +28,16 @@ BigGoose 是 Windows x64 启动器和运行工具，提供启动核验、画面�
 
 ## 数据与排障
 
+- 本版启动器和内核尚未签名。Windows 可能显示「未知发布者」。[发行说明](docs/release-v2.0.md#sha-256)列出了完整包的 SHA-256。
+- 点击抖音、B 站后，如果浏览器没有弹出，可点击「复制链接」，粘贴到浏览器地址栏。
+
 - **迁移前**备份 1.5 的 `%LOCALAPPDATA%\FusionLarp\data` 和安装目录中的 `cache`。存档导入会替换所选来源中存在的对应目录，两个进度不会合并。兼容的管线记录可合并，导入后仍可能重新编译。
 - **2.0 目录**中的 `data` 保存存档与游戏设置，`cache` 保存缓存，`migration-backups` 保存迁移前的备份。`config/fusion.ini` 和 `bindings.ini` 分别保存画面设置和默认路径下的键位。
 - **遇到问题**请在下次启动前从「运行日志」或「启动核验」导出 TXT，检查个人信息后附上复现步骤、显卡与驱动、画面设置以及是否导入旧缓存。无需上传游戏文件或存档。
 
 ## 构建与校验
 
-请使用短路径。准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 的 Windows SDK、.NET Framework 和 Node.js。仓库保留[内核构建说明](BUILD.txt)及[启动器源码](fusion-vodka/launcher)。桌面编译需要完整发行包中的 WebView2 程序集、图形组件和界面资源，请用一份未运行过的全新解压副本。
+请使用短路径。准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 和 Windows.winmd 的 Windows SDK、.NET Framework 和 Node.js。仓库保留[内核构建说明](BUILD.txt)及[启动器源码](fusion-vodka/launcher)。桌面编译需要完整发行包中的 WebView2 程序集、图形组件和界面资源，请用一份未运行过的全新解压副本。
 
 ```powershell
 $dist = 'C:\Build\BigGoose 2.0'
