@@ -1,0 +1,21 @@
+BigGoose 2.0 — runtime source
+2026-12-15
+
+This archive contains the sources used for the bundled vodka.exe and replacement
+shaders. BigGoose integrates the Fusion configuration layer and worldsmith by
+worldsmithh (art by Cavs). Changes include the in-game interface, rendering options,
+pipeline scheduling, cache reuse and activation through the desktop launcher.
+The upstream baseline is skuza-oss/vodka, version 0.7.5,
+revision 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf.
+See fusion-vodka/upstream/LICENSE and individual component notices.
+The example account name in the redaction unit tests has been anonymized.
+This does not change any code compiled into the release binary.
+
+Extract the whole source archive to a short path without spaces. On Windows x64
+install Rust using rustup, the MSVC C++ tools, the Windows SDK with DXC and
+PowerShell 7. From the directory containing this file, run
+pwsh -File ./fusion-vodka/build.ps1
+Cargo uses Cargo.lock. The first build needs access to the listed dependencies.
+The outputs are fusion-vodka/upstream/target/release/vodka.exe and
+fusion-vodka/upstream/target/shader-replace. The desktop launcher is a separate
+executable. Keep generated game files outside the source tree.

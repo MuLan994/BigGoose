@@ -1,0 +1,14 @@
+[workspace]
+# 与上游对齐：larpcity/larp 用 edition 2024 / resolver 3 / rust-version 1.88。
+# 不齐的话，把它们的 crate 当 path 依赖时会遇到 feature 归一化和 edition 差异。
+resolver = "3"
+members = ["crates/fusion-core"]
+# vendor/ 是上游整棵树，它自己有 [workspace]；必须排除，
+# 否则 cargo 会认为 vendor 里的 crate 属于我们这个工作区却没列进 members。
+exclude = ["vendor"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+rust-version = "1.88"

@@ -1,0 +1,11 @@
+[package]
+name = "fusion-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "融合运行时自有层：配置、着色器语料注册表、日志、诊断报告。零依赖，可离线单测。"
+
+# 刻意不引入任何依赖：这一层必须能在没有显卡、没有网络的机器上编译与测试。
+# 解析器只覆盖本项目实际用到的语法子集，遇到不认识的写法一律报错并给行号。
+[dependencies]

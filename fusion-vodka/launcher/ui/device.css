@@ -1,0 +1,167 @@
+/* Preserve wheel, trackpad and keyboard scrolling while hiding native page rails. */
+html,main,.rail,.sheet-body,.page,#results{scrollbar-width:none}
+html::-webkit-scrollbar,main::-webkit-scrollbar,.rail::-webkit-scrollbar,.sheet-body::-webkit-scrollbar,.page::-webkit-scrollbar,#results::-webkit-scrollbar{width:0;height:0}
+#canvas{scroll-padding-top:76px;overscroll-behavior:contain}
+#canvas:focus-visible{outline:none}
+.rail,.canvas-inner,main,.sheet-body,.page,.fields>*,.lib>div,.check>div{min-width:0}
+.rail{min-height:0}
+.rail>nav,.rail>.brand,.rail>.author-links,.rail>.platform{flex-shrink:0}
+#home .facts{grid-template-columns:minmax(0,1.25fr) minmax(0,.85fr) minmax(0,1.35fr) minmax(0,.85fr)}
+.facts strong[title]{cursor:default}
+#setup{width:min(865px,95vw)}
+#setup .sheet-title{padding-block:11px}
+#setup .sheet-actions{padding-block:11px}
+#setup .sheet-body{padding-bottom:14px}
+#setup .check{padding-block:11px}
+#setup #setup-steps{margin:0 0 10px}
+#setup .subhead{margin-block:12px 9px;flex-wrap:wrap}
+.system-overview{display:flex;align-items:baseline;flex-wrap:wrap;gap:5px 15px;padding:13px 17px;color:#b8c7e2;border-radius:12px;background:linear-gradient(110deg,#222e47,#1b2335);border:1px solid #34435f;font-size:12px;overflow-wrap:anywhere}
+.system-overview strong{color:var(--ink);font-size:14px;margin-right:auto}
+.system-overview>div{flex:1 0 100%;min-width:0}
+#system-gpu{color:#a4d0ff}
+#setup #check-device{display:none}
+#setup #heap-row .heap-tools{display:flex;gap:6px;flex-wrap:wrap}
+#setup .heap-tools button{padding:8px 10px;min-width:0;font-size:12px;font-variant-numeric:tabular-nums}
+#heap-row button[aria-pressed=true]{background:#1b3c40;border-color:#44877f;color:var(--mint);opacity:1;cursor:default}
+#heap-row small{color:#ffccac}
+#heap-row #heap-current{color:inherit}
+#heap-row.passed #heap-current{color:var(--mint)}
+#heap-row.failed #heap-current{color:#ffbc9d}
+#setup #check-storage #setup-rescan{margin:3px 0 0}
+#setup #check-path{-webkit-line-clamp:2}
+.log-header,.trend-footer{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.log-header{margin:4px 0 18px}
+.log-header h2{font-size:16px}
+#log-time,.readings small,.trend-footer,#stat-empty{color:var(--muted);font-size:12px}
+#log-time{margin-top:4px;font-variant-numeric:tabular-nums}
+#export-log{padding:11px 17px;background:#263a56;border-color:#42658a;color:#c8e4ff}
+#export-log svg{width:17px;height:17px}
+.readings{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px}
+.readings .panel{padding:16px 17px;display:flex;flex-direction:column;gap:5px;align-items:flex-start;min-width:0}
+.readings strong{font-size:clamp(18px,2.05vw,25px);letter-spacing:-.03em;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.readings .panel:first-child strong{color:var(--mint)}
+.readings .panel:last-child strong{color:var(--sun)}
+.readings small:last-child{margin-top:auto}
+#chart-card{margin-top:18px}
+#chart-card .card-head{flex-wrap:wrap}
+#fps-chart{position:relative;margin:10px 20px 0 8px;height:clamp(136px,32vh,285px)}
+#trend{display:block;width:100%;height:100%}
+#stat-empty{position:absolute;inset:0;display:grid;place-content:center}
+.trend-footer{padding:2px 20px 17px}
+#stat-note{color:#b3c8e6}
+@media(max-width:1100px){
+ .readings{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .readings .panel{padding:12px 15px;gap:2px}
+}
+@media(max-width:1000px){
+ .canvas-inner{padding-top:0}
+ nav button{padding-inline:9px;gap:8px}
+ html:lang(en) .rail nav button{font-size:12px}
+ .rail .brand{padding-inline:2px}
+ .brand small{letter-spacing:1px}
+ .sheet .sheet-body .hero p{max-width:100%}
+ #home .hero-inner{max-width:none;padding-right:8px}
+ .facts strong,.facts small{white-space:normal;overflow-wrap:anywhere}
+ #render-options .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .form-row small,.lib,.switch-row,.sheet .check,.subhead{overflow-wrap:anywhere}
+ .lib,.switch-row{padding:13px 15px}
+ #quick-slot .fields{gap:13px}
+}
+@media(max-width:910px){
+ .fields,#detail-slot .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .fields .form-row{grid-template-rows:1fr auto}
+ .brand small{letter-spacing:.3px}
+ .card-head{flex-wrap:wrap;row-gap:7px}
+ #setup .sheet-body{padding-inline:15px}
+ .sheet .check{grid-template-columns:31px minmax(0,1fr) auto}
+ .sheet .check>b{width:30px;height:30px}
+ .sheet .check .heap-tools{flex-direction:column}
+ #sl-row{flex-wrap:wrap}
+ .mod-tools{flex-wrap:wrap;gap:9px}
+ .trainer-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media(max-width:750px){
+ #home .facts{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+ #home .hero-inner{padding:14px}
+ .facts b{display:flex}
+ .brand small{font-size:8px}
+ html:lang(en) #home .hero h2{font-size:31px}
+ .actionbar{gap:5px;padding:9px 12px}
+ .actionbar .launch-state{font-size:11px}
+ .card-head,.switch-row,.lib{padding-inline:12px}
+ .sheet .check{padding-inline:11px}
+ .fields{gap:12px 10px;padding-inline:12px}
+ .game-links{margin-right:12px}
+ #render-summary span{padding:4px 7px}
+}
+@media(max-width:670px){
+ #setup .sheet .check,.sheet .check{grid-template-columns:minmax(0,1fr) auto}
+ #setup .check:not(#heap-row):not(:has(>button:not([hidden])))>div{grid-column:1 / -1}
+ #setup #heap-row>div:first-of-type{grid-column:1}
+ #setup #heap-row .heap-tools{grid-column:2}
+ .sheet .check>b{display:none}
+ .subhead,.lib,.switch-row{flex-wrap:wrap}
+ .switch-row>span{flex:1;min-width:145px}
+ .system-overview{padding:10px 12px;gap:4px 10px}
+}
+@media(max-width:660px){
+ .rail{max-height:30vh}
+ .rail nav{justify-content:space-between}
+ .rail nav button{font-size:12px;padding:6px}
+ .rail nav button.active::before{display:none}
+ #home .hero h2{font-size:31px}
+ h1{font-size:19px}
+ .window-tools{margin-left:0}
+ #search{padding-inline:6px}
+ .status{padding-inline:8px}
+ .canvas-inner{padding:0 12px 10px}
+ #render-options .fields,.fields,#detail-slot .fields{grid-template-columns:repeat(2,minmax(0,1fr))}
+ #setup .sheet-title,#setup .sheet-actions{padding:8px 12px}
+}
+@media(max-width:510px){
+ #render-options .fields,.fields,#detail-slot .fields{grid-template-columns:minmax(0,1fr)}
+ #home .facts b{display:none}
+ #heap-row .heap-tools{flex-direction:row}
+ #connection{display:none}
+ h1{font-size:17px}
+ .rail nav button{padding:4px}
+ .rail .platform{width:90px}
+ #home .hero h2{font-size:29px}
+ .sheet .check{grid-template-columns:minmax(0,1fr)}
+ #setup #heap-row .heap-tools{grid-column:1;flex-direction:row}
+ .sheet .check button{justify-self:start}
+ #setup .sheet-actions{gap:5px}
+ #finish{padding-inline:10px;font-size:13px}
+ .readings .panel{padding:10px}
+ .trend-footer{padding-inline:14px}
+ .readings{gap:7px}
+}
+@media(max-height:605px) and (min-width:661px){
+ .rail{padding-block:10px}
+ .rail .section-label{padding-block:9px 2px}
+ .rail nav button{padding-block:7px}
+ .rail .author-links{padding-block:8px}
+ .rail header,.brand{padding-bottom:3px}
+ header{padding-block:9px;min-height:49px}
+ #home .hero h2{font-size:34px;margin-block:9px}
+ .actionbar{padding-block:9px}
+ #home .facts{padding-block:13px}
+}
+
+/* Reserve enough space for the longest step label in both languages. */
+#upscaler+.segments button{font-size:12px;padding-inline:1px;white-space:nowrap}
+#scale-preview{color:#9ac9ff;float:right;font-size:12px;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:5px}
+#taau{border:1px solid #363f56;background:#121725;color:#a7e3ce;display:flex;align-items:center;padding-inline:12px;min-height:38px;border-radius:8px;font-size:13px}
+#taau[hidden],#graphics.taau #quality+.step-range,#graphics .form-row[hidden]{display:none}
+.fg-label{display:flex;gap:6px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+#addon-link{font-size:12px;padding:0;line-height:1.4}
+#detail-slot #addon-link{display:none}
+#extension-row{scroll-margin-top:84px}
+#quick-slot .step-range output,#detail-slot .step-range output{flex-shrink:0}
+@media(max-width:1150px){
+ .step-range{gap:8px;padding-inline:9px}
+ .step-range output{font-size:12px;flex-shrink:0}
+}
+@media(min-width:911px) and (max-width:1090px){
+ #quick-slot .fields,#render-options .fields,.fields.trainer-options{grid-template-columns:repeat(2,minmax(0,1fr))}
+}

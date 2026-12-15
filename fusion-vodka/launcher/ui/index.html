@@ -1,0 +1,283 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Biggoose 2.0</title>
+  <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="integration.css">
+  <script src="activity.js" defer></script><script src="workspace.js" defer></script><script src="desktop.js" defer></script><script src="keymap.js" defer></script><script src="language.js" defer></script><script src="controls.js" defer></script><script src="advanced.js" defer></script><script src="device-options.js" defer></script><script src="session-log.js" defer></script><script src="app.js" defer></script><link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="transfers.css"><link rel="stylesheet" href="keymap.css">
+  <link rel="stylesheet" href="device.css"><link rel="stylesheet" href="advanced.css"><link rel="stylesheet" href="device-options.css"><link rel="stylesheet" href="session-log.css">
+</head>
+<body>
+  <aside class="rail">
+    <div class="brand" data-drag>
+      <svg viewBox="0 0 42 42" width="39" height="39" aria-hidden="true"><path fill="#88c7ff" d="M3 17c6 3 11 3 16 1-3-9 2-15 9-15 5 0 9 3 9 8l-8 2c-1 4 6 8 5 15-2 12-25 14-30-2l10 1Q7 25 3 17Z"/><path fill="#ffc087" d="m34 9 8 4-9 2z"/><circle cx="29" cy="8.5" r="1.7" fill="#101829"/><path fill="#142339" d="M10 22q7 2 15-2-2 10-15 2Z"/></svg>
+      <div><strong>Biggoose</strong><small>LAUNCHER &nbsp; 2.0</small></div>
+    </div>
+    <nav aria-label="主导航">
+      <span class="section-label">游戏</span>
+      <button data-page="home" class="active"><b data-icon="home"></b>启动台</button>
+      <button data-page="display"><b data-icon="display"></b>画面与性能</button>
+      <button data-page="keymap"><b data-icon="keyboard"></b>按键映射</button>
+      <button data-page="trainer"><b data-icon="pad"></b>修改器<i id="trainer-dot" hidden></i></button>
+      <span class="section-label">工具</span>
+      <button data-page="transfer"><b data-icon="folder"></b>数据迁移</button>
+      <button type="button" data-page="logs"><b data-icon="pulse"></b>运行日志</button>
+    </nav>
+    <div class="author-links" role="group" aria-labelledby="follow-label">
+      <span id="follow-label">关注作者</span>
+      <button type="button" data-link="douyin">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M13 3h3.2A5.5 5.5 0 0 0 21 7.8V11a8.4 8.4 0 0 1-4.8-1.6V16a6.3 6.3 0 1 1-5.4-6.3V13a3.1 3.1 0 1 0 2.2 3Z"/></svg>抖音
+      </button>
+      <button type="button" data-link="bilibili">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="7" width="20" height="14" rx="4" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="m7 3 4 4m6-4-4 4m-5 5v3m8-3v3" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg>B站
+      </button>
+    </div>
+    <div class="platform"><b data-icon="globe"></b><select id="language" aria-label="语言 / Language"><option value="zh-CN">中文</option><option value="en">EN</option></select></div>
+  </aside>
+  <main id="canvas" tabindex="0">
+    <div class="canvas-inner">
+      <header data-drag><h1 id="heading">启动台</h1><button id="search" type="button" aria-label="搜索设置和工具"><b data-icon="search"></b><span>搜索设置和工具</span><kbd>Ctrl K</kbd></button><span id="connection" class="status" role="status"><i></i>检测中</span><div class="window-tools"><button id="minimize" aria-label="最小化" title="最小化"><b data-icon="minimize"></b></button><button id="close-window" aria-label="关闭" title="关闭"><b data-icon="close"></b></button></div></header>
+      <section id="home" class="page">
+        <div class="hero"><div class="art"></div><div class="hero-inner">
+          <span class="edition"><i></i> XBOX SERIES S</span><h2 lang="en">Grand Theft<br>Auto <em>VI</em></h2>
+          <span class="target" id="target-fps"></span><div id="render-summary"></div>
+        </div>
+        <div class="game-links" role="group" aria-labelledby="download-label">
+          <span id="download-label">
+            <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 2v10m-4-4 4 4 4-4M3 13v3a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-3"/></svg>游戏本体下载
+          </span>
+          <button type="button" data-link="baidu">
+            <svg viewBox="0 0 24 24" fill="none" stroke-width="3.7" stroke-linecap="round" aria-hidden="true"><path stroke="#87c7ff" d="M12 12 9 9a4.1 4.1 0 1 0 0 6l6-6a4.1 4.1 0 1 1 0 6l-3-3"/><path stroke="#ff8996" d="m9 9 6 6"/></svg>百度网盘
+          </button>
+          <button type="button" data-link="quark">
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="8.2" stroke="#94bfff" stroke-width="3.5"/><path fill="#e2edff" d="M10.5 11Q19 13 22.8 22.8c-7.2-1.4-11.2-5.6-12.3-11.8Z"/></svg>夸克网盘
+          </button>
+        </div></div>
+        <div class="facts" aria-label="本机配置">
+          <div><b data-icon="chip"></b><span><small>显卡</small><strong id="home-gpu">检测中</strong></span></div>
+          <div><b data-icon="layers"></b><span><small>专用显存</small><strong id="vram">—</strong></span></div>
+          <div><b data-icon="cpu"></b><span><small>处理器</small><strong id="home-cpu">—</strong></span></div>
+          <div><b data-icon="memory"></b><span><small>系统内存</small><strong id="home-ram">—</strong></span></div>
+        </div>
+        <div id="quick-slot"></div>
+        <div id="launch-options">
+          <label><input type="checkbox" id="collapse">游戏启动后收起窗口</label>
+          <label><input type="checkbox" id="fullscreen" disabled>全屏启动</label>
+          <button id="restore-settings" class="link"><b data-icon="history"></b>恢复上次画面设置</button>
+        </div>
+        <div class="hint" id="gpu-hint" hidden>当前显卡建议使用 FSR 超分。<button class="link" id="gpu-action">调整设置 →</button></div>
+      </section>
+      <section id="logs" class="page" hidden>
+        <div class="log-header">
+          <div><h2 id="log-heading">最近一次运行</h2><p id="log-time" role="status"></p></div>
+          <div class="log-actions">
+            <button type="button" id="copy-diagnostic" class="secondary"><b data-icon="copy"></b>复制诊断信息</button>
+            <button type="button" id="log-folder" class="secondary"><b data-icon="folder"></b>打开日志文件夹</button>
+            <button type="button" id="export-log" class="secondary"><b data-icon="download"></b>导出运行日志</button>
+          </div>
+        </div>
+        <details id="log-metrics"><summary><span class="metrics-label">性能详情</span>
+        <div class="readings">
+          <div class="panel"><small>基础帧率</small><strong id="stat-fps">—</strong><small>不含生成帧</small></div>
+          <div class="panel"><small>平均帧时间</small><strong id="stat-ms">—</strong><small id="stat-tail">P95 —</small></div>
+          <div class="panel"><small>显存占用</small><strong id="stat-memory">—</strong><small id="stat-budget"></small></div>
+          <div class="panel"><small>待处理管线</small><strong id="stat-pending">—</strong><small id="stat-speed"></small></div>
+        </div>
+        </summary>
+        <div id="chart-card" class="panel">
+          <div class="card-head"><h3>帧率趋势</h3><small id="stat-range"></small></div>
+          <div id="fps-chart"><canvas id="trend" aria-label="帧率趋势" role="img"></canvas><p id="stat-empty"></p></div>
+          <div class="trend-footer"><span id="stat-count"></span><span id="stat-note"></span></div>
+        </div>
+        </details>
+        <section class="console" id="session-console">
+          <div class="console-tools">
+            <div id="log-filters" role="group" aria-label="日志筛选">
+              <button data-log-filter="all">全部<span>0</span></button>
+              <button data-log-filter="game">游戏<span>0</span></button>
+              <button data-log-filter="shader">着色器<span>0</span></button>
+              <button data-log-filter="launcher">启动器<span>0</span></button>
+              <button data-log-filter="problems">问题<span>0</span></button>
+            </div>
+            <label class="line-search"><b data-icon="search"></b><input type="search" id="log-search" aria-label="筛选日志行" placeholder="筛选日志行…" maxlength="160" spellcheck="false"></label>
+          </div>
+          <div id="log-output" role="region" tabindex="0" aria-label="运行记录">
+            <button class="log-more" id="log-more" hidden>显示更早的记录</button>
+            <div id="log-rows"></div><div id="log-empty"></div>
+          </div>
+          <div class="console-bottom">
+            <label class="console-switch"><input type="checkbox" id="log-follow" checked><i></i>自动滚动</label>
+            <span id="log-count"></span>
+            <button class="link" id="log-latest" hidden>最新 ↓</button>
+            <div><button id="log-copy" class="secondary"><b data-icon="copy"></b>复制</button><button id="log-clear" class="secondary" title="仅清空当前视图，保留日志文件">清空</button></div>
+          </div>
+        </section>
+      </section>
+      <section id="transfer" class="page" hidden>
+        <div class="subhead"><p>从旧版 Biggoose、LARP 或 Vodka 复制数据</p><button id="scan" class="secondary"><b data-icon="refresh"></b>重新查找</button></div>
+        <p class="hint" id="transfer-access" hidden></p>
+        <div class="panel transfer-tools">
+          <div class="lib"><div><strong id="scan-title">自动查找本机数据</strong><small id="scan-status" role="status"></small></div><button id="browse" class="secondary">选择旧目录</button></div>
+          <div class="lib"><div><strong>导入备份</strong><small>确认复制后，原有数据会保存在 migration-backups 目录。</small></div><button id="backups" class="link">打开备份目录 ↗</button></div>
+        </div>
+        <section id="usage-card" class="panel"><div id="cache-local"></div><button id="refresh-usage" class="link" type="button"></button><div id="cache-sites"></div></section>
+        <p id="copy-result" role="status" hidden></p>
+        <div class="subhead"><h3>渲染管线</h3><span id="cache-count"></span></div><div class="panel" id="cache-list"></div>
+        <p class="hint">仅合并兼容的管线记录和绘制历史。驱动相关缓存会由本机重新生成。</p>
+        <div class="subhead"><h3>游戏存档</h3><span id="save-count"></span></div><div class="panel" id="save-list"></div>
+      </section>
+      <section id="keymap" class="page" hidden>
+        <div class="panel binding-toolbar">
+          <div class="binding-head">
+            <b data-icon="keyboard"></b>
+            <div><h3 id="key-layout"></h3><small id="key-status" role="status"></small></div>
+            <button type="button" id="reload-keys" class="link" hidden></button>
+            <button type="button" id="defaults" class="secondary" disabled><b data-icon="history"></b>恢复默认键位</button>
+          </div>
+          <p id="key-help"></p>
+        </div>
+        <div class="binding-filters">
+          <div id="key-groups" role="group" aria-labelledby="heading"></div>
+          <label class="binding-search"><b data-icon="search"></b><input type="search" id="key-filter" autocomplete="off" placeholder="搜索动作或按键" aria-label="搜索动作或按键"></label>
+        </div>
+        <div id="keys"></div>
+        <p id="key-empty" hidden></p>
+        <p id="key-file"></p>
+      </section>
+      <section class="page" id="trainer" hidden>
+        <div class="hero trainer-cover"><div class="art"></div><div class="hero-inner">
+          <span class="edition">SINGLE PLAYER</span><h2>WorldSmith</h2>
+          <p>单人游戏内菜单 · worldsmith by worldsmithh</p>
+        </div></div>
+        <div class="panel">
+          <label class="switch-row"><span><strong>下次启动启用修改器</strong><small>仅对下一次游戏启动生效。退出后自动恢复关闭。</small></span><input type="checkbox" role="switch" id="trainer-enabled"></label>
+          <div class="fields trainer-options">
+            <div class="form-row"><label for="trainer-lang">菜单语言</label><select id="trainer-lang"><option value="keep">保留原设置</option><option value="follow">跟随启动器</option></select></div>
+            <div class="form-row"><label for="trainer-corner">菜单位置</label><select id="trainer-corner"><option value="keep">保留原设置</option><option value="0">左上角</option><option value="1">右上角</option><option value="2">左下角</option><option value="3">右下角</option></select></div>
+            <div class="form-row"><label for="trainer-keys">菜单快捷键</label><select id="trainer-keys"><option value="keep">保留原设置</option><option value="reset">恢复 F4 / F3</option></select></div>
+          </div>
+          <div class="lib"><strong>打开或关闭菜单</strong><kbd>F4</kbd></div>
+          <div class="lib"><strong>移动选项</strong><span><kbd>↑</kbd> <kbd>↓</kbd></span></div>
+          <div class="lib"><strong>确认 / 返回</strong><span><kbd>Enter</kbd> <kbd>Backspace</kbd></span></div>
+          <div class="lib"><strong>执行提示操作</strong><kbd>F3</kbd></div>
+        </div>
+        <p class="hint">上方为默认快捷键。修改器会保存应用后的菜单偏好。</p>
+        <div class="subhead"><h3>外部模组</h3><div class="mod-tools"><button class="link" id="mods-refresh">刷新</button><button class="link" id="mods-folder">打开模组目录 ↗</button></div></div>
+        <div class="panel" id="mods-list"></div>
+      </section>
+      <section class="page" id="display" hidden>
+        <div class="display-nav">
+          <button data-jump="graphics">画面参数</button>
+          <button data-jump="advanced">高级画面</button>
+          <button data-jump="render-options">渲染与预取</button>
+          <button data-jump="device-options">设备与启动</button>
+          <button data-jump="local-options">本机设置</button>
+        </div>
+        <div id="detail-slot"></div><div id="advanced"></div>
+        <section class="panel integration" id="render-options">
+          <div class="card-head"><h3>渲染与预取</h3><small>自动保存，下次启动生效</small></div>
+          <div class="fields">
+            <div class="form-row"><label for="workers">绘制指令录制线程<small>建议按 CPU 自动分配，增加线程可能加重争用</small></label><select id="workers"><option value="auto">自动分配</option><option value="5">5 · 原始值</option><option value="6">6 线程</option><option value="7">7 线程</option><option value="8">8 线程</option></select></div>
+            <div class="form-row"><label for="prefetch">管线编译策略<small id="prefetch-help">额外预取会增加后台编译开销</small></label><select id="prefetch"><option value="auto">智能编译 · 参考绘制历史</option><option value="off">完整编译 · 保留全部遮罩预测</option><option value="related">预取关联管线</option><option value="both">预取关联与转场管线</option><option value="lazy">按需编译 · 回放绘制历史</option></select></div>
+            <div class="form-row"><label for="overlay">游戏内帧率<small>F9 切换显示，括号内为帧生成输出</small></label><select id="overlay"><option value="mini">精简</option><option value="full">详细</option><option value="off">关闭</option></select></div>
+            <div class="form-row" id="ghost-row"><label for="ghost">MVFG 拖影抑制<small>数值越高，对运动区域的检查越严格</small></label><select id="ghost"><option value="0">默认</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option></select></div>
+            <div class="form-row" id="fsr-row"><label for="fsr-version">FSR 超分版本<small>运行库未提供指定版本时自动选择</small></label><select id="fsr-version"><option value="auto">自动选择</option><option value="3.1">FSR 3.1</option><option value="4.0">FSR 4.0</option></select></div>
+          </div>
+        </section>
+        <div id="device-options"></div>
+        <section class="panel integration" id="local-options">
+          <div class="card-head"><h3>本机设置</h3><button class="link" id="edit"><b data-icon="file"></b>打开 INI</button></div>
+          <div class="lib"><div><strong>推荐依据</strong><small id="gpu-name">等待检测显卡</small></div></div>
+          <div class="form-row input-row"><label for="input-mode">PlayStation 手柄通道<small>下次启动时使用</small></label><select id="input-mode"><option value="auto">自动</option><option value="native">原生 HID</option><option value="sdl">SDL3</option></select></div>
+          <div id="sl-row" class="lib"><div><strong>DLSS 帧生成后端</strong><small id="sl-state"></small></div><span>NVIDIA Streamline</span></div>
+        </section>
+      </section>
+      <section id="graphics" class="panel">
+        <div class="card-head"><h3 id="graphics-title">快捷画面设置</h3><span id="saved-state" role="status"></span><button id="recommend" class="link"><b data-icon="spark"></b>采用显卡推荐</button><button class="link" id="all-settings" data-go="display">全部设置 →</button></div>
+        <div class="fields">
+          <div class="form-row"><label for="resolution">输出分辨率<small>游戏窗口的输出尺寸</small></label><select id="resolution"></select></div>
+          <div class="form-row"><label for="upscaler">超分方式<small id="sr-note">可与下面的帧生成方式独立选择</small></label><select id="upscaler"></select></div>
+          <div class="form-row"><label for="quality">渲染质量<span id="scale-preview"></span><small id="quality-note"></small></label><select id="quality"></select><div id="taau" hidden></div></div>
+          <div class="form-row"><label for="base">基础帧率上限<small>游戏渲染目标，不含生成帧</small></label><select id="base"></select></div>
+          <div class="form-row"><div class="fg-label"><label for="generator">帧生成器<small id="generator-help"></small></label><button class="link" id="addon-link" hidden>DLSS 扩展</button></div><select id="generator"></select></div>
+          <div class="form-row"><label for="generation">帧生成<small id="fg-help">实际可用倍率由显卡和驱动决定</small></label><select id="generation"></select></div>
+          <div class="form-row detail-only" id="sharp-row"><label for="sharpening">超分锐化<small>DLSS 或 FSR 的锐化强度</small></label><select id="sharpening"></select></div>
+          <div class="form-row detail-only" id="extension-row">
+            <label for="dlss-addon">DLSS 扩展<small id="addon-note">第三方组件，默认关闭</small></label>
+            <select id="dlss-addon">
+              <option value="stock">关闭</option>
+              <option value="mfg">MFG 1.7.3 · RTX 20 / 30 / 40</option>
+              <option value="auto-precision">INT8 · Auto Precision</option>
+              <option value="auto-performance">INT8 · Auto Performance</option>
+              <option value="m-int8">INT8 · M Precision</option>
+              <option value="m-perf">INT8 · M Performance</option>
+              <option value="l-int8">INT8 · L Precision</option>
+              <option value="l-perf">INT8 · L Performance</option>
+            </select>
+          </div>
+          <div class="form-row detail-only"><label for="texture">纹理细节<small>降低纹理层级可以减少显存占用</small></label><select id="texture"></select></div>
+          <div class="form-row detail-only" id="reflex-row"><label for="reflex">NVIDIA Reflex<small>降低渲染队列延迟，增强模式会增加功耗</small></label><select id="reflex"></select></div>
+          <div class="form-row detail-only"><label for="distance">远景细节距离<small>降低远处物体的细节距离，保留镜头视角</small></label><select id="distance"></select></div>
+          <div class="form-row detail-only"><label for="stream">纹理流送预算<small>适用于低于 10 GiB 且未指定固定预算的显卡</small></label><select id="stream"></select></div>
+          <div class="form-row detail-only"><label for="quad-wait">遮罩变体编译<small>光源附近闪块时可试同步等待，首次编译可能卡顿</small></label><select id="quad-wait"></select></div>
+        </div>
+      </section>
+    </div>
+  </main>
+  <footer class="actionbar" aria-label="启动操作">
+    <div class="launch-state"><b data-icon="file"></b><span id="foot-note">正在读取配置</span></div>
+    <div class="actions"><button class="icon-btn" id="audit" aria-label="启动核验" title="启动核验" data-go="setup"><b data-icon="shield"></b></button><button class="primary" id="launch"><b data-icon="play"></b>启动游戏</button></div>
+        
+  </footer>
+  <dialog class="sheet" id="palette" aria-label="搜索设置和工具">
+    <div class="query"><b data-icon="search"></b><input id="query" type="search" autocomplete="off" placeholder="搜索设置和工具" aria-label="搜索设置和工具"><button class="link" data-dismiss>Esc</button></div>
+    <div id="results" class="sheet-body"></div>
+  </dialog>
+  <dialog id="welcome" class="sheet" aria-labelledby="welcome-title">
+    <div class="sheet-title" data-drag><span class="edition">BIGGOOSE &nbsp; / &nbsp; 2.0</span><button data-exit class="link">退出启动器</button></div>
+    <div class="sheet-body">
+      <div id="welcome-logo"></div>
+      <div class="steps"><b>1</b> 语言 / Language <i></i> <span>2</span> 启动核验</div>
+      <h2 id="welcome-title">选择语言</h2>
+      <p class="caption">Choose your language</p>
+      <select id="first-language" aria-label="语言 / Language"><option value="zh-CN">简体中文</option><option value="en">English</option></select>
+      <button id="next" class="primary">下一步 →</button>
+    </div>
+  </dialog>
+  <dialog id="setup" class="sheet" aria-labelledby="setup-title">
+    <div class="sheet-title" data-drag><h2 id="setup-title">启动核验</h2><button data-exit class="link">退出启动器</button><button data-dismiss aria-label="关闭核验" class="icon-btn"><b data-icon="close"></b></button></div>
+    <div class="sheet-body">
+      <div class="setup-intro"><div id="setup-steps" class="steps"><button class="link" id="back-language">✓ 语言</button><i></i><b>2</b> 启动核验</div></div>
+      <div class="system-overview">
+        <strong>本机配置</strong><span id="system-name"></span><span id="system-screen"></span>
+        <div id="system-cpu"></div><div id="system-gpu"></div>
+      </div>
+      <div class="subhead"><h3 id="progress" role="status">正在核验…</h3><button id="validate" class="link"><b data-icon="refresh"></b>重新核验</button></div>
+      <div class="panel checks">
+        <div class="check" id="check-game"><b>01</b><div><strong>游戏目录与文件</strong><small id="check-path"></small><p id="check-game-msg"></p></div><button id="setup-directory" class="secondary">选择目录</button></div>
+        <div class="check" id="check-runtime"><b>02</b><div><strong>内核与随包组件</strong><small id="check-device"></small><p id="check-runtime-msg"></p></div><button class="secondary" data-go="display">画面设置</button><button class="secondary" id="fix-config" hidden>调整设置</button></div>
+        <div class="check" id="heap-row" hidden>
+          <b>…</b><div><strong>NVIDIA 着色器堆</strong>
+            <p id="heap-current" role="status"></p>
+            <small>最低 1024 MiB，修改需要管理员权限，仅用于此游戏。</small>
+          </div>
+          <div class="heap-tools" id="heap"><button data-mb="1024" class="secondary" disabled>1024 MiB</button><button data-mb="2048" class="secondary" disabled>2048 MiB</button></div>
+        </div>
+        <div class="check" id="check-storage"><b>03</b><div><strong>缓存与存档</strong><p id="check-storage-msg"></p><small id="setup-found"></small><small id="space-hint" hidden></small></div><button class="secondary" data-go="transfer">导入旧数据</button></div>
+      </div>
+      <p class="hint" id="setup-fsr" hidden>当前显卡建议使用 FSR 超分。</p>
+      <div id="repair-panel" hidden></div>
+      <div id="setup-download" hidden><span>游戏本体下载</span><button class="link" data-link="baidu">百度网盘</button><button class="link" data-link="quark">夸克网盘</button></div>
+    </div>
+    <div class="sheet-actions"><button id="setup-log" class="link"><b data-icon="log"></b>导出运行日志</button><button class="primary" id="finish" disabled>进入启动台 →</button></div>
+  </dialog>
+  <dialog id="confirm-import" class="sheet" aria-labelledby="copy-title">
+    <div class="sheet-title"><h2 id="copy-title">确认复制</h2><button data-dismiss class="icon-btn" aria-label="取消复制"><b data-icon="close"></b></button></div>
+    <div class="sheet-body"><p id="copy-source"></p><p id="copy-note"></p></div>
+    <div class="sheet-actions"><button class="link" data-dismiss>取消</button><button class="primary" id="do-copy">确认复制</button></div>
+  </dialog>
+  <div id="message" role="status" hidden></div>
+</body>
+</html>

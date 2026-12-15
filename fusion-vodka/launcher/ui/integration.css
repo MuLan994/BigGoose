@@ -1,0 +1,26 @@
+.integration {margin-top:18px}
+.integration .tools {padding:0 20px 16px}
+.check div {overflow-wrap:anywhere}
+.integration .input-row {display:flex;align-items:center;justify-content:space-between;border-top:1px solid var(--line);padding:15px 20px}
+.input-row select{width:40%}
+input{accent-color:var(--accent)}
+/* Reserve the widest translated value so the rail never moves under a
+   stationary pointer. The invisible lines affect width only. */
+.step-range output::after{content:attr(data-labels);display:block;white-space:pre;visibility:hidden;height:0;overflow:hidden}
+.step-range .step-rail input{touch-action:pan-y;cursor:grab}
+.step-range .step-rail input:active{cursor:grabbing}
+.step-range .step-rail input:disabled{cursor:default}
+.integration .fields{grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.check{display:grid;grid-template-columns:38px minmax(0,1fr) auto;gap:16px;align-items:center;padding:20px}
+.check b{display:grid;place-items:center;width:37px;height:37px;border-radius:11px;background:#23334c;font:600 14px Consolas,monospace;color:var(--accent)}
+.check p{margin-top:5px;font-size:13px;color:var(--muted)}
+.check.passed b{background:#193b3e;color:var(--mint)}
+.check.failed b{background:#482c31;color:#ffab9e}
+.check.failed p{color:#ffbc9d}
+.switch-row {cursor:pointer;padding-block:23px}
+.switch-row input {appearance:none;flex:none;width:48px;height:26px;cursor:pointer;border-radius:20px;background:#485972;margin:0;padding:4px}
+.switch-row input:before{content:"";display:block;width:18px;height:18px;border-radius:50%;background:white}
+.switch-row input:checked{background:#4e9cec}
+.switch-row input:checked:before{transform:translateX(22px)}
+kbd{padding:4px 10px;min-width:36px;display:inline-block;text-align:center;background:#0f1b2e;color:var(--accent);border-radius:6px;border:1px solid #334664;border-bottom-width:3px;font:600 13px Consolas,monospace}
+@media(max-width:860px){.check{padding:15px;gap:10px}}

@@ -86,7 +86,7 @@ jobs:
           )
 
           errors = []
-          scan_roots = ('crates', 'apps', 'docs/launchers', 'linux', '.github')
+          scan_roots = ('fusion-vodka/upstream/crates', 'fusion-vodka/upstream/apps', 'fusion-vodka/launcher', 'fusion/crates', 'crates', 'apps', 'docs/launchers', 'linux', '.github')
           for root in scan_roots:
               if not os.path.exists(root):
                   continue
@@ -149,32 +149,54 @@ jobs:
       - name: Cache Cargo dependencies
         if: steps.filter.outputs.code_changed == 'true'
         uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fusion-vodka/upstream
 
       - name: Run workspace unit tests
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo test --workspace
+        working-directory: fusion-vodka/upstream
+        run: cargo test --workspace --locked
+
+      - name: Check the 2.0 launcher and game settings
+        run: |
+          node fusion-vodka/launcher/tests/vodka-contract.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          node fusion-vodka/launcher/tests/metrics.cjs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          Get-ChildItem fusion-vodka/launcher/ui -Filter *.js | ForEach-Object {
+            node --check $_.FullName
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+
+      - name: Check native cache identities across adapter changes
+        working-directory: fusion-vodka/upstream
+        run: cargo test -p larp-gpu --lib shared_blob_directory_keeps_both_identities_across_a_b_a
 
       - name: Verify PR #376 Windows PSO blob scoping test
         if: steps.filter.outputs.code_changed == 'true'
+        working-directory: fusion-vodka/upstream
         run: cargo test -p larp-gpu --lib legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory
 
       - name: Check diagnostics feature build
         if: steps.filter.outputs.code_changed == 'true'
+        working-directory: fusion-vodka/upstream
         run: cargo check --workspace --features diagnostics
 
       - name: Run shader tests with diagnostics
         if: steps.filter.outputs.code_changed == 'true'
+        working-directory: fusion-vodka/upstream
         run: cargo test -p larp-shader --features diagnostics
 
       - name: Build release binary
         if: steps.filter.outputs.code_changed == 'true'
-        run: cargo build --release -p larp
+        working-directory: fusion-vodka/upstream
+        run: cargo build --locked --release -p larp --bin vodka
 
       - name: Upload PR test binary (7-day artifact, trusted authors only)
         if: github.event_name == 'pull_request' && steps.filter.outputs.code_changed == 'true' && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
         uses: actions/upload-artifact@v4
         with:
-          name: larp-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
-          path: target/release/larp.exe
+          name: biggoose-pr-${{ github.event.pull_request.number }}-${{ github.event.pull_request.head.sha }}
+          path: fusion-vodka/upstream/target/release/vodka.exe
           retention-days: 7
           if-no-files-found: error

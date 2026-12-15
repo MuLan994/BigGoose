@@ -1,0 +1,413 @@
+"use strict";
+const $ = id => document.getElementById(id);
+const native = window.chrome && window.chrome.webview;
+const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"修改器",transfer:"数据迁移"};
+const preview={exists:true,values:{"display.resolution":"1920x1080","display.upscaler":"dlss","display.mode":"performance","frame.base_fps":"30","frame.generation":"off","frame.generator":"default","frame.reflex":"on","memory.texture_detail":"1 level down","title.object_detail_distance":"1","memory.stream_percent":"40","perf.quad_variant_wait":"off"}};
+const localOptions={"dlss-addon":"dlssAddon","trainer-lang":"trainerLanguage","trainer-corner":"trainerCorner","input-mode":"pad",workers:"workers","fsr-version":"fsr",prefetch:"prefetch",ghost:"ghost",overlay:"overlay"};
+// Preserve locally saved input and rendering preferences from the former default configuration.
+const preference=key=>location.pathname+":standard:"+key;
+const setupKey=location.pathname+":biggoose2-setup";
+const paths = {
+ pulse:"M2 12h5l3-8 4 16 3-8h5",download:"M12 3v12m-5-5 5 5 5-5 M4 15v5h16v-5",cpu:"M5 5h14v14H5z M9 9h6v6H9z M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3M19 9h3m-3 6h3",memory:"M2 6h20v11H2z M5 9v4m4-4v4m5-4v4m4-4v4M5 17v2m4-2v2m6-2v2m4-2v2",
+ copy:"M9 8h11v13H9z M15 5V3H4v13h2",
+ search:"M20 20l-5-5 M17 10.5a6.5 6.5 0 1 1-13 0 6.5 6.5 0 0 1 13 0",
+ history:"M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l4 2",
+ spark:"M10 3l2.2 6.5L19 12l-6.8 2.5L10 21l-2.2-6.5L1 12l6.8-2.5Z M20 2v5m-2.5-2.5h5",
+ keyboard:"M2 5h20v14H2z M6 9h.2M10 9h.2M14 9h.2M18 9h.2M6 12h.2M10 12h.2M14 12h.2M18 12h.2M8 15h8",
+ close:"M5 5l14 14M19 5L5 19", minimize:"M4 12h16",folder:"M3 6h7l2 2h9v11H3z M3 10h18", globe:"M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2c-6 5-6 15 0 20 6-5 6-15 0-20",
+ pad:"M8 6h8q4 0 5 5l1 6q0 4-4 2l-3-3H9l-3 3q-4 2-4-2l1-6q1-5 5-5 M6 11h4 M8 9v4 M15 12h.1 M18 10h.1",
+ shield:"M12 2l8 3v6c0 5-4 9-8 11-4-2-8-6-8-11V5z M8 12l3 3 5-6",
+ file:"M5 3h9l5 5v13H5z M14 3v6h5",
+ home:"M3 10l9-7 9 7v10h-6v-6H9v6H3z",display:"M3 4h18v13H3z M8 21h8 M12 17v4",
+ layers:"M2 8l10-5 10 5-10 5z M3 12l9 5 9-5 M3 16l9 5 9-5",
+ log:"M5 3h14v18H5z M8 8h8 M8 12h8 M8 16h5",chip:"M6 6h12v12H6z M9 2v4m6-4v4M9 18v4m6-4v4M2 9h4m-4 6h4m12-6h4m-4 6h4",
+ play:"M7 4l13 8-13 8z",
+ refresh:"M20 7v5h-5 M4 17v-5h5 M19 9a7 7 0 0 0-12-3 M5 15a7 7 0 0 0 12 3"
+};
+function icon(el,key) {
+ const ns="http://www.w3.org/2000/svg", svg=document.createElementNS(ns,"svg"), p=document.createElementNS(ns,"path");
+ svg.setAttribute("viewBox","0 0 24 24");svg.setAttribute("aria-hidden","true");p.setAttribute("d",paths[key]);svg.append(p);el.append(svg);
+}
+document.querySelectorAll("[data-icon]").forEach(el=>icon(el,el.dataset.icon));
+const fields = {
+ distance:{key:"title.object_detail_distance",values:{"1":"100%","0.85":"85%","0.75":"75%","0.6":"60%"}},
+ stream:{key:"memory.stream_percent",values:{"30":"30%","35":"35%","40":"40%","45":"45%","50":"50%"}},
+ "quad-wait":{key:"perf.quad_variant_wait",values:{off:"异步 · 优先流畅",on:"同步等待 · 排查闪块"}},
+ base:{key:"frame.base_fps",values:{"20":"20 FPS","30":"30 FPS","40":"40 FPS","60":"60 FPS"}},
+ generator:{key:"frame.generator",values:{default:"自动选择",dlss:"DLSS · Streamline",fsr:"FSR",xess:"XeSS",mvfg:"MVFG"}},
+ generation:{key:"frame.generation"},
+ texture:{key:"memory.texture_detail",values:{full:"原始","1 level down":"降低一级","2 levels down":"降低两级"}},
+ reflex:{key:"frame.reflex",values:{off:"关闭",on:"开启",boost:"增强"}},
+ upscaler:{key:"display.upscaler",values:{dlss:"DLSS",fsr:"FSR",xess:"XeSS",off:"关闭"}},
+ sharpening:{key:"display.sharpening",values:Object.fromEntries(Array.from({length:11},(_,i)=>[String(i/10),i?i*10+"%":"关闭"]))},
+ quality:{key:"display.mode",values:{native:"原生","ultra quality":"超高质量",quality:"质量",balanced:"平衡",performance:"性能","ultra performance":"超性能"}},
+ resolution:{key:"display.resolution",values:Object.fromEntries(["1280x720","1280x800","1664x936","1680x1050","1920x1080","1920x1200","2560x1440","2560x1600","3440x1440","3840x2160","3840x2400"].map(s=>[s,s.replace("x"," × ")]))}
+};
+let state={config:preview,engine:false,busy:false,components:{}},page="home",loaded=!native,working=false,serial=0,timer;
+let audit=null,checking=false,needsSetup=false,auditVersion=0;
+const pending=new Map(),sessionId=crypto.randomUUID();
+function node(tag,cl,text){const el=document.createElement(tag);if(cl)el.className=cl;if(text!=null)el.textContent=text;return el;}
+function notify(text){(document.querySelector("dialog[open]")||document.body).append($("message"));$("message").textContent=text;$("message").hidden=false;clearTimeout(timer);timer=setTimeout(()=>$("message").hidden=true,5500);}
+if(native) native.addEventListener("message",e=>{const r=e.data;if(r.event==="exit"){refresh();if(page==="logs")readStats();return;}const p=pending.get(r.ticket);if(!p)return;clearTimeout(p.timeout);pending.delete(r.ticket);if(r.ok)p.resolve(r.data);else p.reject(new Error(r.error));});
+function call(op,extra={}) {
+ return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog"].includes(op)?0x7fffffff:45000);
+ pending.set(ticket,{resolve,reject,timeout});native.postMessage({op,ticket,language,deviceOptions:op==="launch"?readDeviceOptions():undefined,extension:$("dlss-addon").value,...extra});});
+}
+const config=()=>state.config||{};
+const value=key=>(config().values||{})[key]||"";
+const friendly=(field,v)=>fields[field].values[v]||({off:"关闭",default:"默认"}[v])||v||"—";
+function home(){
+ const p=config(), gpu=state.adapter;
+ const waiting=native&&(!loaded||checking||needsSetup&&(scanBusy||rescan));
+ const bad=native&&(!p.game||!state.engine||!state.components.bindings?.ready||audit?.ready===false);
+ const tag=!native?"HTML 预览":waiting?"核验中":state.busy?(state.activity||"进程运行中"):bad?"需要处理":needsSetup?"等待确认":"可启动";
+ $("connection").lastChild.textContent=tag;
+ $("connection").className="status "+(waiting?"":bad?"warn":"ok");
+ $("home-gpu").textContent=gpu?gpu.name.replace(/^NVIDIA GeForce |^AMD /i,""):"未识别显卡";
+ $("vram").textContent=gpu?gpu.gib+" GiB":"—";
+ $("gpu-name").textContent=gpu?gpu.name+" · "+gpu.gib+" GiB（按专用显存最大的显卡推荐）":"未识别显卡";
+ $("gpu-hint").hidden=!(gpu?.upscaler==="fsr"&&value("display.upscaler")==="dlss"&&state.components.fsr?.ready);
+ $("check-path").textContent=(p.directory||"尚未指定")+(p.directoryOverridden?"（环境变量指定）":"");
+ $("check-device").textContent=(gpu?.name||"未识别显卡")+" · "+friendly("upscaler",value("display.upscaler"));
+ $("target-fps").textContent="基础上限 "+friendly("base",value("frame.base_fps"))+"   /   帧生成 "+generationValue();
+ $("trainer-dot").hidden=!$("trainer-enabled").checked;
+ updateMachine();
+ $("audit").classList.toggle("verified",!!audit?.ready&&!needsSetup);$("audit").classList.toggle("failed",audit?.ready===false);
+ $("foot-note").textContent=state.busy?(state.activity||"进程运行中"):needsSetup?"启动前请先完成核验":$("trainer-enabled").checked?"下次启动 · WorldSmith 已开启":"游戏内   F9 性能显示   /   F10 设置";
+ updateActions();
+}
+function clearAudit(){
+ audit=null;checking=false;++auditVersion;
+}
+async function runChecks(){
+ if(checking||working||graphicsWrite||heapPending)return;
+ const current=++auditVersion;
+ checking=true;audit=null;
+ $("space-hint").hidden=true;
+ $("progress").textContent=native?"正在核验本机环境…":"使用 Biggoose.exe 进行本机核验";
+ for(const id of ["game","runtime","storage"]){
+  $("check-"+id).className="check";$("check-"+id).firstElementChild.textContent="…";$("check-"+id+"-msg").textContent=native?"正在检查…":"等待桌面启动器";
+ }
+ home();
+ try{
+  if(!native)return;
+  const report=await call("check",{input:$("input-mode").value});
+  if(current!==auditVersion)return;
+  audit=report;
+  $("space-hint").hidden=report.freeGiB<0||report.freeGiB>=20;
+  $("space-hint").textContent="缓存盘剩余 "+report.freeGiB+" GiB，建议保留 20 GiB。";
+  for(const id of ["game","runtime","storage"]){
+   const ok=report[id+"Ok"];
+   $("check-"+id).className="check "+(ok?"passed":"failed");
+   $("check-"+id).firstElementChild.textContent=ok?"✓":"!";
+   $("check-"+id+"-msg").textContent=report[id];
+  }
+  if(report.runtimeOk)showRepair(false);
+ }catch(e){if(current===auditVersion)$("progress").textContent="核验失败 · "+e.message;}
+ finally{if(current===auditVersion){checking=false;home();}}
+}
+let formRevision;
+const originalValues={};
+function fillForm(){
+ formRevision=config().revision;
+ for(const [id,key] of Object.entries(localOptions)){
+  let saved;
+  try {saved=localStorage.getItem(preference(key));}catch{}
+  $(id).value=saved||$(id).options[0].value;
+  if(!$(id).value)$(id).selectedIndex=0;
+ }
+ for(const [id,f] of Object.entries(fields)){
+  const sel=$(id),v=value(f.key);sel.replaceChildren();
+  if(id==="generation"){originalValues[id]=v;setRates(v,true);continue;}
+  if(!(v in f.values))sel.add(new Option(v||"未配置",v));
+  for(const [k,label] of Object.entries(f.values))sel.add(new Option(label,k));
+  originalValues[id]=v;sel.value=v;sel.disabled=!config().exists||!v;
+ }
+ updateActions();
+}
+function changes(){
+ const change={};
+ for(const [id,f] of Object.entries(fields)){
+  const v=$(id).value;
+  if(v===originalValues[id]||!config().exists||!originalValues[id])continue;
+  change[f.key]=v;
+ }
+ return change;
+}
+function recommend(){
+ const gpu=state.adapter;
+ if(!gpu)return;
+ const sr=gpu.upscaler==="dlss"&&state.components.dlss?.ready?"dlss":"fsr";
+ if(!state.components[sr]?.ready){notify("缺少所需超分组件，请恢复完整安装包。");return;}
+ $("upscaler").value=sr;$("base").value="30";
+ const fg=automaticGenerator(2);
+ $("generator").value=fg;setRates("2x");
+ return persistGraphics();
+}
+// Serialize native writes. A second selection during I/O edits the live
+// controls. Diff again after the new revision arrives, even on A -> B -> A.
+let graphicsWrite=null;
+function persistGraphics(){
+ normalizePicture();
+ updateActions();
+ if(graphicsWrite)return graphicsWrite;
+ if(!Object.keys(changes()).length)return Promise.resolve(true);
+ if(!native){
+  Object.assign(config().values,changes());fillForm();home();
+  return Promise.resolve(true);
+ }
+ clearAudit();++lastRefresh;
+ const drain=async()=>{
+  while(true){
+   const patch=changes();
+   if(!Object.keys(patch).length)return true;
+   if(!generationValid())throw Error(tr("当前配置不可用，请重新选择"));
+   const next=await call("save",{revision:formRevision,changes:patch});
+   state=next;
+   formRevision=config().revision;
+   for(const [id,field] of Object.entries(fields))originalValues[id]=value(field.key);
+   for(const [key,v] of Object.entries(patch))
+    if(value(key)!==v)throw Error(tr("配置已在窗口外修改。请刷新配置后重试。"));
+  }
+ };
+ graphicsWrite=drain().catch(async e=>{
+  try{state=await call("state");}catch{}
+  fillForm();notify(e.message);return false;
+ }).finally(()=>{graphicsWrite=null;home();});
+ home();
+ return graphicsWrite;
+}
+function updateActions(){
+ const dirty=!!graphicsWrite||Object.keys(changes()).length>0;
+ const p=config();
+ for(const [id,f] of Object.entries(fields))$(id).disabled=working||!p.exists||!originalValues[id];
+ for(const id of Object.keys(localOptions))$(id).disabled=working||!p.exists;
+ updatePicture();
+ updateGeneration();
+ advancedEditor.availability();
+ $("fsr-row").hidden=$("upscaler").value!=="fsr";
+ $("prefetch-help").textContent=({auto:"保留基础管线和阴影，首次遇到新遮罩可能短暂停顿",off:"启动可能更久，优先减少新场景的等待",lazy:"减少启动编译，首次遇到新场景可能卡顿"})[$("prefetch").value]||"额外预取会增加后台编译开销";
+ $("recommend").disabled=working||!p.exists||!state.adapter;
+ $("audit").disabled=working||!loaded||!!graphicsWrite;
+ $("setup-directory").disabled=!loaded||working||heapPending||dirty||!p.exists||!!p.directoryOverridden||checking;
+ $("validate").disabled=working||checking||dirty||heapPending;
+ updateSetup();
+ $("launch").disabled=needsSetup||working||checking||dirty||!loaded||state.busy||heapPending||!generationValid();
+ $("launch").lastChild.textContent=state.busy?"游戏运行中":"启动游戏";
+ $("trainer-enabled").disabled=working;
+ $("setup-fsr").hidden=$("gpu-hint").hidden;
+ $("trainer-keys").disabled=working;
+ heapState();syncControls();syncWorkspace();
+}
+// Use the same gate for the button, keyboard actions and native confirmation.
+// A completed search with zero sources is a valid result for a new player.
+function canFinish(){
+ return loaded&&languageChosen&&!!audit?.ready&&(!state.adapter?.nvidia||audit.heapOk&&audit.heapBytes>=1073741824)&&!checking&&!working&&!graphicsWrite&&!heapPending&&
+  !copying&&(!needsSetup||(scanDone&&!scanBusy&&!rescan))&&!Object.keys(changes()).length;
+}
+function updateSetup(){
+ const waiting=needsSetup&&(scanBusy||rescan);
+ const complete=canFinish();
+ $("setup-steps").hidden=!needsSetup;
+ $("setup").querySelector("[data-dismiss]").hidden=needsSetup;
+ $("setup").querySelector("[data-exit]").hidden=!needsSetup;
+ for(const btn of $("setup").querySelectorAll("[data-go]"))btn.hidden=needsSetup;
+ $("setup-download").hidden=!needsSetup||audit?.gameOk!==false;
+ $("fix-config").hidden=!needsSetup||audit?.runtimeOk!==false||!config().exists;
+ $("finish").disabled=!complete;
+ $("finish").textContent=needsSetup?(checking||waiting?"核验中…":"进入启动台 →"):"完成核验";
+ $("back-language").disabled=working||heapPending||!!graphicsWrite;
+ if(!audit)return;
+ $("progress").textContent=!audit.ready?"请处理标记的项目后重新核验":
+  waiting?"正在查找管线和存档…":needsSetup&&!scanDone?"查找未完成，请重新查找":"全部就绪";
+ if(audit.storageOk){
+  const mark=$("check-storage");
+  const failed=needsSetup&&!scanDone&&!waiting;
+  mark.className="check "+(waiting?"searching":failed?"failed":"passed");
+  mark.firstElementChild.textContent=waiting?"":failed?"!":"✓";
+ }
+}
+function resetSearch(){
+ stopUsage(true);vodkaSites=[];needsSetup=true;scanDone=false;sources=[];scanReport=null;
+ if(scanBusy)rescan=true;
+}
+function showRepair(open){
+ const panel=$("repair-panel");
+ if(!open&&panel.hidden)return;
+ const input=$("input-mode").closest(".input-row");
+ panel.hidden=!open;
+ if(open){
+  panel.append($("graphics"),input);
+  panel.scrollIntoView({block:"nearest"});
+ }else{
+  $(page==="display"?"detail-slot":"quick-slot").append($("graphics"));
+  $("sl-row").before(input);
+ }
+}
+async function exportLog(){
+ if(!native){notify("请双击 Biggoose.exe 使用此功能。");return;}
+ if($("export-log").disabled)return;
+ $("export-log").disabled=$("setup-log").disabled=true;
+ try{if(await call("exportLog"))notify("已导出运行日志。");}
+ catch(e){notify(e.message);}
+ finally{$("export-log").disabled=$("setup-log").disabled=false;}
+}
+function show(key){
+ if(working||heapPending||(!loaded&&key!=="home"&&key!=="setup"))return;
+ if(page==="keymap"&&key!==page&&keyWritePending()){saveKeys().then(ok=>{if(ok)show(key);});return;}
+ if(key==="setup"){
+  if(graphicsWrite){graphicsWrite.then(ok=>{if(ok)show(key);});return;}
+  if(!languageChosen){openSheet("welcome");tracks.get($("first-language"))?.querySelector("[aria-checked=true]")?.focus();return;}
+  openSheet("setup");if(!loaded){$("progress").textContent="正在读取配置";return;}runChecks();if(!scanDone&&!scanBusy)findSources();return;
+ }
+ if(needsSetup||!Object.hasOwn(pages,key))return;
+ if($("setup").open)$("setup").close();
+ if(page==="transfer"&&key!==page)stopUsage();
+ const editing=key==="home"||key==="display";
+ page=key;
+ if(key==="transfer"){
+  usageById.delete("");
+  if(!scanDone&&!scanBusy&&!state.busy)findSources();else renderSources();
+ }
+ updateActions();
+ $("message").hidden=true;
+ if(editing&&loaded)loadAdvanced();
+ if(key==="display")renderDeviceOptions();
+ if(editing){
+  const detailed=key==="display";
+  $(detailed?"detail-slot":"quick-slot").append($("graphics"));
+  $("graphics-title").textContent=detailed?"画面参数":"快捷画面设置";
+  $("all-settings").hidden=detailed;
+ }
+ document.querySelectorAll(".page").forEach(el=>el.hidden=el.id!==key);
+ document.querySelectorAll("nav button").forEach(b=>{
+  b.classList.toggle("active",b.dataset.page===key);
+  if(b.dataset.page===key)b.setAttribute("aria-current","page");
+  else b.removeAttribute("aria-current");
+ });
+ $("heading").textContent=pages[key];
+ if(document.activeElement.matches("nav button:not(.active)"))document.querySelector("nav button.active")?.focus({preventScroll:true});
+ $("canvas").scrollTop=0;
+ if(key==="trainer")showMods();
+ home();
+ if(key==="keymap")keyEditor();
+ if(key==="logs"){readStats(true);sessionLog.start();}else sessionLog.stop();
+}
+let lastRefresh=0;
+async function refresh(){
+ if(!native||working||graphicsWrite)return;
+ const order=++lastRefresh;
+ try{
+  let remembered="";
+  if(!loaded&&languageChosen){try{remembered=localStorage.getItem(setupKey)||"";}catch{}}
+  const next=loaded?await call("state"):await call("open",{remembered});
+  if(order!==lastRefresh||working||graphicsWrite)return;
+  const dirty=Object.keys(changes()).length>0;
+  const first=!loaded;
+  const busyChanged=state.busy!==next.busy;
+  const folderChanged=state.config?.directory!==next.config?.directory;
+  const modified=state.config?.revision!==next.config?.revision||state.config?.directory!==next.config?.directory||JSON.stringify(state.components)!==JSON.stringify(next.components)||state.engine!==next.engine;
+  const activityChanged=state.activity!==next.activity;
+  state=next;
+  if(!first&&!busyChanged&&!modified&&!activityChanged&&loaded)return;
+  if(first||(!dirty&&modified))fillForm();
+  loaded=true;
+  if(first){
+   needsSetup=!next.confirmed||!languageChosen||!config().game||!state.engine||!state.components.bindings?.ready;
+   if(needsSetup)show("setup");else if($("setup").open)$("setup").close();
+   for(const el of document.querySelectorAll("aside,main,footer"))el.inert=false;
+  }else if(modified){
+   clearAudit();if(folderChanged)resetSearch();
+   if((folderChanged||$("setup").open)&&!$("welcome").open)show("setup");
+  }
+  home();if(first||busyChanged||folderChanged)loadAdvanced();if(page==="transfer"&&busyChanged){stopUsage(true);if(!state.busy&&!scanDone&&!scanBusy)findSources();else renderSources();}
+ }catch(e){
+  if(!loaded){needsSetup=true;home();show("setup");$("progress").textContent="核验失败 · "+e.message;}
+  notify(e.message);
+ }
+}
+function pKey(){return "2.0-guided|"+(config().directory||"");}
+async function operate(op){
+ if(advancedWritePending()&&!(await flushAdvanced()))return;
+ if(!loaded||working||heapPending||(needsSetup&&op!=="directory"))return;
+ if(op==="launch"&&keyWritePending()&&!(await saveKeys()))return;
+ if(graphicsWrite&&!(await graphicsWrite))return;
+ if(op==="launch"&&(audit?.ready===false||!state.engine||!config().game||!state.components.bindings?.ready)){show("setup");return;}
+
+ if(working)return;
+ if(!native){notify("请双击 Biggoose.exe 使用此功能。");return;}
+ if(op==="launch")stopUsage();
+ working=true;++lastRefresh;home();
+ try{
+  if(op==="directory"){
+   const before=config().directory;
+   state=await call(op,{revision:formRevision});clearAudit();if(before!==config().directory)resetSearch();fillForm();loadAdvanced();
+  }else if(op==="edit"){await call(op);}
+  else {
+   state=await call(op,{trainerLanguage:$("trainer-lang").value==="follow"?language:"",trainerCorner:$("trainer-corner").value,trainerKeys:$("trainer-keys").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value,
+    workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto"});
+   if(op==="launch"){
+    $("trainer-enabled").checked=false;$("trainer-keys").value="keep";clearAudit();
+    if($("collapse").checked)call("collapse").catch(()=>{});
+   }
+   notify("游戏进程已启动。");
+  }
+ }catch(e){if(op==="launch"&&!state.busy){working=false;show("setup");}notify(e.message);}
+ finally{
+  working=false;home();
+  if(op==="directory"&&$("setup").open)show("setup");
+ }
+}
+document.querySelectorAll("[data-page],[data-go]").forEach(b=>b.onclick=()=>show(b.dataset.page||b.dataset.go));
+for(const id of Object.keys(fields))$(id).onchange=persistGraphics;
+for(const [id,op] of [["setup-directory","directory"],["launch","launch"],["edit","edit"]])$(id).onclick=()=>operate(op);
+$("export-log").onclick=$("setup-log").onclick=exportLog;
+for(const [id,key] of Object.entries(localOptions))$(id).onchange=()=>{
+ if(id==="input-mode"||id==="dlss-addon")clearAudit();
+ home();
+ try{localStorage.setItem(preference(key),$(id).value);}
+ catch{notify("当前窗口无法记住本机设置。");}
+};
+$("recommend").onclick=recommend;
+$("trainer-enabled").onchange=home;
+$("validate").onclick=async()=>{
+ if(working||checking||graphicsWrite)return;
+ clearAudit();home();
+ await refresh();if(!loaded)return;await runChecks();
+ if(needsSetup&&!scanDone&&!scanBusy)findSources();
+};
+$("fix-config").onclick=()=>showRepair(true);
+$("finish").onclick=async()=>{
+ if(!$("setup").open||!canFinish())return;
+ if(needsSetup){
+  working=true;++lastRefresh;home();
+  try{
+   await call("finishSetup",{revision:formRevision,input:$("input-mode").value});
+   try{localStorage.setItem(setupKey,pKey());}catch{notify("无法记住核验状态，下次启动将重新核验。");}
+   needsSetup=false;
+  }catch(e){
+   clearAudit();working=false;resetSearch();await refresh();show("setup");notify(e.message);return;
+  }finally{working=false;home();}
+ }
+ showRepair(false);$("setup").close();home();
+};
+$("gpu-action").onclick=()=>{
+ if(working)return;
+ show("display");
+ if(state.adapter?.upscaler==="fsr"&&value("display.upscaler")==="dlss"&&state.components.fsr?.ready){
+  $("upscaler").value="fsr";
+  if($("generator").value==="dlss"){$("generator").value="fsr";setRates("off");}
+  persistGraphics();
+ }else $("workers").scrollIntoView({block:"center"});
+};
+if(native)for(const el of document.querySelectorAll("aside,main,footer"))el.inert=true;
+sessionLog.connect();connectDesktop();connectWorkspace();connectControls();fillForm();home();show("home");refresh();
+window.addEventListener("focus",refresh);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){refresh();if(page==="logs")readStats();}});
+setInterval(async()=>{
+ if(!native||document.hidden||working||checking||heapPending)return;
+ const active=state.busy;
+ await refresh();
+ if(page==="logs")readStats();
+ if(page==="trainer"&&active!==state.busy)showMods();
+},5000);

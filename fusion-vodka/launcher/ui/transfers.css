@@ -1,0 +1,32 @@
+/* Unknown totals are reported as counts rather than a misleading percentage. */
+#scan-status,#setup-found{font-variant-numeric:tabular-nums}
+#scan-status.is-searching,#setup-found.is-searching{color:var(--mint)}
+#scan-status.is-searching:before,#setup-found.is-searching:before{content:"";display:inline-block;width:9px;height:9px;border:2px solid #234b4d;border-top-color:var(--mint);border-radius:50%;margin-right:6px;vertical-align:-2px;animation:transfer-pulse .85s linear infinite}
+@keyframes transfer-pulse{to{transform:rotate(1turn)}}
+@media(prefers-reduced-motion:reduce){#scan-status.is-searching:before,#setup-found.is-searching:before{animation:none}}
+#setup #check-storage #setup-rescan{min-width:0;margin-top:4px;font-size:12px;text-align:left}
+#setup #check-storage #setup-rescan:disabled{display:none}
+.transfer-summary{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+#transfer .lib .transfer-format{padding:3px 8px;background:#1c3b42;color:var(--mint);font-size:11px;font-weight:600;border-radius:6px;white-space:nowrap;text-align:left;max-width:none}
+#transfer .lib .transfer-summary{font-variant-numeric:tabular-nums;font-size:13px}
+#transfer .lib small{line-height:1.55}
+#transfer #cache-list .lib:first-child,#transfer #save-list .lib:first-child{background:linear-gradient(100deg,#21385272,transparent 62%)}
+
+#usage-card{position:relative;margin-top:14px}
+#cache-local{padding:16px 20px;font-variant-numeric:tabular-nums}
+#refresh-usage{position:absolute;top:14px;right:20px;font-size:12px}
+.usage-heading{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px;padding-right:98px;font-size:14px}
+.usage-heading b{color:var(--mint)}
+.usage-heading small{font-weight:400;color:var(--muted)}
+.usage-bar{display:flex;height:6px;overflow:hidden;border-radius:4px;margin-top:13px;gap:1px}
+.usage-bar i{background:var(--swatch);flex-basis:0}
+.usage-0{--swatch:#85dfc4}
+.usage-1{--swatch:#82baff}
+.usage-2{--swatch:#b79cfa}
+.usage-3{--swatch:#ffb889}
+.usage-legend{display:grid;grid-template-columns:repeat(auto-fit,minmax(142px,1fr));gap:9px;margin-top:11px}
+.usage-legend small{display:block;color:var(--muted);font-size:12px;overflow-wrap:anywhere}
+.usage-legend small::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;margin-right:7px;background:var(--swatch)}
+.usage-legend strong{display:block;padding:4px 0 0 15px;font-size:14px}
+#cache-sites .lib{border-top:1px solid var(--line)}
+#transfer .cache-detail{color:#a8cdf6;font-variant-numeric:tabular-nums}
