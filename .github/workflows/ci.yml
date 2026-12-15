@@ -152,6 +152,34 @@ jobs:
         with:
           workspaces: fusion-vodka/upstream
 
+      - name: Select the release shader compiler
+        if: steps.filter.outputs.code_changed == 'true'
+        shell: pwsh
+        run: |
+          # The same SDK directory can contain different compiler revisions.
+          # Use the three x64 files from the SDK used to build the release.
+          $sdk = '10.0.26100.8249'
+          $files = @{
+            'dxc.exe' = '854d5f29dbbe25b584942855e65d673db3164f7f68e20fb784be9cd747d14814'
+            'dxcompiler.dll' = '97abd3b3083607dc29cc3f8eae56c39c349b76ee3c20deeb2f66258708e55bd8'
+            'dxil.dll' = 'fda4dde92222ddb8564c3173ce48faa56f7e1c7b46b0b67dada1182ee07a4123'
+          }
+          $dir = (New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP "dx-$sdk")).FullName
+          $package = Join-Path $dir 'sdk.nupkg'
+          $url = "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.cpp/$sdk/microsoft.windows.sdk.cpp.$sdk.nupkg"
+          curl.exe --fail --location --retry 3 --output $package $url
+          if ($LASTEXITCODE) { throw 'SDK download failed' }
+          $archive = [System.IO.Compression.ZipFile]::OpenRead($package)
+          try {
+            foreach ($name in $files.Keys) {
+              $entry = $archive.GetEntry("c/bin/10.0.26100.0/x64/$name")
+              $out = Join-Path $dir $name
+              [System.IO.Compression.ZipFileExtensions]::ExtractToFile($entry, $out)
+              if ((Get-FileHash -LiteralPath $out).Hash -ne $files[$name]) { throw "SDK mismatch: $name" }
+            }
+          } finally { $archive.Dispose() }
+          "DXC=$dir\dxc.exe" >> $env:GITHUB_ENV
+
       - name: Run workspace unit tests
         if: steps.filter.outputs.code_changed == 'true'
         working-directory: fusion-vodka/upstream
@@ -164,9 +192,6 @@ jobs:
           # The replacement shader test launches Windows PowerShell 5.1 from
           # Cargo. Use its own Get-FileHash module instead of the pwsh module.
           $env:PSModulePath = "$env:WINDIR\System32\WindowsPowerShell\v1.0\Modules"
-          # Compare DXIL using the Windows SDK selected for the release build.
-          $releaseDxc = "${env:ProgramFiles(x86)}\Windows Kits\10\bin\10.0.26100.0\x64\dxc.exe"
-          if (Test-Path -LiteralPath $releaseDxc) { $env:DXC = $releaseDxc }
           cargo test --workspace --locked --no-fail-fast
 
       - name: Check the 2.0 launcher and game settings

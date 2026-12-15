@@ -43,7 +43,7 @@ $dist = 'C:\Build\BigGoose 2.0'
 ./fusion-vodka/verify.ps1 -Destination $dist
 ```
 
-可在 `fusion-vodka/upstream` 运行 `cargo test --locked -p larp-gpu --test game_ime`，用两个隐藏窗口测试输入法隔离。完整包的校验值见[发行说明](docs/release-v2.0.md)。
+要复现着色器哈希，请在首次构建前把 `$env:DXC` 指向 Windows SDK 10.0.26100.8249 中的 x64 `dxc.exe`（1.8.2502.11）。[CI 配置](.github/workflows/ci.yml)列出了编译器及配套 DLL 的哈希。可在 `fusion-vodka/upstream` 运行 `cargo test --locked -p larp-gpu --test game_ime`，用两个隐藏窗口测试输入法隔离。完整包的校验值见[发行说明](docs/release-v2.0.md)。
 
 ## 源码与致谢
 

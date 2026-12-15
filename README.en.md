@@ -43,7 +43,7 @@ $dist = 'C:\Build\BigGoose 2.0'
 ./fusion-vodka/verify.ps1 -Destination $dist
 ```
 
-In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to check IME isolation using two hidden windows. The original archive checksum is in the [release notes](docs/release-v2.0.md#sha-256).
+To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows SDK 10.0.26100.8249 (1.8.2502.11) before the first build. [CI](.github/workflows/ci.yml) lists the compiler and DLL hashes. In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to check IME isolation using two hidden windows. The original archive checksum is in the [release notes](docs/release-v2.0.md#sha-256).
 
 ## Credits
 
