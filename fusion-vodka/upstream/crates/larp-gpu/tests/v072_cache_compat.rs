@@ -76,7 +76,7 @@ fn pin(label: &str, inputs: impl IntoIterator<Item = impl AsRef<str>>, expected:
         hash.update(text.as_bytes());
     }
     let actual = hash.finalize().to_hex();
-    assert_eq!(actual.as_str(), expected, "{label} changed since v0.7.2");
+    assert_eq!(actual.as_str(), expected, "{label} changed from the pinned source");
 }
 
 fn files(dir: &Path) -> Vec<PathBuf> {
@@ -220,7 +220,8 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        "051bc2259ba6bf6cc606f3bbad8df2905b516d62534e83bbc5e7d14d047ce944",
+        // v0.7.2 + the BigGoose 559d9f0184e15fe3 checkerboard fix.
+        "5b648e7294423207137adb28675c7c12bede4c581c281a89b6fd0316ea60d860",
     );
 }
 
@@ -275,7 +276,7 @@ fn shipped_replacements() {
         "missing {}: build larp first or set VODKA_SHADER_REPLACE_DIR to a staged shader-replace folder",
         dir.display()
     );
-    let expected: BTreeMap<_, _> = SHA256SUMS
+    let mut expected: BTreeMap<_, _> = SHA256SUMS
         .lines()
         .map(|line| {
             let (digest, name) = line.split_once("  ").unwrap();
@@ -283,6 +284,15 @@ fn shipped_replacements() {
         })
         .collect();
     assert_eq!(expected.len(), 182);
+    // BigGoose changes only the checkerboard resolver. Keep the upstream
+    // snapshot intact and check both the old identity and the shipped DXIL.
+    assert_eq!(
+        expected.insert(
+            "559d9f0184e15fe3.compute.dxil",
+            "e608da4b1f12ed5c58211cdb373e2ba1fdbd590fb0bace97b87ff7076c33aeb6",
+        ),
+        Some("75031b21f5d03fb243218d467af4f40dd5c0825dd76ce45a764391e08fdaa180"),
+    );
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path
@@ -321,7 +331,7 @@ fn shipped_replacements() {
         assert_eq!(
             digest,
             expected[name.as_str()],
-            "v0.7.2 SHA-256 mismatch: {name}"
+            "BigGoose replacement SHA-256 mismatch: {name}"
         );
     }
 }

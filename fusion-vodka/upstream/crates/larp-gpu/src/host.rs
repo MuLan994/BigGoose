@@ -1893,6 +1893,28 @@ impl HostUse {
     }
 }
 
+// The settings menu cannot change environment-locked options. An absent
+// value can still be enabled in game, when it is too late to attach the
+// Streamline swap-chain proxy. DLSS super resolution uses NGX separately.
+fn streamline_locked_off(generation: Option<&str>, reflex: Option<&str>) -> bool {
+    let off = |value: &str| value.trim().eq_ignore_ascii_case("off");
+    generation.is_some_and(off) && reflex.is_some_and(off)
+}
+
+#[test]
+fn streamline_skip_requires_both_explicit_off_locks() {
+    assert!(streamline_locked_off(Some("off"), Some("off")));
+    assert!(streamline_locked_off(Some(" OFF "), Some("Off")));
+    assert!(!streamline_locked_off(None, None));
+    for setting in [None, Some(""), Some("default"), Some("0"), Some("invalid")] {
+        assert!(!streamline_locked_off(setting, Some("off")));
+        assert!(!streamline_locked_off(Some("off"), setting));
+    }
+    assert!(!streamline_locked_off(Some("2x"), Some("off")));
+    assert!(!streamline_locked_off(Some("off"), Some("on")));
+    assert!(!streamline_locked_off(Some("off"), Some("boost")));
+}
+
 #[test]
 fn only_gameplay_without_xess_fg_loads_streamline() {
     assert!(HostUse::Gameplay.needs_streamline(false));
@@ -2354,7 +2376,14 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         );
         if nvidia {
             if usage.needs_streamline(crate::xefg::on()) {
-                crate::streamline::init(&device);
+                if streamline_locked_off(
+                    std::env::var("LARP_FRAME_GENERATION").ok().as_deref(),
+                    std::env::var("LARP_REFLEX").ok().as_deref(),
+                ) {
+                    tracing::info!("Streamline: skipped, frame generation and Reflex are both locked off");
+                } else {
+                    crate::streamline::init(&device);
+                }
             }
             #[cfg(feature = "aftermath")]
             crate::aftermath::initialize(&device);
