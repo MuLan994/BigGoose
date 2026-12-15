@@ -15,7 +15,7 @@ internal sealed partial class Launcher {
     bool searching,copying;
     static readonly Dictionary<string,string> Links=new Dictionary<string,string>{
         {"bilibili","https://space.bilibili.com/696998029"},
-        {"douyin","https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ?from_tab_name=main&is_search=0&list_name=follow&nt=0"},{"baidu","https://pan.baidu.com/s/1ObcBJAJQarkWYhfxdBkrtA?pwd=ng69"},{"quark","https://pan.quark.cn/s/166b2928069d"}
+        {"douyin","https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ"},{"baidu","https://pan.baidu.com/s/1ObcBJAJQarkWYhfxdBkrtA?pwd=ng69"},{"quark","https://pan.quark.cn/s/166b2928069d"}
     };
     // Only retain short, scrubbed events from this instance. A failed check can be
     // newer than last.log, e.g. when no game process could be started.

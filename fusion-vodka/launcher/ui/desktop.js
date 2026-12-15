@@ -229,8 +229,9 @@ async function openDesktop(op,button,name){
  button.disabled=true;
  try{
   const r=await call(op,name?{name}:{});
-  if(r?.opened||!r?.target)return;
-  notify(L("系统未能打开","Could not open")+" ("+r.code+")");
+  if(!r?.target||r.opened&&(!link||!["douyin","bilibili"].includes(name)))return;
+  if(r.opened)notify(L("已发送到默认浏览器","Sent to default browser"));
+  else notify(L("系统未能打开","Could not open")+" ("+r.code+")");
   const copy=node("button","link",link?L("复制链接","Copy link"):L("复制路径","Copy path"));
   copy.type="button";
   copy.onclick=async()=>{
@@ -241,7 +242,7 @@ async function openDesktop(op,button,name){
    }
   };
   $("message").append("  ",copy);
-  clearTimeout(timer);timer=setTimeout(()=>$("message").hidden=true,18000);
+  clearTimeout(timer);timer=setTimeout(()=>$("message").hidden=true,r.opened?8000:18000);
  }catch(e){notify(e.message);}
  finally{button.disabled=false;}
 }

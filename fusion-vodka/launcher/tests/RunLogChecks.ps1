@@ -13,7 +13,8 @@ try {
     Copy-Item -LiteralPath $libs -Destination $dir.FullName
     $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     $sources=@('Integration.cs','Launcher.cs','Desktop.cs','Transfers.cs','Advanced.cs','DeviceOptions.cs','LiveLog.cs','tests/RunLogChecks.cs') | ForEach-Object {Join-Path $source $_}
-    & $csc /nologo /optimize+ /target:exe /main:RunLogTest /platform:x64 "/out:$exe" "/reference:$($libs[0])" "/reference:$($libs[1])" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Xml.Linq.dll $sources
+    $uriReferences = & (Join-Path $source 'uri-references.ps1')
+    & $csc /nologo /optimize+ /target:exe /main:RunLogTest /platform:x64 "/out:$exe" "/reference:$($libs[0])" "/reference:$($libs[1])" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Xml.Linq.dll @uriReferences $sources
     if($LASTEXITCODE){throw 'RunLogTest compile failed.'}
     & $exe
     if($LASTEXITCODE){throw 'RunLogTest failed.'}

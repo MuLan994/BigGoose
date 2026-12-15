@@ -17,7 +17,8 @@ $ui=Join-Path $trial 'launcher'
 $csc=Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $checker=Join-Path $trial 'WebViewChecks.exe'
 Copy-Item (Join-Path $trial 'Biggoose.exe.config') "$checker.config" -Force
-& $csc /nologo /optimize+ /target:exe /main:WebViewChecks /platform:x64 "/out:$checker" "/reference:$ui/Microsoft.Web.WebView2.Core.dll" "/reference:$ui/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Xml.Linq.dll (Join-Path $project 'launcher/Integration.cs') (Join-Path $project 'launcher/Launcher.cs') (Join-Path $project 'launcher/Desktop.cs') (Join-Path $project 'launcher/Transfers.cs') (Join-Path $project 'launcher/Advanced.cs') (Join-Path $project 'launcher/DeviceOptions.cs') (Join-Path $project 'launcher/LiveLog.cs') (Join-Path $PSScriptRoot 'WebViewChecks.cs')
+$uriReferences = & (Join-Path $project 'launcher/uri-references.ps1')
+& $csc /nologo /optimize+ /target:exe /main:WebViewChecks /platform:x64 "/out:$checker" "/reference:$ui/Microsoft.Web.WebView2.Core.dll" "/reference:$ui/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll /reference:System.Xml.Linq.dll @uriReferences (Join-Path $project 'launcher/Integration.cs') (Join-Path $project 'launcher/Launcher.cs') (Join-Path $project 'launcher/Desktop.cs') (Join-Path $project 'launcher/Transfers.cs') (Join-Path $project 'launcher/Advanced.cs') (Join-Path $project 'launcher/DeviceOptions.cs') (Join-Path $project 'launcher/LiveLog.cs') (Join-Path $PSScriptRoot 'WebViewChecks.cs')
 if($LASTEXITCODE){throw 'WebView check build failed.'}
 & $checker
 if($LASTEXITCODE){throw 'WebView checks failed.'}

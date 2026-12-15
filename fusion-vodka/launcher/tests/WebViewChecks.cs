@@ -15,12 +15,15 @@ internal sealed partial class Launcher {
     internal string TestReport(){return BuildRuntimeLog(true);}
     internal int openedLinks,openedFolders,openedConfigs;
     internal void ExerciseShell(){
+        openBrowser=uri=>{
+            if(uri.Scheme!="https"||!Links.ContainsValue(uri.OriginalString))
+                throw new Exception("Untrusted browser dispatch");
+            ++openedLinks;
+            return Task.FromResult(true);
+        };
         openExternal=info=>{
-            if(info.UseShellExecute){
-                if(info.Verb!="open"||!Links.ContainsValue(info.FileName)||!info.FileName.StartsWith("https://"))
-                    throw new Exception("Untrusted browser dispatch");
-                ++openedLinks;
-            }else if(info.FileName==Path.Combine(Environment.SystemDirectory,"notepad.exe")){
+            if(info.UseShellExecute)throw new Exception("Unexpected shell activation");
+            if(info.FileName==Path.Combine(Environment.SystemDirectory,"notepad.exe")){
                 if(info.Arguments!="\""+ConfigPath+"\"")throw new Exception("Unexpected configuration file");
                 ++openedConfigs;
             }else{
@@ -31,7 +34,11 @@ internal sealed partial class Launcher {
             }
         };
     }
-    internal void FailShell(){openExternal=info=>{throw new System.ComponentModel.Win32Exception(5);};}
+    internal void DeclineLink(){openBrowser=uri=>Task.FromResult(false);}
+    internal void FailShell(){
+        openBrowser=uri=>{throw new System.ComponentModel.Win32Exception(5);};
+        openExternal=info=>{throw new System.ComponentModel.Win32Exception(5);};
+    }
     internal void StartFixture(){
         child=System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(
             Application.ExecutablePath,"--fixture-process"){UseShellExecute=false,CreateNoWindow=true});
@@ -609,11 +616,26 @@ internal static class WebViewChecks {
                         form.StartFixture();
                         await check(@"await refresh();if(!state.busy)throw Error('child not active');
                           show('home');$('message').hidden=true;
+                          const msg=$('message');
                           for(const b of document.querySelectorAll('[data-link]')){
                            if(b.disabled)throw Error('link disabled');
-                           await b.onclick();
-                           if(!$('message').hidden||b.disabled)throw Error('link prompt or disabled button');
+                           if(b.closest('.author-links')){
+                             const r=b.getBoundingClientRect();
+                             const hit=document.elementFromPoint(r.x+r.width/2,r.y+r.height/2);
+                             if(!hit||hit.closest('button')!==b)throw Error('author button covered: '+b.dataset.link);
+                             hit.click();
+                             for(let i=0;i<100&&b.disabled;i++)await new Promise(done=>setTimeout(done,10));
+                             if(msg.hidden||!msg.querySelector('button')||b.disabled||document.querySelector('dialog[open]'))
+                               throw Error('author link copy or focus');
+                             msg.hidden=true;
+                           }else{
+                             await b.onclick();
+                             if(!msg.hidden||b.disabled)throw Error('link prompt or disabled button');
+                           }
                           }
+                          let blocked=false;
+                          try{await call('link',{name:'https://example.invalid/'});}catch{blocked=true;}
+                          if(!blocked)throw Error('arbitrary URL allowed');
                           show('logs');await $('log-folder').onclick({currentTarget:$('log-folder')});
                           show('trainer');await $('mods-folder').onclick();
                           show('transfer');await $('backups').onclick();
@@ -624,6 +646,11 @@ internal static class WebViewChecks {
                           show('home');return 'game active: links and folders available, imports locked';");
                         // Four links on Home and two mirrored on the setup sheet.
                         if(form.openedLinks!=6||form.openedFolders!=3)throw new Exception("Unexpected shell dispatch counts "+form.openedLinks+"/"+form.openedFolders);
+                        form.DeclineLink();
+                        await check(@"const link=document.querySelector('[data-link=douyin]');
+                           await link.onclick();
+                           if(!$('message').textContent.includes('HTTPS')||!$('message').querySelector('button')||link.disabled)throw Error('declined activation');
+                           return 'browser declined activation: copy available';");
                         form.FailShell();
                         await check(@"const link=document.querySelector('[data-link=bilibili]');
                            await link.onclick();

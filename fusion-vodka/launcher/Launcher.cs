@@ -632,6 +632,12 @@ internal sealed partial class Launcher : Form {
     Action<ProcessStartInfo> openExternal = info=>{
         using(var launched=Process.Start(info)){}
     };
+    // Use the user's HTTPS handler. A successful dispatch is not proof that
+    // the browser showed a tab, so also return the allowlisted URL for copying.
+    static async Task<bool> LaunchBrowser(Uri uri){
+        return await Windows.System.Launcher.LaunchUriAsync(uri);
+    }
+    Func<Uri,Task<bool>> openBrowser=LaunchBrowser;
     void OpenConfig(){
         openExternal(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"notepad.exe"),"\""+ConfigPath+"\""){UseShellExecute=false});
     }
@@ -654,16 +660,22 @@ internal sealed partial class Launcher : Form {
         try{
             if(!link&&!Directory.Exists(target))Directory.CreateDirectory(target);
             stage=link?"browser":"explorer";
-            var shell=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
-            var info=link?new ProcessStartInfo(target){UseShellExecute=true,Verb="open"}
-                :new ProcessStartInfo(Path.Combine(shell,"explorer.exe"),"\""+target+"\""){UseShellExecute=false};
-            info.WorkingDirectory=shell;
-            openExternal(info);
+            if(link){
+                var uri=new Uri(target,UriKind.Absolute);
+                if(uri.Scheme!=Uri.UriSchemeHttps)throw new InvalidDataException("链接不可用。");
+                if(!await openBrowser(uri)){
+                    RecordIssue(op,"browser | "+key+" | not activated");
+                    return new {opened=false,target=target,code="HTTPS"};
+                }
+            }else{
+                var shell=Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                openExternal(new ProcessStartInfo(Path.Combine(shell,"explorer.exe"),"\""+target+"\""){UseShellExecute=false,WorkingDirectory=shell});
+            }
             return new {opened=true,target=target};
         }catch(Exception ex){
             var win32=ex as System.ComponentModel.Win32Exception;
             string code=win32==null?"0x"+ex.HResult.ToString("X8"):"Win32 "+win32.NativeErrorCode;
-            RecordIssue(op,stage+" | "+code+" | "+ex.GetType().Name);
+            RecordIssue(op,stage+(link?" | "+key:"")+" | "+code+" | "+ex.GetType().Name);
             return new {opened=false,target=target,code=code};
         }
     }

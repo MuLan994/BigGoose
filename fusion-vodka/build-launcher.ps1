@@ -30,10 +30,11 @@ if ($UseBuiltRuntime) {
 $sources = 'Integration.cs','Launcher.cs','Desktop.cs','Transfers.cs','Advanced.cs','DeviceOptions.cs','LiveLog.cs' |
     ForEach-Object { Join-Path $src $_ }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+$uriReferences = & (Join-Path $src 'uri-references.ps1')
 & $csc /nologo /optimize+ /target:winexe /platform:x64 "/win32icon:$src/Biggoose.ico" "/out:$exe" `
     "/reference:$ui/Microsoft.Web.WebView2.Core.dll" "/reference:$ui/Microsoft.Web.WebView2.WinForms.dll" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    /reference:System.Xml.Linq.dll $sources
+    /reference:System.Xml.Linq.dll @uriReferences $sources
 if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
 Copy-Item -LiteralPath (Join-Path $src 'Biggoose.exe.config') -Destination $dist -Force
 Get-ChildItem -LiteralPath (Join-Path $src 'ui') -File | Copy-Item -Destination $ui -Force
