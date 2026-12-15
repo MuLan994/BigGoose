@@ -1,43 +1,73 @@
-# BigGoose 2.0
+# BigGoose
 
-[简体中文](README.md) · **English** · [Changes since 1.5](docs/release-v2.0.md#english--changes-since-15) · [Report an issue](https://github.com/MuLan994/BigGoose/issues)
+[简体中文](README.md) · **English**　|　[Changelog](CHANGELOG.md#english) · [Troubleshooting](#troubleshooting) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
 
-BigGoose is a Windows x64 launcher and runtime for a user-provided game installation. This release uses a Vodka 0.7.5 based runtime with the Series S profile. The project is independent of the game developer and publisher. Game files are not included.
+BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[Download the complete Windows x64 package · 337.0 MiB](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)**
+**[Download BigGoose 2.0 for Windows x64 (337.0 MiB)](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
 
-> **Upgrading from 1.5?** Keep your old installation. Extract 2.0 to a new writable folder. Back up your 1.5 saves and cache first. The [1.5 release](https://github.com/MuLan994/BigGoose/releases/tag/v1.5) and [source](https://github.com/MuLan994/BigGoose/tree/v1.5) remain available.
+> [!IMPORTANT]
+> **Upgrading from 1.5? Extract 2.0 to a new folder.** The runtime and folder layout have changed. Keep the old installation and a backup until you can load your saves in 2.0. [Migration steps](#migration)
 
-## Getting started
+## Quick start
 
-1. Use Windows x64, an AVX2-capable CPU, a DX12 GPU with compatible drivers and Microsoft Edge WebView2 Runtime. Extract the complete archive, keeping all subfolders.
-2. Run `BigGoose 2.0\Biggoose.exe`. Choose a language and select the folder that directly contains `game_scarlett_master.exe`. Complete the startup checks. If prompted on NVIDIA hardware, select a shader heap of at least 1024 MiB.
-3. Review migration sources and dates before importing. Close the game before copying data. You can skip migration or select the old directory manually.
-4. Start with 1920 × 1080, FSR Balanced, the 30 FPS base cap and frame generation off. Wait for the progress bar to indicate readiness.
+1. **Extract the complete ZIP** to a writable folder. Keep `Biggoose.exe`, `vodka.exe` and all subfolders together.
+2. **Run `Biggoose.exe`.** Choose your language and select the installation folder that directly contains the main executable. Wait for the file checks and data search to finish.
+3. **Choose what to import.** Check the source and date first. If you have nothing to import, continue to Home.
+4. **Launch with the defaults.** Wait for the pipeline progress bar at the bottom of the screen to finish. Initial compilation may take some time.
 
-| Task | How |
+### Requirements
+
+| Component | Requirement |
 | --- | --- |
-| Find a setting | Press Ctrl + K in the launcher. Open advanced graphics for additional settings. |
-| Adjust the game | Press F10. Use the launcher for changes that require a restart. |
-| Check performance | F9 separates base FPS from generated output. Expand performance details in the log viewer for frame times, VRAM and pipeline progress. |
-| Change bindings | Search for an action or key and record primary or alternative keys, including mouse buttons. The game window suppresses IME composition without affecting other applications. |
-| Adjust pipeline compilation | Smart compilation uses draw history. Try full compilation on the next launch if you encounter stalls when entering new areas. |
-| Use WorldSmith | Back up your saves. Opt in for the next launch, then press F4 in offline single-player. The trainer is off by default. |
+| System and CPU | Windows x64 and an x86-64-v3 CPU with AVX2 |
+| GPU and driver | Direct3D 12 feature level 12_0 or higher, Shader Model 6.6 and Enhanced Barriers |
+| Desktop interface | Microsoft Edge WebView2 Runtime |
+| Local files | Supply a compatible game installation. The ZIP includes the runtime, default bindings, shaders and graphics libraries. Game files are excluded. |
 
-Upscaling and frame generation can use different providers. Actual support depends on hardware, drivers and workload. The optional MFG and INT8 extensions are off by default. MFG 1.7.3 is unsigned and the INT8 package contains self-signed components.
+If the NVIDIA check reports an insufficient shader heap, choose **1024 MiB or higher**. Changing this driver setting requires administrator approval.
 
-## Data and troubleshooting
+## Controls and settings
 
-- The launcher and runtime are unsigned. Windows may show an unknown publisher warning. The [release notes](docs/release-v2.0.md#sha-256) include the archive SHA-256.
-- If the browser does not appear after clicking Douyin or Bilibili, select **Copy link** and paste the address in your browser.
+| Where | What you can do |
+| --- | --- |
+| `Ctrl` + `K` | Search the launcher for settings and tools |
+| Graphics | Select upscaling, frame generator and multiplier separately. Changes save automatically. Restart-only settings apply on the next launch |
+| Key bindings | Search by action or key and record primary, secondary or mouse bindings |
+| `F9` | Compare base FPS with generated output and check frame time and VRAM usage |
+| `F10` | Adjust settings that take effect in game |
+| `F4` | Open the trainer if enabled. It is off by default. Back up saves first and use it only in offline single-player sessions |
 
-- Back up `%LOCALAPPDATA%\FusionLarp\data` and the old installation’s `cache` folder. Save imports replace corresponding data and cannot combine game progress. Compatible pipeline records can be merged. Recompilation may still be necessary.
-- The 2.0 installation stores game data under `data`, caches under `cache` and migration backups under `migration-backups`. Graphics settings use `config/fusion.ini`. The default key binding file is `bindings.ini`.
-- Export the runtime log before restarting. Review it for personal information. Include reproduction steps, GPU, driver, settings and cache history when reporting an issue. Do not upload saves or game files.
+The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame generation off**. Performance depends on hardware, drivers and scene complexity. To compare settings, change one option at a time and check base FPS and frame time in the same scene.
 
-## Build and test
+<a id="migration"></a>
 
-Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. See [runtime build instructions](BUILD.txt) and [launcher source](fusion-vodka/launcher). Use an unused copy of the extracted Windows release for the WebView2 assemblies, redistributables and artwork.
+## Migrating from 1.5
+
+1. Exit the game. Back up `%LOCALAPPDATA%\FusionLarp\data` and the `cache` folder in the old installation.
+2. In **Import data**, review the detected BigGoose, LARP, Fusion and Vodka folders. You can also choose a folder manually.
+3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
+
+In 2.0, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
+
+## Troubleshooting
+
+**Why does Windows show “Unknown publisher”?**
+
+The 2.0 launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the [published checksum](https://github.com/MuLan994/BigGoose/releases/tag/v2.0). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+
+**Why are pipelines compiling after an import?**
+
+Imported records may lack compiled results for your device. Smart compilation uses draw history when available. When comparing startup times, record the first launch separately from later launches.
+
+**How do I report a crash, stutter or rendering issue?**
+
+Before the next launch, select **Export log** in **Performance** or **Launch checks**. Check the TXT for personal information. Include reproduction steps, GPU, driver, graphics settings and cache source in your [report](https://github.com/MuLan994/BigGoose/issues/new/choose). If the launcher will not open, include the error text or a screenshot. Keep game files, saves and caches private.
+
+<details>
+<summary>Building and verifying the launcher</summary>
+
+Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
 
 ```powershell
 $dist = 'C:\Build\BigGoose 2.0'
@@ -46,10 +76,16 @@ $dist = 'C:\Build\BigGoose 2.0'
 ./fusion-vodka/verify.ps1 -Destination $dist
 ```
 
-To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows SDK 10.0.26100.8249 (1.8.2502.11) before the first build. [CI](.github/workflows/ci.yml) lists the compiler and DLL hashes. In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to check IME isolation using two hidden windows. The original archive checksum is in the [release notes](docs/release-v2.0.md#sha-256).
+To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows SDK 10.0.26100.8249 (1.8.2502.11) before the first build. [CI](.github/workflows/ci.yml) lists the compiler and DLL hashes. In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to verify IME isolation.
 
-## Credits
+[Runtime build instructions](BUILD.txt) · [Launcher source](fusion-vodka/launcher) · [Contributing](CONTRIBUTING.md)
 
-The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and [LARP](https://github.com/larpcity/larp), with [Fusion configuration support](fusion/crates/fusion-core). [WorldSmith](fusion-vodka/upstream/crates/worldsmith-core) is by worldsmithh, with artwork by Cavs. Hardware integration and startup checks were informed by [Vodka-RDNA](https://github.com/VGLALALA/vodka-rdna) and [Project Kovak](https://github.com/wagnur/Project-Kovak).
+</details>
 
-[Project license](LICENSE) · [Runtime license](fusion-vodka/upstream/LICENSE) · [Third-party notices](fusion-vodka/launcher/3rd-party-licenses.md). See the release's `licenses` and component directories for bundled source and notices.
+## Credits and licenses
+
+BigGoose is independent of the game developer and publisher. The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and LARP, using the Series S profile. See [fusion-core](fusion/crates/fusion-core) for shared configuration. Hardware integration and launch checks draw on [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) and Project Kovak.
+
+[worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md), with artwork by Cavs. The `licenses` folder and individual component directories contain bundled licenses and notices.
+
+[Project license](LICENSE) · [Runtime license](fusion-vodka/upstream/LICENSE) · [Third-party notices](fusion-vodka/launcher/3rd-party-licenses.md)

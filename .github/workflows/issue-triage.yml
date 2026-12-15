@@ -45,7 +45,7 @@ jobs:
             }
 
             const isBug = (issue.labels || []).some(l => l.name === 'bug') || /^\[Bug\]/i.test(issue.title || '');
-            const hasLog = /user-attachments\/files\/|\.log\b|\.zip\b|larp-logs-|```[\s\S]{80,}```/i.test(issue.body || '');
+            const hasLog = /user-attachments\/files\/|\.txt\b|\.log\b|\.zip\b|larp-logs-|```[\s\S]{80,}```/i.test(issue.body || '');
 
             if (isBug && !hasLog) {
               labels.push('needs-logs');
@@ -54,10 +54,11 @@ jobs:
                 repo,
                 issue_number: issue.number,
                 body: [
-                  'Thanks for reporting! It looks like no log archive was attached yet.',
+                  '如果还没有附上日志，请在再次启动前打开「运行日志」或「启动核验」，点击「导出运行日志」。请先移除用户名、私人路径等信息，再将 TXT 附到回复中。无法打开启动器时，可提供报错原文或最后看到的画面。已提供这些信息的无需重复提交。',
                   '',
-                  'Please run `bin\\larp.exe zip-logs` (or grab `logs\\play.log` + `data\\<title_id>\\crashes.log`) and drag-and-drop it into a reply here so maintainers can diagnose this.',
-                  'If this is a GPU device-removed error (`0x887A0005` / `0x887A0006` / `-2005270523`), please run once with `LARP_D3D12_DRED=1` and attach that log.',
+                  'Before restarting, choose **Export log** in **Performance** or **Launch checks**. Remove usernames and private paths before attaching the TXT file to a reply. If BigGoose won’t open, share the exact error or describe the last screen you saw. If you already did this, no further action is needed.',
+                  '',
+                  '[常见问题 / Troubleshooting](https://github.com/MuLan994/BigGoose#troubleshooting)',
                 ].join('\n'),
               });
             }

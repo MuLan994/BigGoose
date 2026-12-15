@@ -1,11 +1,8 @@
 blank_issues_enabled: false
 contact_links:
-  - name: Setup Help & Community Chat (Fluxer)
-    url: https://fluxer.gg/AIsq2bg7
-    about: Ask general installation, controls, or tuning questions on Fluxer before opening an issue.
-  - name: Troubleshooting & Crash Guide
-    url: https://github.com/larpcity/larp/blob/main/docs/troubleshooting-and-crashes.md
-    about: Check known errors (0x887A0005/0006, exit codes, black world, audio, cache) first.
-  - name: Frequently Asked Questions
-    url: https://github.com/larpcity/larp/blob/main/docs/faq.md
-    about: Read the FAQ for common questions on saves, performance, upscalers, and updates.
+  - name: 常见问题 / Troubleshooting
+    url: https://github.com/MuLan994/BigGoose#troubleshooting
+    about: 查看排障步骤和日志导出方法。 / Find troubleshooting steps and learn how to export a log.
+  - name: 最新版本 / Latest release
+    url: https://github.com/MuLan994/BigGoose/releases/latest
+    about: 下载 BigGoose 完整包并查看更新日志。 / Download BigGoose and read the release notes.
