@@ -155,7 +155,13 @@ jobs:
       - name: Run workspace unit tests
         if: steps.filter.outputs.code_changed == 'true'
         working-directory: fusion-vodka/upstream
-        run: cargo test --workspace --locked
+        shell: pwsh
+        run: |
+          # NGX tests compare every path component with the final Windows handle.
+          # Hosted TEMP can contain an 8.3 alias or a redirected profile folder.
+          $fixture = Join-Path $env:GITHUB_WORKSPACE 'build-temp/ci-tests'
+          $env:TMP = $env:TEMP = (New-Item -ItemType Directory -Force -Path $fixture).FullName
+          cargo test --workspace --locked --no-fail-fast
 
       - name: Check the 2.0 launcher and game settings
         run: |
