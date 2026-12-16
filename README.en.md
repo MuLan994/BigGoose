@@ -1,91 +1,29 @@
 # BigGoose
 
-[简体中文](README.md) · **English**　|　[Changelog](CHANGELOG.md#english) · [Troubleshooting](#troubleshooting) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
+**[English guide](README.md)** · [简体中文](README.zh-CN.md)
 
-BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
+The English guide is now the [repository homepage](README.md).
 
-**[Download BigGoose 2.0 for Windows x64 (337.0 MiB)](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
-
-> [!IMPORTANT]
-> **Upgrading from 1.5? Extract 2.0 to a new folder.** The runtime and folder layout have changed. Keep the old installation and a backup until you can load your saves in 2.0. [Migration steps](#migration)
+<a id="requirements"></a>
 
 ## Quick start
 
-1. **Extract the complete ZIP** to a writable folder. Keep `Biggoose.exe`, `vodka.exe` and all subfolders together.
-2. **Run `Biggoose.exe`.** Choose your language and select the installation folder that directly contains the main executable. Wait for the file checks and data search to finish.
-3. **Choose what to import.** Check the source and date first. If you have nothing to import, continue to Home.
-4. **Launch with the defaults.** Wait for the pipeline progress bar at the bottom of the screen to finish. Initial compilation may take some time.
+[Download BigGoose 2.0 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
 
-### Requirements
+<a id="controls-and-settings"></a>
 
-| Component | Requirement |
-| --- | --- |
-| System and CPU | Windows x64 and an x86-64-v3 CPU with AVX2 |
-| GPU and driver | Direct3D 12 feature level 12_0 or higher, Shader Model 6.6 and Enhanced Barriers |
-| Desktop interface | Microsoft Edge WebView2 Runtime |
-| Local files | Supply a compatible game installation. The ZIP includes the runtime, default bindings, shaders and graphics libraries. Game files are excluded. |
-
-If the NVIDIA check reports an insufficient shader heap, choose **1024 MiB or higher**. Changing this driver setting requires administrator approval.
-
-## Controls and settings
-
-| Where | What you can do |
-| --- | --- |
-| `Ctrl` + `K` | Search the launcher for settings and tools |
-| Graphics | Select upscaling, frame generator and multiplier separately. Changes save automatically. Restart-only settings apply on the next launch |
-| Key bindings | Search by action or key and record primary, secondary or mouse bindings |
-| `F9` | Compare base FPS with generated output and check frame time and VRAM usage |
-| `F10` | Adjust settings that take effect in game |
-| `F4` | Open the trainer if enabled. It is off by default. Back up saves first and use it only in offline single-player sessions |
-
-The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame generation off**. Performance depends on hardware, drivers and scene complexity. To compare settings, change one option at a time and check base FPS and frame time in the same scene.
+[Controls and settings](README.md#controls-and-settings)
 
 <a id="migration"></a>
 
 ## Migrating from 1.5
 
-1. Exit the game. Back up `%LOCALAPPDATA%\FusionLarp\data` and the `cache` folder in the old installation.
-2. In **Import data**, review the detected BigGoose, LARP, Fusion and Vodka folders. You can also choose a folder manually.
-3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
-
-In 2.0, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
+Extract 2.0 to a new folder. Keep your original installation and follow the [migration guide](README.md#migration).
 
 ## Troubleshooting
 
-**Why does Windows show “Unknown publisher”?**
+[Support and log export](README.md#troubleshooting) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
 
-The 2.0 launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the [published checksum](https://github.com/MuLan994/BigGoose/releases/tag/v2.0). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+<a id="credits-and-licenses"></a>
 
-**Why are pipelines compiling after an import?**
-
-Imported records may lack compiled results for your device. Smart compilation uses draw history when available. When comparing startup times, record the first launch separately from later launches.
-
-**How do I report a crash, stutter or rendering issue?**
-
-Before the next launch, select **Export log** in **Performance** or **Launch checks**. Check the TXT for personal information. Include reproduction steps, GPU, driver, graphics settings and cache source in your [report](https://github.com/MuLan994/BigGoose/issues/new/choose). If the launcher will not open, include the error text or a screenshot. Keep game files, saves and caches private.
-
-<details>
-<summary>Building and verifying the launcher</summary>
-
-Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
-
-```powershell
-$dist = 'C:\Build\BigGoose 2.0'
-./fusion-vodka/build.ps1
-./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
-./fusion-vodka/verify.ps1 -Destination $dist
-```
-
-To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows SDK 10.0.26100.8249 (1.8.2502.11) before the first build. [CI](.github/workflows/ci.yml) lists the compiler and DLL hashes. In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to verify IME isolation.
-
-[Runtime build instructions](BUILD.txt) · [Launcher source](fusion-vodka/launcher) · [Contributing](CONTRIBUTING.md)
-
-</details>
-
-## Credits and licenses
-
-BigGoose is independent of the game developer and publisher. The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and LARP, using the Series S profile. See [fusion-core](fusion/crates/fusion-core) for shared configuration. Hardware integration and launch checks draw on [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) and Project Kovak.
-
-[worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md), with artwork by Cavs. The `licenses` folder and individual component directories contain bundled licenses and notices.
-
-[Project license](LICENSE) · [Runtime license](fusion-vodka/upstream/LICENSE) · [Third-party notices](fusion-vodka/launcher/3rd-party-licenses.md)
+[Credits and licenses](README.md#credits-and-licenses)

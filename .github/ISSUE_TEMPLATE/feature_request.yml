@@ -1,34 +1,34 @@
-name: 功能建议 / Feature request
-description: 说明使用场景和希望改进的操作。 / Describe a task and how BigGoose could make it easier.
+name: Feature request / 功能建议
+description: Describe a task and how BigGoose could make it easier. / 说明使用场景和希望改进的操作。
 title: "[Feature]: "
 labels: ["enhancement", "triage"]
 body:
   - type: textarea
     id: problem
     attributes:
-      label: 使用场景 / Use case
-      description: 你想完成什么？哪一步不方便？ / What are you trying to do, and where do you get stuck?
+      label: Use case / 使用场景
+      description: What are you trying to do, and where do you get stuck? / 你想完成什么？哪一步不方便？
     validations:
       required: true
 
   - type: textarea
     id: proposal
     attributes:
-      label: 期望的改进 / Suggested change
-      description: 描述希望看到的操作和结果。截图请先遮挡个人信息。 / Describe the desired steps and result. Hide personal details in screenshots.
+      label: Suggested change / 期望的改进
+      description: Describe the desired steps and result. Hide personal details in screenshots. / 描述希望看到的操作和结果。截图请先遮挡个人信息。
     validations:
       required: true
 
   - type: dropdown
     id: scope
     attributes:
-      label: 适用范围 / Scope
+      label: Scope / 适用范围
       options:
-        - 启动与核验 / Startup and launch checks
-        - 画面与性能 / Graphics and performance
-        - 按键映射 / Key bindings
-        - 数据迁移 / Data migration
-        - 日志与排障 / Logs and troubleshooting
-        - 其他 / Other
+        - Startup and launch checks / 启动与核验
+        - Graphics and performance / 画面与性能
+        - Key bindings / 按键映射
+        - Data migration / 数据迁移
+        - Logs and troubleshooting / 日志与排障
+        - Other / 其他
     validations:
       required: true

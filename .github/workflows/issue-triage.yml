@@ -54,11 +54,11 @@ jobs:
                 repo,
                 issue_number: issue.number,
                 body: [
-                  '如果还没有附上日志，请在再次启动前打开「运行日志」或「启动核验」，点击「导出运行日志」。请先移除用户名、私人路径等信息，再将 TXT 附到回复中。无法打开启动器时，可提供报错原文或最后看到的画面。已提供这些信息的无需重复提交。',
-                  '',
                   'Before restarting, choose **Export log** in **Performance** or **Launch checks**. Remove usernames and private paths before attaching the TXT file to a reply. If BigGoose won’t open, share the exact error or describe the last screen you saw. If you already did this, no further action is needed.',
                   '',
-                  '[常见问题 / Troubleshooting](https://github.com/MuLan994/BigGoose#troubleshooting)',
+                  '如果还没有附上日志，请在再次启动前打开「运行日志」或「启动核验」，点击「导出运行日志」。请先移除用户名、私人路径等信息，再将 TXT 附到回复中。无法打开启动器时，可提供报错原文或最后看到的画面。已提供这些信息的无需重复提交。',
+                  '',
+                  '[Troubleshooting](https://github.com/MuLan994/BigGoose#troubleshooting) · [常见问题](https://github.com/MuLan994/BigGoose/blob/main/README.zh-CN.md#troubleshooting)',
                 ].join('\n'),
               });
             }

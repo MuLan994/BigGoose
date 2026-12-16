@@ -1,75 +1,82 @@
 # BigGoose
 
-**简体中文** · [English](README.en.md)　|　[更新日志](CHANGELOG.md) · [常见问题](#troubleshooting) · [反馈问题](https://github.com/MuLan994/BigGoose/issues/new/choose)
+**English** · [简体中文](README.zh-CN.md)　|　[Changelog](CHANGELOG.md) · [Troubleshooting](#troubleshooting) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
 
-BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检查硬件和所需组件，查找已有存档与管线缓存。进入游戏后，按 **F9** 查看性能，按 **F10** 调整即时生效的设置。
+BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[下载 BigGoose 2.0 完整包（337.0 MiB）](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [本版更新与 SHA-256](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+**[Download BigGoose 2.0 for Windows x64 (337.0 MiB)](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
 
 > [!IMPORTANT]
-> **从 1.5 升级请解压到新目录。** 2.0 更换了运行内核和文件布局。保留旧目录与存档备份，确认新版能正常读档后再清理。[查看迁移步骤](#migration)
+> **Upgrading from 1.5? Extract 2.0 to a new folder.** The runtime and folder layout have changed. Keep the old installation and a backup until you can load your saves in 2.0. [Migration steps](#migration)
 
-## 快速启动
+<a id="快速启动"></a>
 
-1. **解压完整包。** 下载上方的 Windows x64 压缩包，将整个文件夹解压到可写目录。保留 `Biggoose.exe`、`vodka.exe` 和所有子目录。
-2. **完成首次核验。** 运行 `Biggoose.exe`，选择语言，再点「选择目录」，选中直接包含主程序的安装目录。等待文件核验和旧数据查找完成。
-3. **选择是否导入。** 没有旧数据可以直接进入启动台。需要导入时，先核对来源和日期。
-4. **启动游戏。** 建议先用默认设置，等画面底部的管线加载进度完成后再进入。首次编译可能需要较长时间。
+## Quick start
 
-### 运行要求
+1. **Extract the complete ZIP** to a writable folder. Keep `Biggoose.exe`, `vodka.exe` and all subfolders together.
+2. **Run `Biggoose.exe`.** Choose your language and select the installation folder that directly contains the main executable. Wait for the file checks and data search to finish.
+3. **Choose what to import.** Check the source and date first. If you have nothing to import, continue to Home.
+4. **Launch with the defaults.** Wait for the pipeline progress bar at the bottom of the screen to finish. Initial compilation may take some time.
 
-| 项目 | 要求 |
+<a id="运行要求"></a>
+
+### Requirements
+
+| Component | Requirement |
 | --- | --- |
-| 系统和处理器 | Windows x64，支持 x86-64-v3 指令集的处理器（含 AVX2） |
-| 显卡和驱动 | Direct3D 12，功能级别 12_0 或更高，支持 Shader Model 6.6 和增强屏障（Enhanced Barriers） |
-| 桌面界面 | Microsoft Edge WebView2 Runtime |
-| 本地文件 | 自备与运行内核兼容的游戏文件。完整包已含内核、默认键位、着色器和图形组件，不含游戏本体 |
+| System and CPU | Windows x64 and an x86-64-v3 CPU with AVX2 |
+| GPU and driver | Direct3D 12 feature level 12_0 or higher, Shader Model 6.6 and Enhanced Barriers |
+| Desktop interface | Microsoft Edge WebView2 Runtime |
+| Local files | Supply a compatible game installation. The ZIP includes the runtime, default bindings, shaders and graphics libraries. Game files are excluded. |
 
-如果 NVIDIA 核验提示着色器堆不足，按提示设置为 **1024 MiB 或更高**。修改驱动设置需要管理员授权。
+If the NVIDIA check reports an insufficient shader heap, choose **1024 MiB or higher**. Changing this driver setting requires administrator approval.
 
-## 常用操作
+<a id="常用操作"></a>
 
-| 入口 | 用途 |
+## Controls and settings
+
+| Where | What you can do |
 | --- | --- |
-| `Ctrl` + `K` | 在启动器中搜索设置和工具 |
-| 画面与性能 | 分别选择超分、帧生成器和倍率。选项自动保存，需要重启的设置下次启动生效 |
-| 按键映射 | 按动作或按键搜索，录入主键、备用键和鼠标按键 |
-| `F9` | 区分基础帧率与帧生成后的输出帧率，查看帧时间和显存占用 |
-| `F10` | 在游戏内调整可以立即生效的选项 |
-| `F4` | 打开已启用的单人修改器。默认关闭，仅限离线单人使用，启用前请备份存档 |
+| `Ctrl` + `K` | Search the launcher for settings and tools |
+| Graphics | Select upscaling, frame generator and multiplier separately. Changes save automatically. Restart-only settings apply on the next launch |
+| Key bindings | Search by action or key and record primary, secondary or mouse bindings |
+| `F9` | Compare base FPS with generated output and check frame time and VRAM usage |
+| `F10` | Adjust settings that take effect in game |
+| `F4` | Open the trainer if enabled. It is off by default. Back up saves first and use it only in offline single-player sessions |
 
-默认配置为 **1920 × 1080、FSR 平衡、基础帧率上限 30 FPS、帧生成关闭**。这是起始配置，实际表现取决于硬件、驱动和场景。比较设置时，建议在同一地点每次只调整一项，并用 F9 对比基础帧率和帧时间。
+The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame generation off**. Performance depends on hardware, drivers and scene complexity. To compare settings, change one option at a time and check base FPS and frame time in the same scene.
 
 <a id="migration"></a>
+<a id="从-15-迁移"></a>
 
-## 从 1.5 迁移
+## Migrating from 1.5
 
-1. 退出游戏。备份 `%LOCALAPPDATA%\FusionLarp\data` 和旧安装目录中的 `cache`。
-2. 在 2.0 的「数据迁移」中选择来源。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
-3. 分别选择要导入的存档和管线缓存。**导入存档会替换对应目录，两个进度无法合并。** 兼容的管线记录可以合并去重，部分管线仍需重新编译。
+1. Exit the game. Back up `%LOCALAPPDATA%\FusionLarp\data` and the `cache` folder in the old installation.
+2. In **Import data**, review the detected BigGoose, LARP, Fusion and Vodka folders. You can also choose a folder manually.
+3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
 
-新版的存档和设置保存在 `data`，管线缓存位于 `cache`，导入前的备份位于 `migration-backups`。画面配置和默认键位文件分别是 `config/fusion.ini` 和 `bindings.ini`。
+In 2.0, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
 
-<a id="troubleshooting"></a>
+<a id="常见问题"></a>
 
-## 常见问题
+## Troubleshooting
 
-**为什么 Windows 显示“未知发布者”？**
+**Why does Windows show “Unknown publisher”?**
 
-2.0 的启动器和内核尚未签名。可在 [2.0 发布页](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) 核对完整包的 SHA-256。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
+The 2.0 launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the [published checksum](https://github.com/MuLan994/BigGoose/releases/tag/v2.0). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
 
-**为什么导入缓存后还需要编译？**
+**Why are pipelines compiling after an import?**
 
-导入的是可复用记录。当前设备缺少编译结果时仍需编译。默认的智能编译会参考已有绘制记录。对比两次启动耗时时，请分别记录首次和再次启动的数据。
+Imported records may lack compiled results for your device. Smart compilation uses draw history when available. When comparing startup times, record the first launch separately from later launches.
 
-**怎样反馈闪烁、卡顿或启动失败？**
+**How do I report a crash, stutter or rendering issue?**
 
-下次启动游戏前，打开「运行日志」或「启动核验」，点击「导出运行日志」。检查 TXT 中的个人信息，再附上复现步骤、显卡和驱动、画面设置及缓存来源，提交到 [Issues](https://github.com/MuLan994/BigGoose/issues/new/choose)。启动器打不开时，提供错误原文或截图即可。请勿上传游戏文件、存档或缓存。
+Before the next launch, select **Export log** in **Performance** or **Launch checks**. Check the TXT for personal information. Include reproduction steps, GPU, driver, graphics settings and cache source in your [report](https://github.com/MuLan994/BigGoose/issues/new/choose). If the launcher will not open, include the error text or a screenshot. Keep game files, saves and caches private.
 
 <details>
-<summary>构建与校验（开发者）</summary>
+<summary>Building and verifying the launcher</summary>
 
-使用短路径，准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 和 Windows.winmd 的 Windows SDK、.NET Framework 和 Node.js。桌面编译需要完整包中的 WebView2 程序集、图形组件及界面资源。将 `$dist` 指向一份未运行过的解压副本。
+Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
 
 ```powershell
 $dist = 'C:\Build\BigGoose 2.0'
@@ -78,16 +85,18 @@ $dist = 'C:\Build\BigGoose 2.0'
 ./fusion-vodka/verify.ps1 -Destination $dist
 ```
 
-复现着色器哈希时，在首次构建前把 `$env:DXC` 指向 Windows SDK 10.0.26100.8249 中的 x64 `dxc.exe`（1.8.2502.11）。工具哈希见 [CI 配置](.github/workflows/ci.yml)。在 `fusion-vodka/upstream` 运行 `cargo test --locked -p larp-gpu --test game_ime` 可验证输入法隔离。
+To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows SDK 10.0.26100.8249 (1.8.2502.11) before the first build. [CI](.github/workflows/ci.yml) lists the compiler and DLL hashes. In `fusion-vodka/upstream`, run `cargo test --locked -p larp-gpu --test game_ime` to verify IME isolation.
 
-[内核构建说明](BUILD.txt) · [启动器源码](fusion-vodka/launcher) · [贡献指南](CONTRIBUTING.md)
+[Runtime build instructions](BUILD.txt) · [Launcher source](fusion-vodka/launcher) · [Contributing](CONTRIBUTING.md)
 
 </details>
 
-## 项目与许可
+<a id="项目与许可"></a>
 
-BigGoose 是独立项目，与游戏开发商和发行商无关联。[运行内核](fusion-vodka/upstream)基于 [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) 和 LARP，使用 Series S 配置。共享配置见 [fusion-core](fusion/crates/fusion-core)。硬件适配与启动核验参考 [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) 和 Project Kovak。
+## Credits and licenses
 
-[worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md)，美术由 Cavs 提供。随包组件的许可证和声明保存在 `licenses` 及对应组件目录。
+BigGoose is independent of the game developer and publisher. The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and LARP, using the Series S profile. See [fusion-core](fusion/crates/fusion-core) for shared configuration. Hardware integration and launch checks draw on [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) and Project Kovak.
 
-[项目许可](LICENSE) · [内核许可](fusion-vodka/upstream/LICENSE) · [第三方声明](fusion-vodka/launcher/3rd-party-licenses.md)
+[worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md), with artwork by Cavs. The `licenses` folder and individual component directories contain bundled licenses and notices.
+
+[Project license](LICENSE) · [Runtime license](fusion-vodka/upstream/LICENSE) · [Third-party notices](fusion-vodka/launcher/3rd-party-licenses.md)

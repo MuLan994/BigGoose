@@ -1,10 +1,10 @@
 # Contributing to BigGoose
 
-[使用说明](README.md) · [User guide](README.en.md) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
+[User guide](README.md) · [使用说明](README.zh-CN.md) · [Report an issue](https://github.com/MuLan994/BigGoose/issues/new/choose)
 
 For a bug report, export a TXT from **Performance** or **Launch checks** before the next launch. Remove personal details before sharing. If the launcher cannot open, include the exact error or a screenshot.
 
-The desktop launcher lives in [fusion-vodka/launcher](fusion-vodka/launcher). The runtime lives in [fusion-vodka/upstream](fusion-vodka/upstream). See the [build instructions](BUILD.txt) for toolchain requirements and the [README](README.en.md) for launcher packaging and verification.
+The desktop launcher lives in [fusion-vodka/launcher](fusion-vodka/launcher). The runtime lives in [fusion-vodka/upstream](fusion-vodka/upstream). See the [build instructions](BUILD.txt) for toolchain requirements and the [README](README.md) for launcher packaging and verification.
 
 ## Pull Request Rules
 1. **Keep PRs small and focused.** One PR = one bug fix, optimization, or feature. Large multi-feature PRs are hard to bisect and will be asked to split.

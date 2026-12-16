@@ -1,8 +1,11 @@
 blank_issues_enabled: false
 contact_links:
-  - name: 常见问题 / Troubleshooting
+  - name: Troubleshooting (English)
     url: https://github.com/MuLan994/BigGoose#troubleshooting
-    about: 查看排障步骤和日志导出方法。 / Find troubleshooting steps and learn how to export a log.
-  - name: 最新版本 / Latest release
+    about: Find troubleshooting steps and learn how to export a log.
+  - name: 常见问题（简体中文）
+    url: https://github.com/MuLan994/BigGoose/blob/main/README.zh-CN.md#troubleshooting
+    about: 查看排障步骤和日志导出方法。
+  - name: Latest release / 最新版本
     url: https://github.com/MuLan994/BigGoose/releases/latest
-    about: 下载 BigGoose 完整包并查看更新日志。 / Download BigGoose and read the release notes.
+    about: Download BigGoose and read the release notes. / 下载 BigGoose 完整包并查看更新日志。
