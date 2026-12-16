@@ -88,6 +88,7 @@ const advancedEditor=(()=>{
   row.append(label,sel);return row;
  }
  function availability(){
+  renderMemoryFit();
   if(!data)return;
   const sr=$("upscaler").value,rate=$("generation").value,fg=activeGenerator($("generator").value,rate);
   const gpu=state.adapter,lib=state.components,rtx=gpu?.upscaler==="dlss";
@@ -192,7 +193,7 @@ const advancedEditor=(()=>{
   }
   render();
  }
- return {load,render,flush,dirty,availability,syncMode,setFullscreen:on=>change("display_mode",on?"borderless":"windowed")};
+ return {load,render,flush,dirty,availability,syncMode,setting:key=>data?current(key):"default",setFullscreen:on=>change("display_mode",on?"borderless":"windowed")};
 })();
 function loadAdvanced(){return advancedEditor.load();}
 function refreshAdvancedLanguage(){if($("adv-status"))advancedEditor.render();}

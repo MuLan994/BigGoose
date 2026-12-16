@@ -128,3 +128,15 @@ html:lang(en) #setup .hero p{max-width:70%}
 #setup .sheet-title [data-exit]:hover,#welcome [data-exit]:hover{color:#ffc6ad;background:#392734}
 #setup #setup-found.is-searching::before{display:none}
 #setup .check p,#setup .check small{line-height:1.5}
+#memory-fit{--fit:var(--mint);border-top:1px solid var(--line);display:flex;align-items:center;gap:6px 14px;padding:10px 20px;flex-wrap:wrap;font-size:12px;color:var(--muted);font-variant-numeric:tabular-nums}
+#memory-fit[hidden]{display:none}
+#memory-fit[data-risk=tight]{--fit:#ffd18f}
+#memory-fit[data-risk=over]{--fit:#ffad94}
+#fit-title{color:var(--fit);font-weight:600}
+.fit-track{height:5px;min-width:68px;flex:1 1 88px;overflow:hidden;border-radius:4px;background:var(--line)}
+.fit-track i{display:block;height:100%;width:var(--fill);background:var(--fit);border-radius:inherit}
+#fit-summary,#fit-note,#fit-apply{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+#fit-note{flex-basis:100%;font-size:12px;line-height:1.45}
+#fit-apply{font-size:12px;padding:2px 0;text-align:start}
+#setup #fit-check{color:#ffd18f}
+@media(max-width:740px){#memory-fit{padding:9px 14px;gap:5px 9px}.fit-track{order:4;flex-basis:100%}#fit-note{order:5}}

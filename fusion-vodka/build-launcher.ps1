@@ -19,12 +19,23 @@ foreach ($part in 'data','cache','logs','launcher-data','migration-backups') {
 }
 $runtime = Join-Path $PSScriptRoot 'upstream/target/release/vodka.exe'
 $shaders = Join-Path $PSScriptRoot 'upstream/target/shader-replace'
+$target = Join-Path $dist 'shader-replace'
+$shaderList = Join-Path $PSScriptRoot 'shader-package.ps1'
+$packaged = @(& $shaderList -Directory $target)
 if ($UseBuiltRuntime) {
     if (!(Test-Path -LiteralPath $runtime -PathType Leaf)) { throw 'Run build.ps1 first.' }
-    $built = @(Get-ChildItem -LiteralPath $shaders -File)
-    $packaged = @(Get-ChildItem -LiteralPath (Join-Path $dist 'shader-replace') -File)
-    if (!$built.Count -or (Compare-Object ($built.Name) ($packaged.Name))) {
-        throw 'The shader set does not match the 2.0 distribution.'
+    $built = @(& $shaderList -Directory $shaders -BuildOutput)
+    # An original 2.0 distribution predates the tiled water replacement.
+    # Allow only this one addition, never a missing or extra shader.
+    $water = '6f225b641c5b0708.compute.dxil'
+    $delta = @(Compare-Object $packaged $built -CaseSensitive)
+    if (!$built.Count -or ($delta.Count -and ($delta.Count -ne 1 -or
+        $delta[0].SideIndicator -ne '=>' -or $delta[0].InputObject -cne $water))) {
+        throw 'The shader set does not match the 2.1 distribution.'
+    }
+    if ((Get-FileHash -LiteralPath (Join-Path $shaders $water) -Algorithm SHA256).Hash -ne
+        'd13c5620d3c2fcf21b903e8f0fff7253c2f7dfd8bf0160bf2c9c369579517bc7') {
+        throw 'Unexpected tiled water shader digest.'
     }
 }
 $sources = 'Integration.cs','Launcher.cs','Desktop.cs','Transfers.cs','Advanced.cs','DeviceOptions.cs','LiveLog.cs' |
@@ -40,8 +51,11 @@ Copy-Item -LiteralPath (Join-Path $src 'Biggoose.exe.config') -Destination $dist
 Get-ChildItem -LiteralPath (Join-Path $src 'ui') -File | Copy-Item -Destination $ui -Force
 if ($UseBuiltRuntime) {
     Copy-Item -LiteralPath $runtime -Destination (Join-Path $dist 'vodka.exe') -Force
-    $built | Copy-Item -Destination (Join-Path $dist 'shader-replace') -Force
+    foreach ($relative in $built) {
+        Copy-Item -LiteralPath (Join-Path $shaders $relative) -Destination (Join-Path $target $relative) -Force
+    }
 }
+# Desktop.cs accepts root shader files only. verify.ps1 also hashes subdirectories.
 $files = @((Get-Item -LiteralPath $exe),(Get-Item -LiteralPath (Join-Path $dist 'vodka.exe'))) +
     @(Get-ChildItem -LiteralPath (Join-Path $dist 'shader-replace') -File | Sort-Object Name)
 $checks = foreach ($file in $files) {

@@ -18,6 +18,8 @@ function focusPage(p,id){
  if(page!==p)show(p);
  if(page!==p)return;
  const el=$(id);
+ const details=el?.closest("#device-options details");
+ if(details&&!details.open)details.open=true;
  if(el&&!el.closest("[hidden]:not(select)"))scrollToOption(el);
  else if(id==="ghost"||id==="fsr-version"){
   scrollToOption($(id==="ghost"?"generator":"upscaler"));
@@ -37,6 +39,12 @@ function commandList(){
  add(tr("修改器"),"WorldSmith","pad",()=>show("trainer"),"trainer mods F4 模组");
  if(state.adapter?.nvidia)add(tr("NVIDIA 着色器堆"),group,"chip",()=>{show("setup");$("heap-row").scrollIntoView({block:"center"});},"shader cache 2048 着色器缓存 显存");
  add(tr("恢复上次画面设置"),group,"history",restoreGraphics,"recover backup rollback 还原 回退");
+ for(const [id,zh,en,alias] of [
+  ["reflectionFix","反光拖影修正","Reflection trails","反射 镜面 车漆 重影 组合修复 ghosting pingpong"],
+  ["shoreFix","海滩与水面闪烁","Shoreline flicker","沙滩 海水 水面 黑块 组合修复 beach black water tiles"],
+  ["shadowSync","光影稳定性","Lighting stability","阴影 串行 光源 衣服 闪烁 物体闪烁 忽明忽暗 材质闪烁 lighting split shadow flickering objects"],
+  ["urgentReads","紧急纹理读取","Urgent texture reads","高速 驾驶 贴图 载入 streaming driving DirectStorage"]
+ ])add(localText(zh,en),group,"display",go("display","device-"+id),zh+" "+en+" "+alias);
  for(const id of [...Object.keys(fields),"dlss-addon","prefetch","input-mode","workers","overlay","ghost","fsr-version"]){
   if(id==="reflex"&&!state.adapter?.nvidia)continue;
   const alias=({upscaler:"DLSS FSR XeSS TAAU 关闭 off", "dlss-addon":"MFG INT8 3060 DLSS 帧生成", generator:"DLSS FSR XeSS MVFG Streamline 后端",generation:"生成倍数 2x 6x multiplier",stream:"vram 显存",distance:"LOD 视距",prefetch:"PSO 卡顿 pipeline 管线",overlay:"FPS F9 帧率",base:"FPS cap 限帧",texture:"mip 显存",resolution:"1080p 4K", "quad-wait":"阴影 闪块 flicker", "input-mode":"controller SDL HID 手柄"})[id]||"";
@@ -112,8 +120,29 @@ async function restoreGraphics(){
   if(await persistGraphics())notify("已恢复上次画面设置。");
  }catch(e){notify(e.message);}
 }
+// Offer a single-variable comparison after a GPU error. Never infer its cause
+// from the exit code or change settings just because a previous launch failed.
+let dismissedGpuRun="";
+function syncGpuRecovery(dirty){
+ const box=$("gpu-recovery"),code=state.lastExit;
+ if((!code||state.busy)&&dismissedGpuRun==="unknown")dismissedGpuRun="";
+ box.hidden=!loaded||needsSetup||state.busy||!/^0x887a00(?:05|06|07|20)$/i.test(code)||
+  dismissedGpuRun===(state.lastRun||"unknown");
+ if(box.hidden)return;
+ const fg=$("recovery-fg"),dred=$("recovery-dred"),rate=$("generation").value;
+ fg.hidden=$("generation").disabled||!(/^[2-6]x$/.test(rate)||rate==="default"&&state.lastHadFg===true);
+ dred.hidden=["hw","on"].includes(readDeviceOptions().gpuCrashDiagnostics);
+ fg.disabled=dred.disabled=working||checking||dirty||!!graphicsWrite||heapPending;
+ $("recovery-title").textContent=localText("上次运行遇到显卡错误","GPU error on last run")+" · "+code;
+ $("recovery-note").textContent=!fg.hidden&&state.lastHadFg!==false?
+  localText("可先关闭帧生成，在同一场景复测。","Try the same scene with frame generation off."):
+  localText("若问题再次出现，请导出运行日志。","If the error returns, export the log from that run.");
+ fg.textContent=localText("关闭帧生成","Turn off frame generation");
+ dred.textContent=localText("开启基础诊断","Enable basic diagnostics");
+}
 function syncWorkspace(){
  const count=Object.keys(changes()).length;
+ syncGpuRecovery(count);
  $("saved-state").textContent=graphicsWrite?localText("保存中…","Saving…"):localText("自动保存","Auto-save");
  $("saved-state").classList.toggle("writing",!!graphicsWrite);
  $("collapse").disabled=working;
@@ -132,6 +161,25 @@ function syncWorkspace(){
 }
 function connectWorkspace(){
  connectSearch();
+ const dismissKey=preference("dismissed-gpu-run");
+ try{dismissedGpuRun=localStorage.getItem(dismissKey)||"";}catch{}
+ $("recovery-dismiss").onclick=()=>{
+  dismissedGpuRun=state.lastRun||"unknown";
+  if(state.lastRun)try{localStorage.setItem(dismissKey,state.lastRun);}catch{}
+  $("gpu-recovery").hidden=true;
+ };
+ $("recovery-fg").onclick=async()=>{
+  if($("gpu-recovery").hidden||$("recovery-fg").hidden||$("recovery-fg").disabled)return;
+  $("generation").value="off";
+  if(await persistGraphics({frameOnly:true})&&value("frame.generation")==="off")
+   notify(localText("已关闭帧生成，可从启动台恢复上次画面设置。","Frame generation off. Restore the previous graphics settings on Home to undo."));
+ };
+ $("recovery-dred").onclick=()=>{
+  if($("gpu-recovery").hidden||$("recovery-dred").hidden||$("recovery-dred").disabled)return;
+  renderDeviceOptions();
+  const sel=$("device-gpuCrashDiagnostics");
+  sel.value="hw";sel.onchange();
+ };
  for(const btn of document.querySelectorAll("[data-jump]"))btn.onclick=()=>{
   const target=$(btn.dataset.jump);target.scrollIntoView({block:"start"});
  };

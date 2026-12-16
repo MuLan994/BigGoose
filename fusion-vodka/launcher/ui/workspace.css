@@ -1,4 +1,4 @@
-/* Biggoose 2.0 desktop */
+/* Biggoose 2.1 desktop */
 :root{--bg:#10121c;--rail:#141724;--line:#2c3246;--surface:#1b2030;--ink:#f7f6fa;--muted:#a9b1c8;--accent:#a4cfff;--sun:#ffb28c;--mint:#79e8c6;font-family:"Segoe UI Variable","Microsoft YaHei UI","Segoe UI",sans-serif}
 body{border-color:#32374a}
 .rail{background:linear-gradient(165deg,#1e2235 0%,#141724 35%,#131622 90%);padding-top:24px}
@@ -19,6 +19,13 @@ h1{font-size:22px;letter-spacing:.2px}
 #connection{margin:0 6px;background:#1c2834}
 #connection.warn{background:#352825}
 .window-tools{gap:3px}
+#gpu-recovery{position:relative;display:flex;flex-wrap:wrap;gap:9px 18px;align-items:center;justify-content:space-between;margin-bottom:12px;padding:12px 44px 12px 16px;background:#28212a;border:1px solid #584047;border-radius:12px}
+#recovery-title{font-size:14px;color:#ffd2b3}
+#recovery-note{font-size:12px;color:#e1cfcc;line-height:1.6}
+.recovery-actions{display:flex;flex-wrap:wrap;align-items:center;gap:7px 12px}
+.recovery-actions .secondary{padding:6px 10px;white-space:normal}
+#recovery-dismiss{position:absolute;right:7px;top:7px;padding:6px;color:var(--muted)}
+#recovery-dismiss:hover{color:var(--ink)}
 .hero{border-radius:17px;border-color:#454054}
 #home .hero{min-height:220px;display:flex;align-items:center}
 #home .art{inset:0 0 0 3%;background-position:center 15%;background-size:cover}

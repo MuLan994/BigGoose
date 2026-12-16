@@ -22,6 +22,15 @@ const deviceOptionsUI=(()=>{
    ["allowTearing","允许画面撕裂","Allow tearing","垂直同步开启时此项暂停生效","Inactive while VSync is on"]
   ]],
   ["渲染与诊断","Rendering and diagnostics",[
+   ["reflectionFix","反光拖影修正","Reflection trails","车漆、镜面和湿地面重影时用兼容模式。默认已启用，外部设置优先。","Use Safe for trails on cars, mirrors and wet roads. Default is safe unless overridden externally.",
+    [["safe","兼容","Safe"],["original","原路径","Original"]]],
+   ["shoreFix","海滩与水面闪烁","Shoreline flicker","默认仅修正特定图块。海岸仍有黑块时试全局兼容，可能降低帧率。","Default targets specific tiles. For black patches try broad compatibility. May reduce FPS.",
+    [["targeted","定向","Targeted"],["safe","全局兼容","Broad"]]],
+   ["shadowSync","光影稳定性","Lighting stability","物体忽明忽暗时先关帧生成。仍闪可试串行，重启游戏生效，可能降低帧率。","For flickering objects, disable frame generation first. If it persists, try Serial and restart. FPS may drop.",
+    [["full","加强同步","Sync"],["serial","串行","Serial"],["parallel","并行","Parallel"]]],
+   ["urgentReads","紧急纹理读取","Urgent texture reads","高速移动时贴图持续加载缓慢可试开启。仅影响自动调度，可能增加 CPU 竞争。","Try for late textures during fast travel. Auto scheduling only. May increase CPU contention."],
+   ["motionGuard","高速防重影","Fast motion","AMD 使用 FSR 插帧时，高速移动或连续快速转向会暂停插帧，镜头稳定后自动恢复。","With AMD and FSR FG, fast travel or sustained rapid turns pause interpolation. It resumes once the camera settles.",
+    [["adaptive","自适应","Adaptive"],["off","关闭","Off"]]],
    ["asyncCompute","主机异步计算队列","Host async compute queue","驱动不稳定时可尝试关闭","Try disabling if the driver is unstable"],
    ["dlssPreset","DLSS 模型预设","DLSS model preset","仅用于 DLSS 超分，内核默认为 K","DLSS upscaling only. Runtime default is K.",
     ["M","L","K","J","E","D","C","B","A"].map(v=>[v,v])],
@@ -43,6 +52,42 @@ const deviceOptionsUI=(()=>{
  ];
  const fields=groups.flatMap(g=>g[2]);
  const key=()=>preference("device-options-v1");
+ const bundle={reflectionFix:"safe",shoreFix:"safe",shadowSync:"serial"};
+ const backupKey=()=>preference("lighting-before-compatibility");
+ let previous;
+ function readBackup(){
+  if(previous!==undefined)return previous;
+  previous=null;
+  try{
+   const raw=JSON.parse(localStorage.getItem(backupKey())||"null");
+   if(raw&&typeof raw==="object"&&!Array.isArray(raw)){
+    previous={};
+    for(const [name,,,,,values] of fields)
+     if(Object.hasOwn(bundle,name)&&values.some(([v])=>v===raw[name]))previous[name]=raw[name];
+   }
+  }catch{}
+  return previous;
+ }
+ function remember(previousValues){
+  previous=previousValues;
+  try{
+   if(previous===null)localStorage.removeItem(backupKey());
+   else localStorage.setItem(backupKey(),JSON.stringify(previous));
+  }catch{}
+ }
+ function setBundle(restore){
+  const prefs=choices();
+  if(!restore&&!readBackup())
+   remember(Object.fromEntries(Object.keys(bundle).filter(k=>prefs[k]).map(k=>[k,prefs[k]])));
+  const next=restore?readBackup():bundle;
+  if(!next)return;
+  for(const name of Object.keys(bundle)){
+   if(next[name])prefs[name]=next[name];else delete prefs[name];
+   $("device-"+name).value=next[name]||"";
+  }
+  if(restore)remember(null);
+  store();
+ }
  const label=(zh,en)=>language==="en"&&en?en:zh;
  let saved;
  function choices(){
@@ -56,6 +101,10 @@ const deviceOptionsUI=(()=>{
   return saved;
  }
  function inactive(name){
+  if(name==="motionGuard"){
+   const rate=$("generation").value;
+   return !state.adapter?.amd||rate==="off"||$("upscaler").value==="off"||activeGenerator($("generator").value,rate)!=="fsr";
+  }
   if(name==="allowTearing")return choices().vsync==="on";
   if(name==="dlssPreset")return state.adapter?.nvidia===false||["fsr","xess","off"].includes($("upscaler")?.value);
   if(["dsTriggers","dsTriggerStrength","dsLightbar"].includes(name)&&$("input-mode")?.value==="sdl")return true;
@@ -64,7 +113,7 @@ const deviceOptionsUI=(()=>{
  function read(){
   return Object.fromEntries(Object.entries(choices()).filter(([name])=>!inactive(name)));
  }
- function update(){
+ function update(sync=true){
   const root=$("device-options");
   if(!root?.firstChild)return;
   for(const [name] of fields){
@@ -73,16 +122,18 @@ const deviceOptionsUI=(()=>{
    sel.closest(".form-row").classList.toggle("device-muted",sel.disabled);
   }
   const count=Object.keys(choices()).length;
+  $("apply-lighting-fix").disabled=Object.entries(bundle).every(([key,value])=>choices()[key]===value);
+  $("undo-lighting-fix").hidden=!readBackup();
   $("device-reset").disabled=!count;
   $("device-status").textContent=count
     ?label("已自定义 "+count+" 项 · 下次启动生效",count+" customized · Next launch")
     :label("默认沿用现有设置","Uses existing settings");
-  syncControls();
+  if(sync)syncControls();
  }
  function store(){
   try{localStorage.setItem(key(),JSON.stringify(choices()));}
   catch{notify(label("无法保存本机偏好，本次窗口内仍可使用。","Storage unavailable. Changes apply to this window only."));}
-  update();
+  clearAudit();update();home();
  }
  function render(){
   const root=$("device-options");
@@ -94,6 +145,7 @@ const deviceOptionsUI=(()=>{
   reset.type="button";reset.id="device-reset";status.id="device-status";
   reset.onclick=()=>{
    saved={};
+   remember(null);
    for(const sel of root.querySelectorAll("select"))sel.value="";
    store();
   };
@@ -103,6 +155,19 @@ const deviceOptionsUI=(()=>{
    const details=node("details"),summary=node("summary"),grid=node("div","fields");
    details.open=expanded[index]??false;
    summary.append(node("strong","",label(zh,en)),node("span","",String(items.length)));
+   if(items.some(([name])=>name==="reflectionFix")){
+    const tools=node("div","lighting-tools");
+    tools.append(node("small","",label(
+     "组合修复会启用反光兼容、海滩全局兼容和串行光照，仅影响大鹅。下次启动可能重编着色器，串行光照可能降低帧率。",
+     "Applies safe reflections, broad shoreline compatibility and serial lighting to BigGoose only. Next launch may rebuild shaders. Serial lighting may lower FPS.")));
+    for(const [id,text,undo] of [
+     ["apply-lighting-fix",label("应用组合修复","Apply all three"),false],
+     ["undo-lighting-fix",label("撤销组合修复","Undo changes"),true]]){
+     const b=node("button",undo?"link":"secondary",text);
+     b.type="button";b.id=id;b.onclick=()=>setBundle(undo);tools.append(b);
+    }
+    grid.append(tools);
+   }
    for(const [name,title,titleEn,hint,hintEn,values=toggles] of items){
     const row=node("div","form-row"),caption=node("label","",label(title,titleEn)),sel=node("select");
     sel.id="device-"+name;caption.htmlFor=sel.id;
@@ -125,7 +190,7 @@ const deviceOptionsUI=(()=>{
  document.addEventListener("change",e=>{
   if(e.target.id==="input-mode"||e.target.id==="upscaler")update();
  });
- return {read,render};
+ return {read,render,update};
 })();
 function renderDeviceOptions(){deviceOptionsUI.render();}
 function readDeviceOptions(){return deviceOptionsUI.read();}

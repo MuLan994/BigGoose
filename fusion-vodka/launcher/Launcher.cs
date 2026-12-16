@@ -15,9 +15,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.0.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.0.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.1")]
 
 internal sealed partial class Launcher : Form {
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
@@ -56,11 +56,11 @@ internal sealed partial class Launcher : Form {
         bool first;
         using (var mutex = new System.Threading.Mutex(true, @"Local\FusionLauncher-" + InstallId, out first)) {
             if (first) Application.Run(new Launcher());
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.0");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.1");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.0";
+        Text = "Biggoose 2.1";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -127,7 +127,7 @@ internal sealed partial class Launcher : Form {
         var panel=new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown,
             WrapContents=false, AutoScroll=true, Padding=new Padding(32), ForeColor=Color.WhiteSmoke };
         Controls.Add(panel);
-        panel.Controls.Add(new Label {Text="Biggoose 2.0",AutoSize=true,Font=new Font(Font.FontFamily,20)});
+        panel.Controls.Add(new Label {Text="Biggoose 2.1",AutoSize=true,Font=new Font(Font.FontFamily,20)});
         panel.Controls.Add(new Label {Text="简易启动台    ·    WebView2 初始化失败（0x"+failure.HResult.ToString("X8")+"）",AutoSize=true});
         var trainer=new CheckBox {Text="单人游戏 · 启用 WorldSmith（F4） · worldsmith by worldsmithh",AutoSize=true};
         panel.Controls.Add(trainer);
@@ -223,7 +223,7 @@ internal sealed partial class Launcher : Form {
         Values(File.ReadAllText(ConfigPath)).TryGetValue("paths.game_dir",out dir);
         return Environment.GetEnvironmentVariable("LARP_GAME_DIR") ?? (dir ?? "").Trim('"');
     }
-    static object CurrentConfig() {
+    object CurrentConfig() {
         string path=ConfigPath;
         if(!File.Exists(path)) return new {exists=false};
         var bytes=File.ReadAllBytes(path);
@@ -232,7 +232,8 @@ internal sealed partial class Launcher : Form {
         if(!vals.TryGetValue("paths.game_dir",out dir)) dir="";
         dir=Environment.GetEnvironmentVariable("LARP_GAME_DIR") ?? dir.Trim('"');
         vals.Remove("paths.game_dir");
-        return new {exists=true, values=vals, file="fusion.ini", revision=Fingerprint(bytes), directory=dir, game=GameFiles.HasExe(dir), directoryOverridden=Environment.GetEnvironmentVariable("LARP_GAME_DIR")!=null};
+        bool gpuFallback=adapter!=null&&adapter.ResolveGraphics(vals);
+        return new {exists=true, values=vals, gpuFallback=gpuFallback, file="fusion.ini", revision=Fingerprint(bytes), directory=dir, game=GameFiles.HasExe(dir), directoryOverridden=Environment.GetEnvironmentVariable("LARP_GAME_DIR")!=null};
     }
     sealed class Library {
         public bool ready { get; set; }
@@ -267,13 +268,14 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
+        // The completed setup schema is shared by 2.0 and 2.1.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
-    async Task<Report> InspectSetup(string input,string extension="stock") {
+    async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
         int ticket=++checkSerial;
         checkedRevision=null;
         string revision=File.Exists(ConfigPath)?Fingerprint(File.ReadAllBytes(ConfigPath)):null;
-        var report=await Task.Run(()=>CheckSetup(input,extension));
+        var report=await Task.Run(()=>CheckSetup(input,extension,options));
         if(ticket==checkSerial && report.ready && revision!=null && revision==Fingerprint(File.ReadAllBytes(ConfigPath))){
             checkedRevision=revision;checkedInput=input;
         }
@@ -293,7 +295,10 @@ internal sealed partial class Launcher : Form {
     }
     object State() {
         var bounds=Screen.FromControl(this).Bounds;
+        RunTrace run;
+        lock(recentIssues)run=latestRun==null?null:latestRun.Snapshot();
         return new {
+            lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
             busy=Busy(),activity=activity,components=Libraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
         };
@@ -336,12 +341,14 @@ internal sealed partial class Launcher : Form {
     volatile int cacheRequest;
     string searchGame;
     sealed class Report {
-        public double freeGiB=-1;
+        public double freeGiB=-1, profileFreeGiB=-1, systemFreeGiB=-1;
+        public double budgetGiB;
         public long heapBytes=-1;
         public bool heapOk=true;
         public string heapError="";
         public string game="",runtime="",storage="",problem="",generator="",extension="stock";
         public bool ready,gameOk,runtimeOk,storageOk;
+        public bool reflectionSafe,shoreSafe,serialLighting;
     }
     static readonly string[] ExtensionsAllowed={"stock","mfg","auto-precision","auto-performance","m-int8","m-perf","l-int8","l-perf"};
     static void VerifyOptional(string prefix,int expected) {
@@ -388,8 +395,9 @@ internal sealed partial class Launcher : Form {
         if(libs["xess"].ready&&rate<=(adapter==null?2:adapter.xessMultiplier))return "xess";
         return "mvfg";
     }
-    Report CheckSetup(string input,string extension="stock") {
+    Report CheckSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
         var report=new Report{extension=String.IsNullOrEmpty(extension)?"stock":extension};
+        if(adapter!=null)report.budgetGiB=adapter.RefreshBudget();
         bool packageVerified=false;
         try {report.game=GameFiles.Inspect(EffectiveDirectory(),out report.gameOk);}
         catch(Exception ex){report.game="游戏目录检查失败 · "+ex.Message;}
@@ -399,6 +407,7 @@ internal sealed partial class Launcher : Form {
             var libs=Libraries();
             var required=new List<string>{"d3d","bindings"};
             var settings=Values(File.ReadAllText(ConfigPath));
+            if(adapter!=null)adapter.ResolveGraphics(settings);
             Func<string,string> read=key=>settings.ContainsKey(key)?settings[key].ToLowerInvariant():"";
             string upscale=read("display.upscaler");
             if(upscale=="fsr" || upscale=="dlss") required.Add(upscale);
@@ -421,7 +430,9 @@ internal sealed partial class Launcher : Form {
             if(!engine.Exists || engine.Length==0)missing.Add("vodka.exe");
             if(missing.Count!=0)throw new InvalidDataException("缺少或为空 · "+String.Join("、",missing.Take(4)));
             // Validate the same INI with the actual runtime. Config does not touch the game or last.log.
-            var config=LaunchCommand(input,resolvedGenerator:report.generator,extension:report.extension);
+            Func<string,string> option=key=>options==null?"auto":Read(options,key);
+            var config=LaunchCommand(input,option("workers"),option("fsr"),option("prefetch"),
+                resolvedGenerator:report.generator,extension:report.extension,gpu:adapter);
             if(config.EnvironmentVariables["LARP_MFG_UNLOCKER"]!=null){
                 if(adapter==null||!adapter.mfgCompatible)throw new InvalidDataException("MFG 需要 RTX 20 / 30 / 40。");
                 VerifyOptional("mfg/",1);
@@ -430,6 +441,7 @@ internal sealed partial class Launcher : Form {
                 if(adapter==null||!adapter.int8Compatible)throw new InvalidDataException("INT8 需要 RTX 20 / 30。");
                 VerifyOptional("dlss-int8/",9);
             }
+            ApplyDeviceOptions(config,options);
             config.Arguments="config";config.CreateNoWindow=true;
             config.RedirectStandardOutput=true;config.RedirectStandardError=true;
             using(var process=Process.Start(config)) {
@@ -439,9 +451,18 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.0-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.1-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
+                var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
+                foreach(string key in new[]{"LARP_SUBRENDER_WORKERS","LARP_FSR_VERSION","LARP_LAZY_PIPELINES","LARP_WARM_SIBLINGS","LARP_CUT_PSO_PRELOAD"}){
+                    var expected=config.EnvironmentVariables[key];
+                    if(!String.IsNullOrEmpty(expected)&&!switches.Contains(key+"="+expected))
+                        throw new InvalidDataException("启动参数核验失败 · "+key);
+                }
+                report.reflectionSafe=switches.Contains("LARP_PINGPONG_EXCHANGE=0");
+                report.shoreSafe=switches.Contains("LARP_PROMOTE_BINDINGS=0");
+                report.serialLighting=switches.Contains("LARP_LIGHTING_SPLIT=0")&&switches.Contains("LARP_P11_SPLIT=0");
             }
             report.runtimeOk=true;
             report.runtime="随包内核、着色器和当前运行组件已就绪";
@@ -452,7 +473,8 @@ internal sealed partial class Launcher : Form {
                 using(var probe=new FileStream(Path.Combine(dir,".check-"+Guid.NewGuid().ToString("N")),FileMode.CreateNew,
                     FileAccess.Write,FileShare.None,4096,FileOptions.DeleteOnClose)) {probe.WriteByte(1);}
             }
-            try {report.freeGiB=Math.Round(new DriveInfo(Path.GetPathRoot(Root)).AvailableFreeSpace/1073741824.0,1);} catch(IOException) {}
+            CheckFreeSpace(report, Root, Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                Environment.SystemDirectory, drive=>new DriveInfo(drive).AvailableFreeSpace);
             report.storageOk=true;
             report.storage="配置、缓存、存档和日志目录均可写入";
         } catch(Exception ex){report.storage="写入检查失败 · "+ex.Message;}
@@ -467,25 +489,54 @@ internal sealed partial class Launcher : Form {
         }
         report.ready=report.gameOk&&report.runtimeOk&&report.storageOk&&report.heapOk;
         report.problem=!report.gameOk?report.game:!report.runtimeOk?report.runtime:!report.storageOk?report.storage:report.heapError;
-        RecordIssue("check","generator="+report.generator+" | heapBytes="+report.heapBytes+" "+report.heapError+" | "+(report.ready?"OK":"Failed")+" | "+report.game+" | "+report.runtime+" | "+report.storage+" | free GiB="+report.freeGiB);
+        RecordIssue("check","generator="+report.generator+" | heapBytes="+report.heapBytes+" "+report.heapError+" | "+(report.ready?"OK":"Failed")+" | "+report.game+" | "+report.runtime+" | "+report.storage+" | free GiB="+report.freeGiB+
+            (report.profileFreeGiB>=0?" profile="+report.profileFreeGiB:"")+(report.systemFreeGiB>=0?" system="+report.systemFreeGiB:""));
         return report;
+    }
+    // DXCache and WebView data can live off the launcher's drive. These
+    // readings are advisory, and must not turn a successful write probe red.
+    static void CheckFreeSpace(Report report,string root,string profile,string system,Func<string,long> available) {
+        var seen=new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        Func<string,double> free=dir=>{
+            try {
+                string drive=String.IsNullOrWhiteSpace(dir)?null:Path.GetPathRoot(dir);
+                if(String.IsNullOrEmpty(drive)||drive.Length!=3||drive[1]!=':'||!seen.Add(drive))return -1;
+                return Math.Floor(available(drive)*10.0/1073741824.0)/10.0;
+            } catch(IOException) {} catch(UnauthorizedAccessException) {} catch(ArgumentException) {}
+              catch(System.Security.SecurityException) {} catch(NotSupportedException) {}
+            return -1;
+        };
+        report.freeGiB=free(root);
+        report.systemFreeGiB=free(system);
+        report.profileFreeGiB=free(profile);
     }
     // A session that we minimized is restored on child exit. If the user opens
     // the launcher early, future window placement is theirs again.
     bool autoMinimized;
     void WatchSession(Process game) {
+        RunTrace run;
+        lock(recentIssues){
+            if(latestRun==null)latestRun=new RunTrace();
+            run=latestRun;
+            run.pid=game.Id;
+        }
         game.Exited += (sender,args)=>{
             if(IsDisposed||Disposing||!IsHandleCreated)return;
             try {
                 BeginInvoke(new Action(()=>{
                     if(child!=game || IsDisposed)return;
-                    RecordIssue("exit","0x"+game.ExitCode.ToString("X8"));
+                    lock(recentIssues){
+                        run.endMs=new DateTimeOffset(game.ExitTime).ToUnixTimeMilliseconds();
+                        run.exitCode="0x"+game.ExitCode.ToString("X8");
+                        RecordIssue("exit",run.exitCode+" | run="+run.label);
+                    }
                     activity="";
                     if(autoMinimized && WindowState==FormWindowState.Minimized)
                         WindowState=FormWindowState.Normal;
                     autoMinimized=false;
                     if(view!=null && view.CoreWebView2!=null)
-                        view.CoreWebView2.PostWebMessageAsJson("{\"event\":\"exit\"}");
+                        view.CoreWebView2.PostWebMessageAsJson(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
+                            new {@event="exit",exitCode=run.exitCode,lastRun=run.label,lastHadFg=run.hadFg}));
                 }));
             } catch(InvalidOperationException) {}
         };
@@ -525,7 +576,7 @@ internal sealed partial class Launcher : Form {
         }
         return false;
     }
-    internal static ProcessStartInfo LaunchCommand(string input="auto",string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,string ghost="0",string overlay="mini",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",string resolvedGenerator="",string extension="stock") {
+    internal static ProcessStartInfo LaunchCommand(string input="auto",string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,string ghost="0",string overlay="mini",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",string resolvedGenerator="",string extension="stock",Adapter gpu=null) {
         string config=ConfigPath;
         if(!File.Exists(config)) throw new FileNotFoundException("找不到 config/fusion.ini。",config);
         var cmd=new ProcessStartInfo(Path.Combine(Root,"vodka.exe"),"run --execute --console series-s");
@@ -565,6 +616,8 @@ internal sealed partial class Launcher : Form {
             if(active.TryGetValue(setting.Key,out option)&&Choices[setting.Key].Contains(option))
                 cmd.EnvironmentVariables.Remove(setting.Value);
         }
+        if(gpu!=null&&gpu.ResolveGraphics(active,cmd.EnvironmentVariables))
+            active.TryGetValue("display.upscaler",out upscale);
         string provider,rate=null;
         if(upscale=="off"){
             cmd.EnvironmentVariables["LARP_FRAME_GENERATION"]="off";
@@ -590,16 +643,20 @@ internal sealed partial class Launcher : Form {
     }
     void Launch(string input,string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,Report report=null,string ghost="0",string overlay="mini",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",Dictionary<string,object> req=null) {
         if(Busy()||changingHeap) throw new InvalidOperationException("游戏已在运行。");
+        if(report==null)BeginLaunch(); // The WebView path starts tracking before its asynchronous check.
         if(approvedDirectory==null||approvedDirectory!=SetupKey())throw new InvalidOperationException("请先完成启动核验。");
         var check=report??CheckSetup(input);
         if(!check.ready) throw new InvalidDataException(check.problem);
-        var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension);
+        var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter);
         ApplyDeviceOptions(cmd,req);
         EnsureDefaultBindings();
+        lock(recentIssues){
+            latestRun.Bind(cmd);
+        }
         if(child!=null) child.Dispose();
         transfer.PauseScan();
         child=Process.Start(cmd); activity="游戏运行中";WatchSession(child);
-        RecordIssue("launch","Started | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer);
+        RecordIssue("launch","Started | run="+latestRun.label+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer);
     }
     void Save(Dictionary<string,object> req,bool pickedDirectory=false) {
         string path=ConfigPath;
@@ -610,6 +667,8 @@ internal sealed partial class Launcher : Form {
         foreach(var pair in change) {
             if(pickedDirectory && pair.Key=="paths.game_dir") continue;
             if(!Choices.ContainsKey(pair.Key) || !Choices[pair.Key].Contains(pair.Value as string)) throw new InvalidDataException("画面选项无效。");
+            if(adapter!=null&&adapter.dlssUnavailable&&(pair.Key=="display.upscaler"||pair.Key=="frame.generator")&&(string)pair.Value=="dlss")
+                throw new InvalidDataException("当前显卡不支持 DLSS。");
         }
         if(!pickedDirectory && change.ContainsKey("display.upscaler") && (string)change["display.upscaler"]=="off")
             change["frame.generation"]="off";
@@ -705,13 +764,14 @@ internal sealed partial class Launcher : Form {
                 case "launch":
                     if(approvedDirectory==null||approvedDirectory!=SetupKey())throw new InvalidOperationException("请先完成启动核验。");
                     if(preparing||copying||Busy()) throw new InvalidOperationException("已有启动任务。");
+                    BeginLaunch();
                     ++cacheRequest;
                     preparing=true;
                     try {
                         string input=Read(req,"input");
                         string revision=Fingerprint(File.ReadAllBytes(ConfigPath));
                         string selectedExtension=Read(req,"extension");
-                        var report=await Task.Run(()=>CheckSetup(input,selectedExtension));
+                        var report=await Task.Run(()=>CheckSetup(input,selectedExtension,req));
                         if(IsDisposed||Disposing)return;
                         if(revision!=Fingerprint(File.ReadAllBytes(ConfigPath))) throw new InvalidDataException("核验期间配置有变动，请重新启动。");
                         Launch(input,Read(req,"workers"),Read(req,"fsr"),Read(req,"prefetch"),Read(req,"trainer")=="on",report,Read(req,"ghost"),Read(req,"overlay"),Read(req,"trainerLanguage"),Read(req,"trainerCorner"),Read(req,"trainerKeys")=="reset",Read(req,"language"),req);
@@ -721,7 +781,7 @@ internal sealed partial class Launcher : Form {
                 case "save":if(copying)throw new IOException("正在复制数据。"); Save(req);data=State();break;
                 case "advanced":data=ReadAdvanced();break;
                 case "saveAdvanced":data=SaveAdvanced(req);break;
-                case "check":data=await InspectSetup(Read(req,"input"),Read(req,"extension"));break;
+                case "check":data=await InspectSetup(Read(req,"input"),Read(req,"extension"),req);break;
                 case "heap":
                     if(adapter==null||!adapter.nvidia||!IsProcessorFeaturePresent(40))throw new IOException("NVIDIA profile unavailable.");
                     string mb=Read(req,"mb");

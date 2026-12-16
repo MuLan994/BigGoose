@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $project = $PSScriptRoot
 $env:Path = "$env:USERPROFILE\.cargo\bin;$env:Path"
-$env:VODKA_BUILD_ID = 'Biggoose-2.0-vodka-0.7.5'
+$env:VODKA_BUILD_ID = 'Biggoose-2.1-vodka-0.7.5'
 $env:RUSTFLAGS = "-C target-cpu=x86-64-v3 --remap-path-prefix=$env:USERPROFILE=home --remap-path-prefix=$([IO.Path]::GetFullPath((Join-Path $project '..')))=project"
 $env:LARP_OPUS_SRC="../../third-party/opus-1.5.2"
 $env:LARP_DEFLATE_SRC="../../third-party/libdeflate-1.27"

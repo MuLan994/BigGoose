@@ -65,17 +65,29 @@ internal sealed partial class Launcher {
     }
     // Snapshot only known graphics values, excluding paths, arbitrary INI keys,
     // comments and environment variables inherited from the parent process.
-    static string ShareConfig(bool en) {
+    static string ShareConfig(bool en,Adapter gpu) {
         try {
             using(var f=new FileStream(ConfigPath,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
                 int size=(int)Math.Min(f.Length,64*1024+1);
                 if(size>64*1024)return en?"Configuration too large.":"配置文件超出读取上限。";
                 string ini=ReadLogBlock(f,0,size);
                 var list=new List<string>();
-                foreach(var item in Values(ini.TrimStart('\uFEFF')).OrderBy(k=>k.Key,StringComparer.Ordinal)) {
+                var saved=Values(ini.TrimStart('\uFEFF'));
+                foreach(var item in saved.OrderBy(k=>k.Key,StringComparer.Ordinal)) {
                     string[] allowed;
                     if(Choices.TryGetValue(item.Key,out allowed) && allowed.Contains(item.Value,StringComparer.OrdinalIgnoreCase))
                         list.Add(item.Key+"="+item.Value);
+                }
+                if(gpu!=null) {
+                    var effective=new Dictionary<string,string>(saved,saved.Comparer);
+                    if(gpu.ResolveGraphics(effective)) {
+                        list.Add(en?"Temporary GPU overrides (INI unchanged)":"当前显卡临时替代项（未写入配置）");
+                        foreach(var key in new[]{"display.upscaler","display.mode","frame.generator","frame.generation"}) {
+                            string before,after;
+                            if(effective.TryGetValue(key,out after)&&(!saved.TryGetValue(key,out before)||before!=after))
+                                list.Add(key+"="+after);
+                        }
+                    }
                 }
                 if(list.Count!=0)return String.Join(Environment.NewLine,list);
             }
@@ -96,12 +108,15 @@ internal sealed partial class Launcher {
         if(!any)output.AppendLine(en?"None recorded.":"暂无记录。");
     }
     static readonly Regex RunOption=new Regex(
+        @"^LARP_(?:D3D12_DRED=(?:1|hw)|FG_PAUSE_SPEED=(?:0|10))$|"+
+        @"^LARP_(?:PINGPONG_EXCHANGE|PROMOTE_BINDINGS|LIGHTING_SPLIT|P11_SPLIT)=[01]$|"+
         @"^(?:LARP_(?:FRAME_GENERATION|FRAME_GENERATOR|UPSCALER|UPSCALER_SCALE|RESOLUTION|FRAME_RATE|TEXTURE_DETAIL|REFLEX|"+
         @"LAZY_PIPELINES|LAZY_DRAWN_REPLAY|PIPELINE_WORKERS|SUBRENDER_WORKERS|MVFG_GHOST|PRELOAD|WARM_SIBLINGS|CUT_PSO_PRELOAD|FSR_VERSION)|"+
         @"FUSION_STREAM_BUDGET_PERCENT|BIGGOOSE_LANGUAGE)=(?:[0-9.]{1,5}(?:x[0-9]{0,5})?|[12] level[s]? down|zh-CN|en|on|off|auto|default|full|dlss|fsr|mvfg|xess|boost)$");
     static readonly Regex RunStart=new Regex(@"(?i)^(?:build\s+|resolution\s+|console\s+)|selected hardware adapter|host device:|frame generation (?:by|off)|recording threads:|upscaler versions|Biggoose trainer:");
     static readonly Regex RunError=new Regex(@"(?i)\b(?:warn(?:ing)?|error|fatal|panic(?:ked)?|exception|failed|crash(?:ed)?|timeout|device_removed|dxgi_error_\w+)\b|0x8[0-9a-f]{7}\b|错误|失败|崩溃");
     static readonly Regex RunPipeline=new Regex(@"(?i)\bpipelines?\b(?! \()|warm manifest|shader cache|PSO\b");
+    static readonly Regex RunFailure=new Regex(@"^larp: (?:windows commit limit reached\b|host GPU failure:)",RegexOptions.IgnoreCase);
     static readonly Regex RunMetric=new Regex(@"(?i)draws/frame|card memory summary|times between presents over|hitch: frame interval|frame generation:|MVFG sample|FSR:|fps\b|\b(?:shutdown|shutting down|exit(?:ed)?|terminated)\b");
     // The web view only receives counters. Parse the regular five-second
     // summaries without enabling frame traces or sending raw text to the page.
@@ -159,7 +174,37 @@ internal sealed partial class Launcher {
          catch(IOException){return new {unavailable=true};}
          catch(UnauthorizedAccessException){return new {unavailable=true};}
     }
-    static void AddRuntimeLog(StringBuilder output,bool en,string path) {
+    // Never attribute last.log to a particular exit event. The file can be
+    // from an earlier run. Keep only known categories and the last explicit
+    // unhandled code, not fault addresses, path names or quoted exceptions.
+    sealed class LogSignals {
+        static readonly Regex Informational=new Regex(@"^(?:\d{4}-\d{2}-\d{2}T\S+\s+)?(?:INFO|DEBUG|TRACE)\b",RegexOptions.IgnoreCase);
+        static readonly Regex Fault=new Regex(@"^(?:larp: )?unhandled exception (0x[0-9a-f]{8}) at ",RegexOptions.IgnoreCase);
+        static readonly Regex Device=new Regex(@"\b(?:0x887a00(?:05|06|07|20)|DXGI_ERROR_(?:DEVICE_(?:REMOVED|HUNG|RESET)|DRIVER_INTERNAL_ERROR))\b",RegexOptions.IgnoreCase);
+        static readonly Regex CommitLimit=new Regex(@"windows commit limit reached|paging file is too small|\bos error 1455\b|\b0x800705af\b",RegexOptions.IgnoreCase);
+        static readonly Regex Resources=new Regex(@"\bos error 1450\b|\b0x800705aa\b",RegexOptions.IgnoreCase);
+        string exception;
+        bool gpu,commit,resources;
+        public void Observe(string line,bool error) {
+            var m=Fault.Match(line);
+            if(m.Success)exception=m.Groups[1].Value;
+            if(!error||Informational.IsMatch(line))return;
+            gpu|=Device.IsMatch(line);
+            commit|=CommitLimit.IsMatch(line);
+            resources|=Resources.IsMatch(line);
+        }
+        public void Append(StringBuilder output,bool en) {
+            if(!gpu&&!commit&&!resources&&exception==null)return;
+            output.AppendLine(en?"[Signals in sampled last.log]":"[本次读取的 last.log 片段]");
+            if(exception!=null)output.AppendLine((en?"Last unhandled exception in sample ":"片段中最后一次未处理异常 ")+exception);
+            if(gpu)output.AppendLine(en?"Graphics device error. Compare the device reason with the exit code.":"检测到图形设备错误。请对照设备报告与退出码。");
+            if(commit)output.AppendLine(en?"Windows commit limit reported. Check page file settings and available disk space.":"检测到 Windows 提交内存不足。请检查页面文件设置和磁盘剩余空间。");
+            if(resources)output.AppendLine(en?"Windows reported insufficient resources (1450). Check memory pressure during play.":"Windows 报告系统资源不足（1450）。请检查游玩时的内存压力。");
+        }
+    }
+    static void AddRuntimeLog(StringBuilder output,bool en,string path,RunTrace run) {
+        var signals=new LogSignals();
+        var window=new RuntimeWindow(run!=null&&run.exitCode!=null?run.endMs:0);
         var start=new List<string>();
         var errors=new Queue<string>();
         var pipeline=new Queue<string>();
@@ -171,10 +216,29 @@ internal sealed partial class Launcher {
                 output.AppendLine().AppendLine("[last.log] "+File.GetLastWriteTimeUtc(path).ToString("u")+" | "+size+" B");
                 if(size==0){output.AppendLine(en?"Log is empty.":"日志为空。");return;}
                 bool split=size>headSize+tailSize;
-                if(split)output.AppendLine(en?"First 64 KiB and last 512 KiB only.":"仅读取开头 64 KiB 和末尾 512 KiB。");
+                if(split)output.AppendLine(en?"Text from first 64 KiB and last 512 KiB. Pipeline counters also sampled within the first 2 MiB.":
+                    "文本取开头 64 KiB 和末尾 512 KiB，另在前 2 MiB 中采集管线计数。");
                 // Discard both partial boundary lines before screening any text.
                 for(int part=0;part<=(split?1:0);part++) {
+                    if(part==1){
+                        // Overlap the cut to recover a record spanning either
+                        // boundary. Compact summaries are idempotent.
+                        int from=headSize-2049;
+                        int to=(int)Math.Min(size-tailSize+2049L,2L*1024*1024);
+                        window.ObserveStartupBlock(ReadLogBlock(f,from,to-from));
+                    }
                     string block=part==1?ReadLogBlock(f,size-tailSize,tailSize):ReadLogBlock(f,0,split?headSize:(int)size);
+                    if(part==0){
+                        if(run==null){
+                            string label=RunTrace.HistoricalLabel(block);
+                            output.AppendLine((en?"Historical sample only. No launch tracked in this instance.":"仅为历史样本，当前启动器尚无启动记录。")+
+                                (label==null?"":" | run="+label));
+                        }
+                        else if(!run.Matches(block)){
+                            output.AppendLine(en?"No matching log for this launch. Unverified contents omitted.":"此日志无法与本次启动匹配，已忽略未核实的内容。");
+                            return;
+                        }else output.AppendLine((en?"Matched launch | run=":"已匹配本次启动 | run=")+run.label);
+                    }
                     var lines=block.Split('\n');
                     for(int i=part;i<lines.Length-(part==0&&split?1:0);i++) {
                         string line=lines[i].Trim().TrimStart('\uFEFF');
@@ -193,7 +257,14 @@ internal sealed partial class Launcher {
                         if(RunOption.IsMatch(line)){if(start.Count<44)start.Add(line);continue;}
                         if(Regex.IsMatch(line,@"^[A-Z_0-9]+="))continue;
                         if(part==0 && start.Count<44 && RunStart.IsMatch(line))start.Add(ShareLine(line));
-                        bool error=RunError.IsMatch(line),pso=!line.Contains("draws/frame")&&RunPipeline.IsMatch(line);
+                        bool error=RunError.IsMatch(line)||RunFailure.IsMatch(line),pso=!line.Contains("draws/frame")&&RunPipeline.IsMatch(line);
+                        signals.Observe(line,error);
+                        // DRED can include raw addresses and arbitrary resource
+                        // labels. Share only the structured crash fields.
+                        if(line.Contains("larp: host GPU failure:")||line.Contains("; device removed:")||
+                            line.Contains("page fault at GPU address ")||line.Contains("recently freed allocations it lay in:"))continue;
+                        window.ObserveDetails(line,!split||part==1);
+                        if(!split||part==1)window.Observe(line);
                         if(error || pso || RunMetric.IsMatch(line)) {
                             if(error){if(errors.Count==24)errors.Dequeue();errors.Enqueue(line);}
                             if(pso){if(pipeline.Count==24)pipeline.Dequeue();pipeline.Enqueue(line);}
@@ -207,6 +278,8 @@ internal sealed partial class Launcher {
         catch(DirectoryNotFoundException) { output.AppendLine(en?"No last.log yet.":"尚无 last.log。");return; }
         catch(IOException) {output.AppendLine(en?"last.log is busy or unreadable.":"last.log 正在使用或无法读取。");return;}
         catch(UnauthorizedAccessException) {output.AppendLine(en?"Cannot read last.log.":"没有权限读取 last.log。");return;}
+        signals.Append(output,en);
+        window.Append(output,en);
         RunSection(output,en?"Startup":"启动摘要",start,en);
         RunSection(output,en?"Warnings and errors":"警告与错误",errors.Select(ShareLine),en);
         RunSection(output,en?"Pipelines":"管线",pipeline.Select(ShareLine),en);
@@ -219,12 +292,24 @@ internal sealed partial class Launcher {
             "本地诊断摘要，分享前请先检查。最近的游戏日志可能早于本次启动器会话。");
         output.AppendLine(ShareLine(systemInfo.os)+" | "+ShareLine(systemInfo.cpu)+" | CPU threads "+Environment.ProcessorCount+" | RAM "+systemInfo.ram+" GiB");
         output.AppendLine("GPU (DXGI) | "+(adapter==null?"-":ShareLine(adapter.name)+" | "+adapter.gib+" GiB"));
+        string driver=adapter==null?null:adapter.DriverAtExport();
+        if(driver!=null)output.AppendLine((en?"Windows display driver at export | ":"导出时 Windows 显示驱动版本 | ")+driver);
+        output.AppendLine(SystemCommitSnapshot(en));
+        RunTrace run;
         lock(recentIssues) {
+            run=latestRun==null?null:latestRun.Snapshot();
+            if(run!=null)output.AppendLine((en?"Latest launch attempt | run=":"最近启动尝试 | run=")+run.label);
             RunSection(output,en?"Latest check in this session":"本次会话最近核验",recentCheck==null?new string[0]:new[]{recentCheck},en);
             RunSection(output,en?"Launcher events (local time)":"启动器记录（本地时间）",recentIssues,en);
         }
-        RunSection(output,en?"Current graphics settings":"当前画面设置",new[]{ShareConfig(en)},en);
-        AddRuntimeLog(output,en,Path.Combine(Root,"logs","last.log"));
+        RunSection(output,en?"Saved graphics settings":"已保存的画面设置",new[]{ShareConfig(en,adapter)},en);
+        if(run!=null&&run.exitCode!=null){
+            output.AppendLine((en?"Process exit | run=":"进程退出 | run=")+run.label+" | "+run.exitCode);
+            var crash=new CrashEvidence();
+            crash.Read(Path.Combine(Root,"data","7952987A","crashes.log"),run);
+            crash.Append(output,en,run);
+        }
+        AddRuntimeLog(output,en,Path.Combine(Root,"logs","last.log"),run);
         return output.ToString();
     }
     bool ExportRuntimeLog(bool en) {
@@ -507,7 +592,27 @@ internal sealed partial class Launcher {
                 if(BitConverter.ToString(sha.ComputeHash(stream)).Replace("-","")!=pair[1])
                     throw new IOException("组件版本不匹配或文件损坏 · "+pair[0]);
         }
-        if(!names.Contains("Biggoose.exe")||!names.Contains("vodka.exe")||names.Count!=Directory.GetFiles(Path.Combine(Root,"shader-replace")).Length+2)
+        if(!names.Contains("Biggoose.exe")||!names.Contains("vodka.exe"))
             throw new IOException("内核或着色器清单不完整。");
+        var extra=Directory.GetFiles(Path.Combine(Root,"shader-replace"))
+            .Where(path=>!names.Contains("shader-replace/"+Path.GetFileName(path))).ToArray();
+        if(extra.Length!=0&&!LegacyReplacements(extra))throw new IOException("内核或着色器清单不完整。");
+    }
+    // Overlay upgrades can leave exactly the 14 retired bg4 DXIL files.
+    // Accept only the known set, including every filename and SHA-256.
+    static bool LegacyReplacements(string[] files){
+        if(files.Length!=14)return false;
+        using(var sha=new System.Security.Cryptography.SHA256Cng()){
+            var entries=new List<string>();
+            foreach(string path in files){
+                var file=new FileInfo(path);
+                if((file.Attributes&FileAttributes.ReparsePoint)!=0||file.Length>159316)return false;
+                entries.Add(file.Name+"|"+BitConverter.ToString(sha.ComputeHash(File.ReadAllBytes(path))).Replace("-",""));
+            }
+            entries.Sort(StringComparer.Ordinal);
+            var bytes=Encoding.UTF8.GetBytes(String.Join("\n",entries));
+            return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","")==
+                "545D32FE955505CD7C966F08E659EFF428858A14F8015167A5A8B31F3E568DC7";
+        }
     }
 }

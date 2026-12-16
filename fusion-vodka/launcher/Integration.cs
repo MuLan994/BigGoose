@@ -118,8 +118,13 @@ internal static class GameFiles {
 internal sealed class Adapter {
     public string name {get;private set;}
     public double gib {get;private set;}
+    public double budgetGiB {get;private set;}
+    long luid;
+    string pciId;
     public string upscaler {get;private set;}
     public bool nvidia {get;private set;}
+    public bool amd {get;private set;}
+    public bool dlssUnavailable {get;private set;}
     public int xessMultiplier {get;private set;}
     public bool mfgCompatible {get;private set;}
     public bool int8Compatible {get;private set;}
@@ -128,13 +133,42 @@ internal sealed class Adapter {
     internal Adapter(string description,uint vendor,ulong bytes) {
         name=description.TrimEnd('\0');gib=Math.Round(bytes/1073741824.0,1);
         nvidia=vendor==0x10de;
+        amd=vendor==0x1002;
         bool rtx=nvidia && Regex.IsMatch(name,@"\bRTX\b",RegexOptions.IgnoreCase);
+        dlssUnavailable=amd||vendor==0x8086||(nvidia&&!rtx);
         upscaler=rtx?"dlss":"fsr";
         xessMultiplier=vendor==0x8086 && Regex.IsMatch(name,@"\bArc\b",RegexOptions.IgnoreCase)?4:2;
         int8Compatible=rtx&&Regex.IsMatch(name,@"GeForce RTX\s*[23]0\d\d",RegexOptions.IgnoreCase);
         mfgCompatible=int8Compatible||rtx&&Regex.IsMatch(name,@"GeForce RTX\s*40\d\d",RegexOptions.IgnoreCase);
         dlssMultiplier=!rtx?0:Regex.IsMatch(name,@"GeForce RTX\s*50\d\d",RegexOptions.IgnoreCase)?6:
             Regex.IsMatch(name,@"GeForce RTX\s*40\d\d",RegexOptions.IgnoreCase)?2:0;
+    }
+    // Project a copied NVIDIA profile onto this GPU without rewriting the INI.
+    // The WebView, preflight and game process must all see the same choices.
+    internal bool ResolveGraphics(Dictionary<string,string> values,System.Collections.Specialized.StringDictionary env=null) {
+        if(!dlssUnavailable)return false;
+        string value;
+        bool sr=values.TryGetValue("display.upscaler",out value)&&String.Equals(value,"dlss",StringComparison.OrdinalIgnoreCase);
+        bool fg=values.TryGetValue("frame.generator",out value)&&String.Equals(value,"dlss",StringComparison.OrdinalIgnoreCase);
+        if(sr){
+            values["display.upscaler"]="fsr";
+            if(env!=null)env["LARP_UPSCALER"]="fsr";
+            if(values.TryGetValue("display.mode",out value)&&String.Equals(value,"native",StringComparison.OrdinalIgnoreCase)){
+                values["display.mode"]="quality";
+                // The runtime expects the numeric Quality scale, not the INI preset name.
+                if(env!=null)env["LARP_UPSCALER_SCALE"]=(2f/3f).ToString("R",CultureInfo.InvariantCulture);
+            }
+        }
+        if(fg){
+            values["frame.generator"]="default";
+            values["frame.generation"]="off";
+            if(env!=null){
+                env["LARP_FRAME_GENERATOR"]="fsr";
+                env["LARP_FRAME_GENERATION"]="off";
+                env.Remove("LARP_XESS_FG");
+            }
+        }
+        return sr||fg;
     }
     [DllImport("dxgi.dll")] static extern int CreateDXGIFactory1(ref Guid iid,out IntPtr ptr);
     [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
@@ -147,6 +181,57 @@ internal sealed class Adapter {
     }
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Enumerate(IntPtr factory,uint index,out IntPtr adapter);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] delegate int Describe(IntPtr adapter,out Description desc);
+    [StructLayout(LayoutKind.Sequential)]
+    struct LocalMemory { public ulong Budget,Usage,AvailableReservation,Reservation; }
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+    delegate int QueryMemory(IntPtr adapter,uint node,int group,out LocalMemory info);
+    // IDXGIAdapter3::QueryVideoMemoryInfo, node zero, local segment. This is
+    // the launcher's current process budget, never the game's measured use.
+    static double LocalBudget(IntPtr adapter) {
+        var iid=new Guid("645967a4-1392-4310-a798-8053ce3e93fd");
+        IntPtr adapter3;
+        if(Marshal.QueryInterface(adapter,ref iid,out adapter3)<0)return 0;
+        try{
+            LocalMemory memory;
+            if(((QueryMemory)Slot(adapter3,14,typeof(QueryMemory)))(adapter3,0,0,out memory)<0)return 0;
+            return Math.Floor(memory.Budget*100.0/1073741824.0)/100.0;
+        }finally{Marshal.Release(adapter3);}
+    }
+    internal double RefreshBudget(){
+        var current=Probe();
+        return current!=null&&current.luid==luid?current.budgetGiB:0;
+    }
+    // Read the Windows display driver version only on export. A machine
+    // can have multiple cards and stale driver entries. Never guess the
+    // version when matching vendor/device entries disagree.
+    internal static string DriverMatch(string pci,string hardware,string version){
+        if(String.IsNullOrEmpty(pci)||String.IsNullOrEmpty(hardware)||
+            !Regex.IsMatch(version??"",@"\A[0-9]{1,5}(?:\.[0-9]{1,5}){3}\z"))return null;
+        return hardware.Equals(pci,StringComparison.OrdinalIgnoreCase)||
+               hardware.StartsWith(pci+"&",StringComparison.OrdinalIgnoreCase)?version:null;
+    }
+    internal string DriverAtExport(){
+        if(pciId==null)return null;
+        try{
+            using(var category=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(
+                @"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}")){
+                if(category==null)return null;
+                string found=null;
+                foreach(string index in category.GetSubKeyNames()){
+                    if(!Regex.IsMatch(index,@"^[0-9]{4}$"))continue;
+                    using(var key=category.OpenSubKey(index)){
+                        if(key==null)continue;
+                        string match=DriverMatch(pciId,key.GetValue("MatchingDeviceId") as string,key.GetValue("DriverVersion") as string);
+                        if(match==null)continue;
+                        if(found!=null&&match!=found)return null;
+                        found=match;
+                    }
+                }
+                return found;
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}
+        return null;
+    }
     static Delegate Slot(IntPtr com,int slot,Type type) {
         return Marshal.GetDelegateForFunctionPointer(Marshal.ReadIntPtr(Marshal.ReadIntPtr(com),slot*IntPtr.Size),type);
     }
@@ -165,7 +250,11 @@ internal sealed class Adapter {
                     Description d;
                     if(((Describe)Slot(adapter,10,typeof(Describe)))(adapter,out d)<0 || (d.Flags&2)!=0) continue;
                     ulong bytes=d.Video.ToUInt64();
-                    if(best==null || bytes>bestBytes) { best=new Adapter(d.Name,d.Vendor,bytes);bestBytes=bytes; }
+                    if(best==null || bytes>bestBytes) {
+                        best=new Adapter(d.Name,d.Vendor,bytes){luid=d.Luid,budgetGiB=LocalBudget(adapter),
+                            pciId=@"PCI\VEN_"+d.Vendor.ToString("X4")+"&DEV_"+d.Device.ToString("X4")};
+                        bestBytes=bytes;
+                    }
                 } finally { Marshal.Release(adapter); }
             }
             return best;

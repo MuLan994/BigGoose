@@ -6,7 +6,7 @@ if (!$env:LARP_GAME_DIR -or !(Test-Path -LiteralPath (Join-Path $env:LARP_GAME_D
     throw 'Set LARP_GAME_DIR to the game folder for the startup checks. This test does not start the game.'
 }
 $original=(Resolve-Path -LiteralPath $Distribution).Path
-if (!(Test-Path -LiteralPath (Join-Path $original 'launcher/build.sha256'))) { throw 'Choose the extracted BigGoose 2.0 distribution.' }
+if (!(Test-Path -LiteralPath (Join-Path $original 'launcher/build.sha256'))) { throw 'Choose the extracted BigGoose 2.1 distribution.' }
 foreach($item in 'data','cache','logs','migration-backups','launcher-data'){
     if(Test-Path -LiteralPath (Join-Path $original $item)){throw 'Use a clean distribution, not an active installation.'}
 }

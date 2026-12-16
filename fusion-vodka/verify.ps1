@@ -8,22 +8,23 @@ $baseline=Join-Path $root 'upstream/target/release/vodka.exe'
 if ((Get-FileHash $runtime).Hash -ne (Get-FileHash $baseline).Hash) { throw 'Runtime differs from the release build.' }
 $source=Join-Path $root 'upstream/target/shader-replace'
 $target=Join-Path $dist 'shader-replace'
-$files=@(Get-ChildItem $source -File -Recurse)
-if ($files.Count -ne @(Get-ChildItem $target -File -Recurse).Count) { throw 'Shader package file count differs.' }
-foreach ($file in $files) {
-    $rel=[IO.Path]::GetRelativePath($source,$file.FullName)
-    if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash (Join-Path $target $rel)).Hash) { throw "Shader mismatch: $rel" }
+$shaderList=Join-Path $root 'shader-package.ps1'
+$files=@(& $shaderList -Directory $source -BuildOutput)
+$packaged=@(& $shaderList -Directory $target)
+if (Compare-Object $files $packaged -CaseSensitive) { throw 'Shader package file list differs.' }
+foreach ($rel in $files) {
+    if ((Get-FileHash -LiteralPath (Join-Path $source $rel)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $target $rel)).Hash) { throw "Shader mismatch: $rel" }
 }
 foreach ($file in 'Biggoose.exe','Biggoose.exe.config','WebView2Loader.dll','licenses/WorldSmith-NOTICE.md','licenses/WorldSmith-LICENSE') {
     if (!(Test-Path -LiteralPath (Join-Path $dist $file) -PathType Leaf)) { throw "Missing $file" }
 }
-if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.0') { throw 'Launcher version mismatch' }
+if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.1') { throw 'Launcher version mismatch' }
 $before=$env:FUSION_CONFIG
 try {
     foreach ($id in 'fusion') {
         $env:FUSION_CONFIG=Join-Path $dist "config/$id.ini"
         $out=(& $runtime config 2>&1) -join [Environment]::NewLine
-        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.0-vodka-0.7.5")) { throw $out }
+        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.1-vodka-0.7.5")) { throw $out }
         foreach ($expected in (Join-Path $dist 'cache'),(Join-Path $dist 'data')) {
             if (!$out.Contains($expected)) { throw "$id did not report $expected" }
         }

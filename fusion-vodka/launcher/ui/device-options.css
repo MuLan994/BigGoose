@@ -15,3 +15,6 @@
 #device-options .form-row {grid-template-rows:1fr auto}
 #device-options .device-muted label {color:var(--muted)}
 #device-options .segments button {padding-inline:3px;white-space:normal}
+#device-options .lighting-tools{grid-column:1/-1;display:flex;gap:9px 14px;align-items:center;flex-wrap:wrap;padding:12px 15px;border-radius:10px;background:var(--bg);border:1px solid var(--line)}
+#device-options .lighting-tools small{flex:1 1 285px;line-height:1.6;color:var(--muted);margin:0;overflow-wrap:anywhere}
+#device-options .lighting-tools button{font-size:12px;white-space:normal}

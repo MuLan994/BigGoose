@@ -180,8 +180,9 @@ function updatePicture(){
  const sr=$("upscaler").value,off=sr==="off",gpu=state.adapter,addon=$("dlss-addon"),libs=state.components;
  for(const opt of $("upscaler").options){
   const key=opt.value==="xess"?"xessSR":opt.value;
-  opt.disabled=!!(native&&loaded&&libs[key]&&!libs[key].ready);
-  opt.title=opt.disabled?localText("缺少超分组件","Missing upscaler files"):"";
+  const incompatible=key==="dlss"&&gpu?.dlssUnavailable;
+  opt.disabled=!!(incompatible||native&&loaded&&libs[key]&&!libs[key].ready);
+  opt.title=incompatible?tr("当前显卡不支持 DLSS。"):opt.disabled?localText("缺少超分组件","Missing upscaler files"):"";
  }
  const allowed=allowsNative(),q=$("quality");
  const nativeOption=Array.from(q.options).find(o=>o.value==="native");
@@ -211,6 +212,7 @@ function automaticGenerator(n){
 }
 function maxGeneration(backend){
  if(backend==="default")return 6;
+ if(backend==="dlss"&&state.adapter?.dlssUnavailable)return 0;
  if(backend==="mvfg"||!native)return backend==="fsr"?2:backend==="xess"?4:6;
  if(backend==="dlss")return state.components.streamline?.ready?dlssLimit():0;
  if(backend==="xess")return state.components.xess?.ready?state.adapter?.xessMultiplier||2:0;
@@ -244,6 +246,108 @@ function generationValid(){
  const gen=$("generator").value,rate=$("generation").value;
  if($("upscaler").value==="off")return rate==="default"||rate==="off";
  return rate==="off"||rate==="default"||gen==="default"||Number(rate[0])<=maxGeneration(gen);
+}
+// Series S launch profile. Cost model adapted from Vodka v0.7.6
+// launcher/src/budget.ts, in hundredths of a GiB. Rates above 4x extend
+// the 0.15 step and are estimates. DXGI reports a budget for this process,
+// not a forecast of the game's allocations, so keep the conservative cap.
+function graphicsFit(p){
+ const match=/^(\d+)x(\d+)$/.exec(p.resolution);
+ if(!match||+match[1]>65535||+match[2]>65535||!+match[1]||!+match[2]||
+    !Number.isFinite(p.total)||p.total<2)return null;
+ const pixels=Number(match[1])*Number(match[2]);
+ const output=pixels<=3686400?Math.round(Math.max(0,pixels-2073600)*50/1612800):
+     50+Math.round((pixels-3686400)*60/4608000);
+ const limit=Math.round(p.total*88);
+ const dxgi=Number.isFinite(p.budget)&&p.budget>0?Math.round(p.budget*100):0;
+ const budget=dxgi>0?Math.min(dxgi,limit):limit;
+ const scale=p.sr==="dlss"?({quality:15,"ultra quality":30,native:45}[p.quality]||0):0;
+ const rate=p.sr!=="off"&&/^[2-6]x$/.test(p.rate)?Number(p.rate[0]):0;
+ const extra=(p.rr?90:0)+(p.nr?80:0)+(p.warp&&(!rate||p.generator==="dlss")?25:0);
+ const estimate=540+output+extra+scale+(rate?45+(rate-2)*15:0);
+ const risk=estimate>=budget?"over":estimate+55>=budget?"tight":"fits";
+ return {estimate,budget,dxgi,limit,risk,scale,rate,extra};
+}
+function fitInputs(){
+ const card=state.adapter,lib=state.components;
+ const sr=$("upscaler").value,rate=$("generation").value;
+ const rtx=card?.upscaler==="dlss"&&sr!=="off";
+ const enabled=(key,component)=>rtx&&lib?.[component]?.ready&&advancedEditor.setting(key)==="on";
+ return {total:card?.gib,budget:audit?.budgetGiB??card?.budgetGiB,
+  sr,rate,resolution:$("resolution").value,quality:$("quality").value,
+  rr:sr==="dlss"&&enabled("ray_reconstruction","rr"),
+  nr:enabled("neural_rendering",card?.dlssMultiplier===6?"nr":"openNR"),
+  generator:activeGenerator($("generator").value,rate),warp:enabled("frame_warp","warp")};
+}
+function adjustedFit(p,patch){
+ const rate=patch.generation||p.rate;
+ const generator=activeGenerator($("generator").value,rate);
+ return graphicsFit({...p,quality:patch.quality||p.quality,rate,generator});
+}
+function fitChanges(p,fit){
+ // One reversible graphics write. Preserve the resolution, the chosen
+ // generator and settings.ini. Never assume that lowering textures saves
+ // a fixed amount or that an inherited multiplier is known.
+ if(!fit||fit.risk!=="over")return {};
+ let best={},lowest=fit.estimate;
+ const rates=[null];
+ if(fit.rate&&originalValues.generation)
+  for(const option of Array.from($("generation").options).reverse())
+   if(!option.disabled&&(option.value==="off"||(/^[2-6]x$/.test(option.value)&&Number(option.value[0])<fit.rate)))rates.push(option.value);
+ // Keep the highest possible multiplier. At equal rates keep the original
+ // image quality whenever it already fits. If nothing fits, show the best
+ // reduction and keep the warning visible.
+ for(const generation of rates){
+  const patch=generation?{generation}:{};
+  const options=fit.scale&&originalValues.quality?[patch,{...patch,quality:"balanced"}]:[patch];
+  for(const option of options){
+   const next=adjustedFit(p,option);
+   if(next.risk!=="over")return option;
+   if(next.estimate<lowest){best=option;lowest=next.estimate;}
+  }
+ }
+ return best;
+}
+function renderMemoryFit(){
+ const box=$("memory-fit"),check=$("fit-check"),action=$("fit-apply"),note=$("fit-note");
+ const p=fitInputs(),fit=graphicsFit(p);
+ box.hidden=check.hidden=true;
+ if(!fit)return;
+ const t=localText,amount=n=>(n/100).toFixed(2);
+ box.hidden=false;box.dataset.risk=fit.risk;
+ box.style.setProperty("--fill",Math.min(100,fit.estimate*100/fit.budget)+"%");
+ const status=fit.risk==="over"?t("超出预算","Over budget"):fit.risk==="tight"?t("余量较小","Tight"):t("有余量","Within budget");
+ $("fit-title").textContent=t("显存预估","VRAM estimate")+" · "+status;
+ $("fit-summary").textContent=amount(fit.estimate)+" / "+amount(fit.budget)+" GiB";
+ const source=fit.dxgi&&fit.dxgi<fit.limit?t("采用核验时的 DXGI 预算","Using the DXGI budget at check time"):t("按专用显存的 88% 估算预算","Budget estimated at 88% of dedicated VRAM");
+ const inherited=p.rate==="default"&&p.sr!=="off"?t("未计入游戏自定插帧","Inherited frame generation excluded"):"";
+ box.title=[source,inherited,t("实际用量见游戏内 F9","Press F9 in game for actual usage")].filter(Boolean).join(" · ");
+ check.hidden=fit.risk==="fits";
+ check.textContent=$("fit-title").textContent+" · "+$("fit-summary").textContent;
+ const patch=fitChanges(p,fit),labels=[];
+ if(patch.quality)labels.push(t("画质调至平衡","Balanced quality"));
+ if(patch.generation)labels.push(patch.generation==="off"?t("关闭插帧","Turn off FG"):t("插帧","FG ")+patch.generation[0]+"×");
+ action.hidden=!labels.length;
+ action.disabled=working||!!graphicsWrite||!!state.busy||checking||!loaded||!generationValid();
+ action.textContent=labels.join(" + ")+" →";
+ const hints=[inherited];
+ if(labels.length){
+  const next=adjustedFit(p,patch);
+  hints.push(t("调整后约 ","After adjustment ≈ ")+amount(next.estimate)+" GiB"+
+   (next.risk==="over"?t("，仍超预算"," (still over budget)"):"")+t("，可从启动台恢复。",". Undo from Home."));
+ }
+ if(fit.risk==="over"&&!labels.length)
+  hints.push(fit.extra?t("可先关闭高开销的高级画面选项。","Try disabling advanced rendering features."):
+   t("可尝试降低输出分辨率或纹理细节。","Try a lower output resolution or texture detail."));
+ note.textContent=hints.filter(Boolean).join(" · ");note.hidden=!note.textContent;
+}
+async function applyMemoryFit(){
+ if($("fit-apply").disabled||$("fit-apply").hidden||graphicsWrite||working||state.busy)return;
+ const p=fitInputs(),patch=fitChanges(p,graphicsFit(p));
+ if(!Object.keys(patch).length)return;
+ if(patch.quality)$("quality").value=patch.quality;
+ if(patch.generation)setRates(patch.generation);
+ if(await persistGraphics())notify(localText("已调整，可从启动台恢复上次画面设置。","Applied. Restore the previous graphics settings on Home."));
 }
 function updateGeneration(){
  const gen=$("generator").value,rate=$("generation").value;

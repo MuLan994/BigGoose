@@ -1,6 +1,7 @@
 "use strict";
 // Translation is limited to UI copy. File names, log text and user input remain verbatim.
 const strings={
+"当前显卡不支持 DLSS。":"DLSS is unavailable on this GPU.",
 "日志筛选":"Log filters","筛选日志行":"Filter log lines","筛选日志行…":"Filter lines…","全部":"All","游戏":"Game","着色器":"Shaders","启动器":"Launcher","问题":"Problems","显示更早的记录":"Load earlier entries","自动滚动":"Auto-scroll","最新 ↓":"Latest ↓","复制":"Copy","清空":"Clear","仅清空当前视图，保留日志文件":"Clear the view only. Keep the log file.","复制诊断信息":"Copy diagnostics","打开日志文件夹":"Open log folder","运行记录":"Log entries","性能详情":"Performance details","复制当前筛选结果":"Copy matching entries",
 "高级画面":"Advanced graphics","设备与启动":"Devices & startup",
 "DLSS 插帧需要第三方扩展":"DLSS FG requires an extension","此显卡可选其他帧生成器":"Select another frame generator","DLSS · 先选择扩展":"DLSS · Select an extension",

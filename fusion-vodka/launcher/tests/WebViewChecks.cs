@@ -88,6 +88,33 @@ internal static class WebViewChecks {
                     if (Launcher.LaunchCommand().EnvironmentVariables["BIGGOOSE_WORLDSMITH"]!="0"
                         || Launcher.LaunchCommand(trainer:true).EnvironmentVariables["BIGGOOSE_WORLDSMITH"]!="1")
                         throw new Exception("Trainer opt-in broken");
+                    var shadow=Launcher.LaunchCommand();
+                    var additions=new System.Collections.Generic.Dictionary<string,object>{{"shadowSync","serial"},{"motionGuard","off"}};
+                    var payload=new System.Collections.Generic.Dictionary<string,object>{{"deviceOptions",additions}};
+                    Launcher.ApplyDeviceOptions(shadow,payload);
+                    if(shadow.EnvironmentVariables["LARP_LIGHTING_SPLIT"]!="0"||shadow.EnvironmentVariables["LARP_P11_SPLIT"]!="0"||
+                       shadow.EnvironmentVariables["LARP_FG_PAUSE_SPEED"]!="0")throw new Exception("Lighting override or motion guard");
+                    additions["shadowSync"]="full"; additions["motionGuard"]="adaptive";
+                    var sync=Launcher.LaunchCommand();
+                    Launcher.ApplyDeviceOptions(sync,payload);
+                    if(sync.EnvironmentVariables["LARP_LIGHTING_3WAY_SYNC"]!="full"||sync.EnvironmentVariables["LARP_FG_PAUSE_SPEED"]!="10")
+                        throw new Exception("Full sync and adaptive interpolation");
+                    var render=Launcher.LaunchCommand();
+                    var switches=new[]{"LARP_PINGPONG_EXCHANGE","LARP_PROMOTE_BINDINGS","LARP_LIGHTING_SPLIT","LARP_P11_SPLIT"};
+                    foreach(string key in switches)render.EnvironmentVariables[key]="1";
+                    additions["reflectionFix"]="safe"; additions["shoreFix"]="safe";
+                    additions["shadowSync"]="serial"; additions["urgentReads"]="on";
+                    Launcher.ApplyDeviceOptions(render,payload);
+                    foreach(string key in switches)if(render.EnvironmentVariables[key]!="0")throw new Exception("Missing "+key);
+                    if(render.EnvironmentVariables["BIGGOOSE_URGENT_READS"]!="1")throw new Exception("Urgent reads");
+                    additions["reflectionFix"]="original"; additions["shoreFix"]="targeted";
+                    additions["shadowSync"]="parallel"; additions["urgentReads"]="off";
+                    Launcher.ApplyDeviceOptions(render,payload);
+                    foreach(string key in switches)if(render.EnvironmentVariables[key]!=null)throw new Exception("Stale "+key);
+                    if(render.EnvironmentVariables["BIGGOOSE_REFLECTIONS"]!="original"||render.EnvironmentVariables["BIGGOOSE_URGENT_READS"]!="0")
+                        throw new Exception("Cannot restore original render path");
+                    additions["motionGuard"]="1000";
+                    try{Launcher.ApplyDeviceOptions(sync,payload);throw new Exception("Unchecked speed");}catch(InvalidDataException){}
                     var prefs=Launcher.LaunchCommand(trainer:true,trainerLanguage:"en",trainerCorner:"3",trainerReset:true).EnvironmentVariables;
                     if(prefs["BIGGOOSE_TRAINER_LANG"]!="en" || prefs["BIGGOOSE_TRAINER_CORNER"]!="3" || prefs["BIGGOOSE_TRAINER_KEYS"]!="reset"
                        || Launcher.LaunchCommand(trainer:false,trainerLanguage:"en").EnvironmentVariables["BIGGOOSE_TRAINER_LANG"]!=null)
@@ -201,6 +228,69 @@ internal static class WebViewChecks {
                       state.busy=busy;advancedEditor.syncMode();
                       return 'Fullscreen, windowed, fast changes, advanced and busy state';");
                     await capture("home");
+                    await check(@"const original=call,prior=state,lang=language,key=preference('dismissed-gpu-run');
+                      const oldDismissed=dismissedGpuRun,stored=localStorage.getItem(key),writes=[];
+                      const fixture={...prior,lastRun:'aaaa111111',lastHadFg:true,config:{...prior.config,gpuFallback:true,
+                        values:{...prior.config.values,'frame.generation':'2x','frame.generator':'fsr','display.upscaler':'fsr','display.mode':'native'}}};
+                      let exports=0;
+                      call=async(op,args)=>{
+                        if(op==='exportLog'){exports++;return false;}
+                        if(op==='save'){writes.push(args.changes);Object.assign(fixture.config.values,args.changes);}
+                        if(op==='save'||op==='state')return {...fixture};
+                        return original(op,args);
+                      };
+                      const panel=$('gpu-recovery'),fg=$('recovery-fg'),dred=$('recovery-dred');
+                      renderDeviceOptions();
+                      const picker=$('device-gpuCrashDiagnostics'),old=picker.value;
+                      try{
+                        dismissedGpuRun='';state={...fixture};fillForm();home();
+                        for(const code of [null,'0x00000000','0xC0000005','0x887A00050']){
+                          fixture.lastExit=code;await refresh();if(!panel.hidden)throw Error('unrelated exit');
+                        }
+                        for(const code of ['0x887A0005','0x887A0006','0x887A0007','0x887A0020']){
+                          fixture.lastExit=code;await refresh();
+                          if(panel.hidden||!panel.innerText.includes(code)||fg.hidden||writes.length)throw Error('missing or automatic recovery '+code);
+                        }
+                        if(!fg.textContent.includes('关闭'))throw Error('Chinese recovery');
+                        setLanguage('en',false);
+                        if(!fg.textContent.includes('Turn off')||panel.scrollWidth>panel.clientWidth)throw Error('English recovery');
+                        await $('recovery-export').onclick();
+                        if(exports!==1||$('export-log').disabled)throw Error('export');
+                        picker.value='on';picker.onchange();if(!dred.hidden)throw Error('full diagnostic downgrade');
+                        picker.value='off';picker.onchange();dred.click();
+                        if(!dred.hidden||readDeviceOptions().gpuCrashDiagnostics!=='hw'||writes.length)throw Error('basic diagnostics');
+                        await fg.onclick();
+                        if(writes.length!==1||Object.keys(writes[0]).join()!=='frame.generation'||value('frame.generation')!=='off'||!fg.hidden)
+                          throw Error('changed unrelated settings');
+                        $('recovery-dismiss').click();home();
+                        if(!panel.hidden||localStorage.getItem(key)!==fixture.lastRun)throw Error('dismissal not saved');
+                        fixture.lastRun='bbbb222222';fixture.lastHadFg=false;await refresh();
+                        if(panel.hidden||!fg.hidden)throw Error('repeat failure or FG already off');
+                        state.busy=true;home();if(!panel.hidden)throw Error('recovery shown while running');
+                        return 'GPU exits, opt-in recovery, diagnostics, export and per-run dismissal';
+                      }finally{
+                        call=original;state=prior;dismissedGpuRun=oldDismissed;
+                        if(stored===null)localStorage.removeItem(key);else localStorage.setItem(key,stored);
+                        const restore=$('device-gpuCrashDiagnostics');restore.value=old;restore.onchange();
+                        fillForm();setLanguage(lang,false);home();
+                      }");
+                    await check(@"const original=state.adapter;
+                      const before=Object.fromEntries(Object.keys(fields).map(id=>[id,$(id).value]));
+                      if(!original)return 'No adapter';
+                      $('resolution').value='3840x2160';$('generator').value='fsr';setRates('2x');
+                      $('upscaler').value='fsr';$('quality').value='balanced';
+                      if(!await persistGraphics())throw Error('could not set VRAM fixture');
+                      state.adapter={...original,gib:8,budgetGiB:6.8};home();
+                      if($('fit-apply').hidden||$('fit-apply').disabled||$('memory-fit').dataset.risk!=='over')throw Error('budget not visible');
+                      await applyMemoryFit();
+                      if(value('frame.generation')!=='off'||value('display.resolution')!=='3840x2160')throw Error('VRAM reduction');
+                      await restoreGraphics();
+                      if(value('frame.generation')!=='2x'||value('display.resolution')!=='3840x2160')throw Error('VRAM undo');
+                      state.adapter=original;
+                      for(const [id,v] of Object.entries(before))if(id!=='generation')$(id).value=v;
+                      setRates(before.generation,true);
+                      if(!await persistGraphics())throw Error('VRAM fixture restore');
+                      show('home');return 'reversible VRAM recommendation';");
                     await check(@"window.snapshot75=Object.fromEntries(Object.keys(fields).map(id=>[id,$(id).value]));
                       if($('resolution').options.length!==11||$('upscaler').options.length!==4)throw Error('preset count');
                       for(const [m,s] of [['quality','1280 × 720'],['balanced','1120 × 624'],['performance','960 × 544'],['ultra performance','640 × 368'],['ultra quality','1472 × 832']]){
@@ -243,7 +333,7 @@ internal static class WebViewChecks {
                        if(value('display.upscaler')!==window.snapshot75.upscaler)throw Error('restore');
                        show('display');await loadAdvanced();
                        if(!$('adv-status')||document.querySelectorAll('#advanced details').length!==9)throw Error('advanced missing '+$('adv-status')?.textContent);
-                       if($('device-options').querySelectorAll('select').length!==14)throw Error('missing launch preferences');
+                       if($('device-options').querySelectorAll('select').length!==19||!$('device-shadowSync')||!$('device-motionGuard')||!$('device-urgentReads'))throw Error('missing launch preferences');
                        const search=$('adv-search');search.value='frame_warp';search.oninput();
                        if(!$('adv-frame_warp')||!$('adv-frame_warp_reach'))throw Error('advanced search');
                        search.value='';search.oninput();
@@ -265,6 +355,28 @@ internal static class WebViewChecks {
                     await capture("advanced");
                     await check(@"$('adv-group-render').querySelector('summary').click();$('device-options').querySelector('details').open=true;$('device-options').scrollIntoView({block:'start'});return 'host';");
                     await capture("devices");
+                    await check(@"const checkOptions=extra=>call('check',{input:'auto',...extra});
+                       const ok=await checkOptions({workers:'8',fsr:'3.1',prefetch:'lazy'});
+                       if(!ok.runtimeOk)throw Error(ok.runtime);
+                       for(const invalid of [{workers:'98'},{prefetch:'invalid'},{fsr:'5.9'}]){
+                         if((await checkOptions(invalid)).runtimeOk)throw Error('unchecked '+JSON.stringify(invalid));
+                       }
+                       return 'preflight uses the selected recording, FSR and pipeline options';");
+                    await check(@"const change=(name,v)=>{const s=$('device-'+name);s.value=v;s.onchange();};
+                       const inspect=()=>call('check',{input:'auto'});
+                       const before=await inspect();
+                       if(!before.runtimeOk||!before.reflectionSafe)throw Error('missing default reflection fix '+before.runtime);
+                       change('reflectionFix','original');change('shoreFix','targeted');change('shadowSync','parallel');
+                       $('apply-lighting-fix').click();
+                       const enabled=await inspect();
+                       if(!enabled.runtimeOk||!enabled.reflectionSafe||!enabled.shoreSafe||!enabled.serialLighting)
+                         throw Error('incomplete bundle '+JSON.stringify(enabled));
+                       $('undo-lighting-fix').click();
+                       const restored=await inspect();
+                       if(!restored.runtimeOk||restored.reflectionSafe||restored.shoreSafe||restored.serialLighting)
+                         throw Error('restore failed');
+                       for(const name of ['reflectionFix','shoreFix','shadowSync'])change(name,'');
+                       return 'render defaults, bundle and original cache keys';");
                     await check(@"show('home');return page;");
 
                     await check(@"for(const lang of ['zh-CN','en']){

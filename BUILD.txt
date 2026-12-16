@@ -1,5 +1,5 @@
-BigGoose 2.0 — runtime source
-2026-12-15
+BigGoose 2.1 — runtime source
+2026-12-16
 
 This archive contains the sources used for the bundled vodka.exe and replacement
 shaders. BigGoose integrates the Fusion configuration layer and worldsmith by
@@ -7,6 +7,50 @@ worldsmithh (art by Cavs). Changes include the in-game interface, rendering opti
 pipeline scheduling, cache reuse and activation through the desktop launcher.
 The upstream baseline is skuza-oss/vodka, version 0.7.5,
 revision 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf.
+BigGoose 2.1 (Biggoose-2.1-vodka-0.7.5) includes the bg1 through bg5
+changes described below. It includes selected changes from
+skuza-oss/vodka v0.7.6 (0f331e0875b1fec4acfb663a098a4d4bd7bc0fdc).
+They cover sun tiles, lighting phase synchronization, recovery from Windows
+read error 1450 and reclaiming idle DLSS SR resources under memory pressure.
+Build bg2 also accounts for recent GPU allocations in texture heap growth
+and pool sizing, adapts the pipeline worker priority inheritance from v0.7.6,
+and adds a speed guard for AMD FSR interpolation based on VGLALALA/vodka-rdna
+v1.4.1-pre.3.
+Build bg3 includes tiled water transmission by Elijah-J from
+https://github.com/skuza-oss/vodka/pull/2585 at revision
+c4d06405dddd170a7962757ca981871174232b46. The original full-grid DXIL
+remains identical. The new tiled entry is 6f225b641c5b0708.compute.dxil.
+BigGoose disables ping-pong exchange by default in the Fusion profile
+based on https://github.com/skuza-oss/vodka/pull/2835. Users can restore
+the original path. The cache format is unchanged. Translator settings
+can require new compilation. Urgent texture reads are opt-in.
+Build bg4 adapts the temporary table-writer priority boost from Vodka 0.7.6.
+It orders ready lighting tasks by dependency and strengthens the optional
+full synchronization mode for four-way lighting. XeSS invalidates history
+after a gap and forwards the executed reset to interpolation. The AMD FSR
+interpolation guard now covers rapid turns and primes after a camera cut.
+Pipeline replay and save indexing reuse identical validated graphics state
+within one pass. This leaves key builders, shaders and disk formats intact.
+Build bg5 adapts native Windows driver cache scoping from the vendored
+LARP PR #376 implementation. Driver binaries are now partitioned by GPU,
+driver and PIX mode. Legacy unscoped blobs stay on disk and are skipped.
+This can require a one-time rebuild. Unidentified devices use a bounded
+memory cache. After 30 seconds without startup progress the engine samples
+active driver calls without waiting on a worker. The history index rotates
+its temporary description cache within the 16 MiB limit.
+AMD FSR interpolation checks input sizes and defers initial context creation.
+GPU failure reports include bounded DRED observations when available.
+The root read fix and D3D12 regression test adapt the ordinary CBV/SRV
+portion of faisalkindi's https://github.com/skuza-oss/vodka/pull/2843,
+revision 2379fdd0160d19a05e525db0b2f02167098db412. Unset root reads
+bind the existing zero buffer. Failed uploads stop the affected command.
+Run the optional D3D12 readback test from fusion-vodka/upstream with
+cargo test --locked -p larp-gpu --lib missing_root_cbv_reads_zero_between_two_live_bindings -- --ignored --nocapture
+The clean distribution omits obsolete replacements listed by the runtime.
+To compare save indexing on your own history, point BIGGOOSE_HISTORY_SAMPLE
+at created-pipelines.bin, change to fusion-vodka/upstream, and run
+cargo test --locked --release -p larp-gpu --lib compare_local_history_index -- --ignored --nocapture
+This optional read-only test measures in-memory record indexing only.
 See fusion-vodka/upstream/LICENSE and individual component notices.
 The example account name in the redaction unit tests has been anonymized.
 This does not change any code compiled into the release binary.

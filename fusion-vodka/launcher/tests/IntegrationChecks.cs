@@ -35,9 +35,41 @@ internal static class IntegrationChecks {
         File.WriteAllText(layout,"<!DOCTYPE x SYSTEM 'file:///outside'><Package/>");
         try { GameFiles.Inspect(dir);throw new Exception("DTD accepted"); } catch(XmlException) {}
         var amd=new Adapter("AMD Radeon RX 6700 XT",0x1002,12UL<<30);
-        Check(amd.upscaler=="fsr" && amd.dlssMultiplier==0 && amd.gib==12,"Radeon preset");
+        const string pci=@"PCI\VEN_1002&DEV_73DF";
+        Check(Adapter.DriverMatch(pci,@"pci\ven_1002&dev_73df&subsys_1234","32.1.2.3")=="32.1.2.3","matching driver");
+        Check(Adapter.DriverMatch(pci,pci+"F","32.1.2.3")==null&&Adapter.DriverMatch(pci,pci,"32.1.2.3\nPrivate")==null&&
+            Adapter.DriverMatch(pci,@"PCI\VEN_10DE&DEV_73DF","32.1.2.3")==null,"driver identification and privacy");
+        var detected=Adapter.Probe();
+        if(detected!=null){
+            double fresh=detected.RefreshBudget();
+            Check(fresh>=0&&detected.budgetGiB>=0,"DXGI budget probe");
+            Console.WriteLine("DXGI local budget (GiB) "+fresh+", Windows driver "+(detected.DriverAtExport()??"unavailable"));
+        }
+        Check(amd.amd && amd.dlssUnavailable && amd.upscaler=="fsr" && amd.dlssMultiplier==0 && amd.gib==12,"Radeon preset");
+        var arc=new Adapter("Intel Arc A770",0x8086,16UL<<30);
+        Check(!arc.amd && arc.dlssUnavailable && arc.xessMultiplier==4,"Arc uses its own preset");
+        Check(!new Adapter("AMD Radeon",0x8086,1).amd && new Adapter("GPU",0x1002,1).amd,"DXGI vendor controls Radeon policy");
         var ampere=new Adapter("NVIDIA GeForce RTX 3060 Ti",0x10de,8UL<<30);
-        Check(ampere.dlssMultiplier==0 && ampere.mfgCompatible && ampere.int8Compatible,"Ampere extensions");
+        Check(!ampere.dlssUnavailable && ampere.dlssMultiplier==0 && ampere.mfgCompatible && ampere.int8Compatible,"Ampere extensions");
+        var turing=new Adapter("NVIDIA GeForce RTX 2060",0x10de,6UL<<30);
+        Check(!turing.dlssUnavailable && turing.int8Compatible && turing.mfgCompatible,"Turing supports DLSS SR");
+        var old=new System.Collections.Generic.Dictionary<string,string>{
+            {"display.upscaler","dlss"},{"display.mode","native"},{"frame.generator","dlss"},{"frame.generation","4x"}
+        };
+        foreach(var gpu in new[]{amd,arc,new Adapter("NVIDIA GeForce GTX 1660",0x10de,6UL<<30)}){
+            var effective=new System.Collections.Generic.Dictionary<string,string>(old);
+            var child=new System.Collections.Specialized.StringDictionary();
+            child["LARP_XESS_FG"]="3";
+            Check(gpu.ResolveGraphics(effective,child),"recognize incompatible portable profile");
+            Check(effective["display.upscaler"]=="fsr" && effective["display.mode"]=="quality" &&
+                  effective["frame.generation"]=="off" && effective["frame.generator"]=="default","show effective profile");
+            Check(child["LARP_UPSCALER"]=="fsr" && child["LARP_UPSCALER_SCALE"].StartsWith("0.666") &&
+                  child["LARP_FRAME_GENERATION"]=="off" && child["LARP_XESS_FG"]==null,"override only this process");
+            Check(!gpu.ResolveGraphics(effective),"idempotent fallback");
+        }
+        Check(!ampere.ResolveGraphics(old)&&!turing.ResolveGraphics(old)&&old["frame.generator"]=="dlss","preserve RTX choices");
+        old["frame.generator"]="mvfg";
+        Check(amd.ResolveGraphics(old)&&old["frame.generator"]=="mvfg"&&old["frame.generation"]=="4x","keep valid manual generator");
         Check(!amd.mfgCompatible && !amd.int8Compatible,"no NVIDIA extensions on Radeon");
         Check(new Adapter("NVIDIA GeForce RTX 4070",0x10de,12UL<<30).dlssMultiplier==2,"Ada preset");
         Check(new Adapter("NVIDIA GeForce RTX 5080",0x10de,16UL<<30).dlssMultiplier==6,"Blackwell preset");
