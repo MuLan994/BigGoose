@@ -65,8 +65,17 @@ fn append_to_log(text: &str) {
         .map_or(0, |d| d.as_secs());
     let opened = std::fs::OpenOptions::new().create(true).append(true).open(file);
     if let Ok(mut f) = opened {
-        let _ = write!(f, "unix time {now}, process {}\n{text}\n", std::process::id());
+        let _ = write_record(&mut f, now, std::process::id(), text);
     }
+}
+
+// Multiple render threads can discover a lost device at the same time.
+// Formatting directly into the append handle issues separate writes for
+// the timestamp, PID and body. Keep them in one buffer without taking a
+// process lock from an exception handler.
+fn write_record(out: &mut impl Write, now: u64, pid: u32, text: &str) -> std::io::Result<()> {
+    let record = format!("unix time {now}, process {pid}\n{text}\n");
+    out.write_all(record.as_bytes())
 }
 
 /// The title's last debug messages, kept for crash reports.
@@ -1040,6 +1049,22 @@ mod report_tests {
         assert_eq!(leaf_frames(base, base + 1, base + 16), [0x1000]);
         assert_eq!(leaf_frames(usize::MAX - 3, 0, usize::MAX), [0x1000]);
         assert_eq!(leaf_frames(base + 1, base, base + 9), [0x1000, 0x20]);
+    }
+
+    #[test]
+    fn concurrent_fault_record_is_offered_in_one_write() {
+        #[derive(Default)]
+        struct Recorder(Vec<Vec<u8>>);
+        impl std::io::Write for Recorder {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.push(bytes.to_vec());
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> { Ok(()) }
+        }
+        let mut writer = Recorder::default();
+        super::write_record(&mut writer, 123, 42, "larp: host GPU failure: 设备挂起\n  next").unwrap();
+        assert_eq!(writer.0, vec!["unix time 123, process 42\nlarp: host GPU failure: 设备挂起\n  next\n".as_bytes()]);
     }
 
     #[test]

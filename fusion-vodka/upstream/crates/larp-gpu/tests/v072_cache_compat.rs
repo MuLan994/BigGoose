@@ -180,9 +180,12 @@ fn pipeline_keys() {
         [section(SAMPLERS, "type Words =", "\n#[cfg(test)]")],
         "f99588b336a0e6b8f8b66db2048ef456994e962af844fb600fd60c07dd059fa1",
     );
-    // Identical keys still miss if the host bucket or payload format moves.
+    // The only intentional change to this pin in bg5 is the directory
+    // selection for native Windows (LARP #376). Its adapter/driver/PIX
+    // isolation and memory fallback are tested by pipeline::blobs. The
+    // vkd3d header reader and blob payload are byte-identical to bg4.
     pin(
-        "pipeline blob directory and payload",
+        "scoped pipeline blob directory and payload",
         [
             section(
                 BLOBS,
@@ -191,7 +194,7 @@ fn pipeline_keys() {
             ),
             section(BLOBS, "const TAG:", "fn hex_pair("),
         ],
-        "5fd62137430a8b0d9804e5d61106493350da9db0e39b9e329d18a59fd6d8c074",
+        "07bae55ec3b5f4a0b474e7799ddd077fe89a9dc66003d0ea51ddb1810da2f35a",
     );
 }
 
@@ -220,8 +223,8 @@ fn replacement_inputs() {
             section(build, "fn compile(", "fn stage_replacements(").to_owned(),
             section(build, "fn replacements()", "compile_pending(jobs,").to_owned(),
         ]),
-        // v0.7.2 + the BigGoose 559d9f0184e15fe3 checkerboard fix.
-        "5b648e7294423207137adb28675c7c12bede4c581c281a89b6fd0316ea60d860",
+        // v0.7.2 + BigGoose checkerboard resolver + shared and tiled water.
+        "d2c9c569d9c3339e00797c5672ff8e7041be03ab06b7f2c2b928e795059d008e",
     );
 }
 
@@ -284,8 +287,8 @@ fn shipped_replacements() {
         })
         .collect();
     assert_eq!(expected.len(), 182);
-    // BigGoose changes only the checkerboard resolver. Keep the upstream
-    // snapshot intact and check both the old identity and the shipped DXIL.
+    // Keep the upstream snapshot intact. Check the resolver override and
+    // the sole new DXIL for tiled water transmission (Vodka PR #2585).
     assert_eq!(
         expected.insert(
             "559d9f0184e15fe3.compute.dxil",
@@ -293,6 +296,14 @@ fn shipped_replacements() {
         ),
         Some("75031b21f5d03fb243218d467af4f40dd5c0825dd76ce45a764391e08fdaa180"),
     );
+    assert_eq!(
+        expected.insert(
+            "6f225b641c5b0708.compute.dxil",
+            "d13c5620d3c2fcf21b903e8f0fff7253c2f7dfd8bf0160bf2c9c369579517bc7",
+        ),
+        None,
+    );
+    assert_eq!(expected.len(), 183);
     let mut names = Vec::new();
     for path in files(&dir) {
         let name = path

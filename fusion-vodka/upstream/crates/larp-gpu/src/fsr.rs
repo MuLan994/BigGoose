@@ -378,12 +378,86 @@ fn once_failed(what: &str, result: u32) {
     }
 }
 
+/// Test the active rectangle, not the whole allocation. Padded textures and
+/// smaller dynamic render sizes are valid, but both axes must be covered.
+pub(crate) fn covers([w, h]: [u32; 2], [x, y]: [u32; 2]) -> bool {
+    x != 0 && y != 0 && w >= x && h >= y
+}
+
+/// FFX_UPSCALE_ENABLE_DISPLAY_RESOLUTION_MOTION_VECTORS and its frame
+/// generation counterpart change only the extent of the motion input.
+pub(crate) fn guides_fit(
+    render: [u32; 2],
+    output: [u32; 2],
+    display_motion: bool,
+    [depth, vectors]: [[u32; 2]; 2],
+) -> bool {
+    covers(depth, render) && covers(vectors, if display_motion { output } else { render })
+}
+
+fn upscale_fits(
+    render: [u32; 2],
+    output: [u32; 2],
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
+    display_motion: bool,
+    [color, depth, vectors, target]: [[u32; 2]; 4],
+) -> bool {
+    covers(max_render, render)
+        && covers(max_upscale, output)
+        && covers(color, render)
+        && covers(target, output)
+        && guides_fit(render, output, display_motion, [depth, vectors])
+}
+
+/// ffxDispatchDescUpscale::upscaleSize may be omitted by the title. Apply
+/// the SDK default for the bounds check and for the subsequent motion copy.
+fn output_extent(requested: [u32; 2], max_upscale: [u32; 2]) -> [u32; 2] {
+    if requested == [0, 0] { max_upscale } else { requested }
+}
+
+#[test]
+fn amd_fsr_upscale_validates_active_extents_before_sdk_dispatch() {
+    let render = [1280, 720];
+    let output = [2560, 1440];
+    let padded = [2560, 1472];
+    let target = output_extent([0, 0], output);
+    assert_eq!(target, output);
+    assert_eq!(output_extent(render, output), render);
+    let valid = |sizes| upscale_fits(render, target, render, output, true, sizes);
+    let resources = [render, render, padded, padded];
+    assert!(valid(resources));
+    for i in 0..4 {
+        for axis in 0..2 {
+            let mut clipped = resources;
+            clipped[i][axis] = if i < 2 { render[axis] - 1 } else { output[axis] - 1 };
+            assert!(!valid(clipped));
+        }
+    }
+    let low_mv = [render, render, render, output];
+    assert!(!valid(low_mv));
+    assert!(upscale_fits(render, target, output, output, false, low_mv));
+    assert!(!upscale_fits(render, target, [1279, 720], output, false, low_mv));
+    assert!(!upscale_fits(render, target, render, [2560, 1439], false, low_mv));
+    for empty in [[0, 720], [1280, 0]] {
+        assert!(!upscale_fits(empty, target, render, output, false, resources));
+        assert!(!upscale_fits(render, output_extent(empty, output), render, output, false, resources));
+    }
+}
+
 /// `ffxDispatch` on an FSR context: the title's description recorded by the
 /// runtime into the title's host list where the dispatch stands, with the
 /// host list and host resources in place of the title's (each described as
 /// the host texture is, the runtime's views being made of it), and the
 /// layer's sharpening ([`crate::sharpen`]; the title asks none).
-pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_list: This) -> u32 {
+pub(crate) fn dispatch(
+    ctx: &Context,
+    ctx_flags: u32,
+    max_render: [u32; 2],
+    max_upscale: [u32; 2],
+    desc: *const u8,
+    title_list: This,
+) -> u32 {
     let _zone = larp_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
     let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
@@ -415,11 +489,38 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
         // the runtime's use; else moved for the dispatch (module comment).
         let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
         let mut result = None;
+        let mut upscale = title.upscale;
         if REQUIRED.into_iter().chain([OUTPUT]).all(|i| host[i].is_some()) {
             let mut moved = [false; 7];
             let mut d = title;
             d.header.next = std::ptr::null_mut();
             d.command_list = list.list.as_raw();
+            for (i, resource) in d.resources.iter_mut().enumerate() {
+                *resource = match host[i] {
+                    Some(h) => ffx::resource(h, resource.state),
+                    None => ffx::Resource::NONE,
+                };
+            }
+            // Validate the resolved host copies before recording transitions or
+            // asking the AMD runtime to use a stale target across a size change.
+            if crate::host::host().is_some_and(|h| h.is_amd()) {
+                upscale = output_extent(title.upscale, max_upscale);
+                let sizes = [0, 1, 2, OUTPUT].map(|i| {
+                    let desc = d.resources[i].description;
+                    [desc.width, desc.height]
+                });
+                if !upscale_fits(title.render, upscale, max_render, max_upscale, ctx_flags & DISPLAY_RESOLUTION_MV != 0, sizes) {
+                    static SAID: std::sync::Once = std::sync::Once::new();
+                    SAID.call_once(|| tracing::warn!(
+                        render = ?title.render, ?upscale, ?max_render, ?max_upscale, ?sizes,
+                        "AMD FSR: skipping incompatible color, depth, motion or output dimensions (said once; counted)"
+                    ));
+                    runtime.missed();
+                    SKIPPED.fetch_add(1, Relaxed);
+                    crate::dlssfg::missed_upscale(Some(title_list));
+                    return;
+                }
+            }
             for (i, resource) in d.resources.iter_mut().enumerate() {
                 let original = title.resources[i].state;
                 moved[i] = host[i].is_some() && original & needs(i) == 0 && crate::resource::host_side(named[i]).is_some();
@@ -427,12 +528,8 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                     crate::barriers::title_transition(
                         list, named[i] as usize, u32::MAX, ffx::legacy_state(original), ffx::legacy_state(needs(i)),
                     );
+                    resource.state = needs(i);
                 }
-                let stated = if moved[i] { needs(i) } else { original };
-                *resource = match host[i] {
-                    Some(h) => ffx::resource(h, stated),
-                    None => ffx::Resource::NONE,
-                };
             }
             let sharpness = crate::sharpen::strength();
             d.sharpen = u8::from(sharpness > 0.0);
@@ -488,7 +585,7 @@ pub(crate) fn dispatch(ctx: &Context, ctx_flags: u32, desc: *const u8, title_lis
                 depth: named[1],
                 vectors: named[2],
                 render: title.render,
-                upscale: title.upscale,
+                upscale,
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
                 reset,

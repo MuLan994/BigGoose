@@ -331,6 +331,14 @@ pub fn status() -> String {
     if generator == Generator::Dlss {
         return dlss_status(asked, most, active.then(|| SL_PRESENTS.load(Relaxed)));
     }
+    if active && generator == Generator::Fsr && FSR_PAUSED.load(Relaxed) {
+        return if crate::overlay::locale::chinese() {
+            "高速移动中，FSR 帧生成暂时停用，减速后自动恢复。"
+        } else {
+            "FSR interpolation paused during fast motion. It resumes at lower speeds."
+        }
+        .to_owned();
+    }
     let mut said = if active && generator == Generator::Mvfg {
         format!("MVFG generates {count} to each frame ({}x).", count + 1)
     } else if active {
@@ -525,6 +533,22 @@ struct InputCopies {
     made_for: [D3D12_RESOURCE_DESC; 2],
 }
 
+/// Generation uses the presented picture, not necessarily the most recent
+/// upscale target or the window. Check the active vector area too: a large
+/// pooled texture does not make stale pixels outside that area valid.
+fn fsr_guides_fit(
+    picture: [u32; 2],
+    render: [u32; 2],
+    vectors_size: [u32; 2],
+    vectors_at_output: bool,
+    guides: &[D3D12_RESOURCE_DESC; 2],
+) -> bool {
+    let sizes = guides.each_ref().map(|d| [u32::try_from(d.Width).unwrap_or(u32::MAX), d.Height]);
+    crate::fsr::covers(picture, render)
+        && (!vectors_at_output || crate::fsr::covers(vectors_size, picture))
+        && crate::fsr::guides_fit(render, picture, vectors_at_output, sizes)
+}
+
 /// A frame's inputs, from its dispatch to its present.
 struct Inputs {
     copies: Arc<InputCopies>,
@@ -610,6 +634,9 @@ static FAILED: [AtomicU64; 3] = [const { AtomicU64::new(0) }; 3];
 static NO_INPUTS: AtomicU64 = AtomicU64::new(0);
 static NO_CAMERA: AtomicU64 = AtomicU64::new(0);
 static STEPPED_ASIDE: AtomicU64 = AtomicU64::new(0);
+static FAST_FRAMES: AtomicU64 = AtomicU64::new(0);
+// Status only. Keep the configured count live so we continue to capture the camera.
+static FSR_PAUSED: AtomicBool = AtomicBool::new(false);
 static RESETS: AtomicU64 = AtomicU64::new(0);
 static LATE: AtomicU64 = AtomicU64::new(0);
 static DROPPED: AtomicU64 = AtomicU64::new(0);
@@ -1193,6 +1220,295 @@ enum Shown {
     Kept,
 }
 
+/// Validated world-space camera. The forward vector is continuous through yaw wrap
+/// and looking straight up, unlike a difference of Euler angles.
+#[derive(Clone, Copy)]
+struct FsrCamera {
+    position: [f32; 3],
+    forward: [f32; 3],
+    fov: f32,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum MotionStep {
+    Interpolate,
+    /// Feed FSR a reset frame to prime its history, but display only the real picture.
+    Prime,
+    /// Keep the feature alive without submitting a generation.
+    Pause,
+}
+
+/// RX 9070 XT startup reports (vodka #2977, #2775) place a device hang
+/// directly after first-world-frame context creation. Defer that allocation
+/// for one matching pair of usable frames. This does not establish the cause
+/// of a hang, and the budget must not block dynamic resolutions indefinitely.
+#[derive(Default)]
+struct FsrStartup {
+    previous: Option<Made>,
+    deferred: u8,
+}
+
+impl FsrStartup {
+    fn ready(&mut self, wanted: Made, cut: bool, step: Duration) -> bool {
+        if self.deferred >= 3
+            || (!cut && step <= Duration::from_millis(500) && self.previous == Some(wanted))
+        {
+            return true;
+        }
+        self.previous = Some(wanted);
+        self.deferred += 1;
+        false
+    }
+}
+
+/// Translation follows vodka-rdna v1.4.1-pre.3's policy for vehicle shadow trails.
+/// In-place turns have a separate, shorter hold to avoid losing a second of
+/// interpolation after a brief mouse flick.
+struct FsrMotion {
+    threshold: f32,
+    previous: Option<(FsrCamera, Instant)>,
+    turn_start: Option<([f32; 3], Instant)>,
+    last_turn: Option<Instant>,
+    speed: f32,
+    driving: bool,
+    slow_frames: u8,
+}
+
+impl FsrMotion {
+    fn new(generator: Generator, amd: bool, setting: &str) -> Option<Self> {
+        if !amd || generator != Generator::Fsr {
+            return None;
+        }
+        let threshold = match setting.trim().to_ascii_lowercase().as_str() {
+            "" | "default" | "on" => 10.0,
+            "off" | "false" | "no" => return None,
+            value => value.parse::<f32>().ok()?,
+        };
+        if !threshold.is_finite() || threshold <= 0.0 {
+            return None;
+        }
+        Some(Self {
+            threshold,
+            previous: None,
+            turn_start: None,
+            last_turn: None,
+            speed: 0.0,
+            driving: false,
+            slow_frames: 0,
+        })
+    }
+
+    fn clear(&mut self) {
+        self.previous = None;
+        self.turn_start = None;
+        self.last_turn = None;
+        self.speed = 0.0;
+        self.driving = false;
+        self.slow_frames = 0;
+    }
+
+    fn paused(&self) -> bool {
+        self.driving || self.last_turn.is_some()
+    }
+
+    fn observe(&mut self, camera: FsrCamera, now: Instant, cut: bool) -> MotionStep {
+        let Some((last, then)) = self.previous.replace((camera, now)) else {
+            return MotionStep::Prime;
+        };
+        let paused = self.paused();
+        let elapsed = now.saturating_duration_since(then);
+        let distance = |a: [f32; 3], b: [f32; 3]| {
+            (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>().sqrt()
+        };
+        let moved = distance(camera.position, last.position);
+        let turn = distance(camera.forward, last.forward);
+        // A unit-vector chord of 0.60 is about 35 degrees. As in framewarp's
+        // predictor, a very large single turn or lens change breaks history.
+        if cut || elapsed > Duration::from_millis(500) || moved > 30.0
+            || turn > 0.60 || (camera.fov - last.fov).abs() > 0.12
+        {
+            self.clear();
+            self.previous = Some((camera, now));
+            return MotionStep::Prime;
+        }
+        if !elapsed.is_zero() {
+            let dt = elapsed.as_secs_f32().max(0.001);
+            let sample = moved / dt;
+            self.speed += (sample - self.speed) * 0.25;
+            if self.speed > self.threshold {
+                self.driving = true;
+            }
+            if self.driving && self.speed < self.threshold * 0.7 {
+                self.slow_frames += 1;
+                if self.slow_frames == 30 {
+                    self.driving = false;
+                    self.slow_frames = 0;
+                }
+            } else {
+                self.slow_frames = 0;
+            }
+
+            // Unit-vector travel per second approximates radians/s for short
+            // steps. Require two fast samples with net rotation so a timing
+            // spike or a one-frame camera wobble cannot start a pause.
+            const FAST: f32 = 4.0;
+            let fast = turn > FAST * dt;
+            let sustained = fast && self.turn_start.is_some_and(|(axis, start)| {
+                distance(camera.forward, axis) > FAST * now.saturating_duration_since(start).as_secs_f32()
+            });
+            self.turn_start = fast.then_some((last.forward, then));
+            if sustained || (self.last_turn.is_some() && turn > 2.5 * dt) {
+                self.last_turn = Some(now);
+            } else if self.last_turn.is_some_and(|t| now.saturating_duration_since(t) >= Duration::from_millis(120)) {
+                self.last_turn = None;
+            }
+        }
+        if self.paused() {
+            MotionStep::Pause
+        } else if paused {
+            MotionStep::Prime
+        } else {
+            MotionStep::Interpolate
+        }
+    }
+}
+
+#[cfg(test)]
+mod motion_tests {
+    use super::{Duration, FsrCamera, FsrMotion, Generator, Instant, MotionStep};
+
+    fn camera(yaw: f32) -> FsrCamera {
+        FsrCamera { position: [0.0; 3], forward: [yaw.sin(), yaw.cos(), 0.0], fov: 1.0 }
+    }
+
+    fn drive(motion: &mut FsrMotion, position: [f32; 3], now: Instant) -> bool {
+        motion.observe(FsrCamera { position, ..camera(0.0) }, now, false) == MotionStep::Pause
+    }
+
+    #[test]
+    fn fsr_motion_only_applies_to_amd_fsr_and_can_be_disabled() {
+        for generator in [Generator::Dlss, Generator::Mvfg] {
+            assert!(FsrMotion::new(generator, true, "10").is_none());
+        }
+        assert!(FsrMotion::new(Generator::Fsr, false, "10").is_none());
+        for setting in ["0", " OFF ", "false", "-1", "NaN", "inf", "invalid"] {
+            assert!(FsrMotion::new(Generator::Fsr, true, setting).is_none());
+        }
+        assert_eq!(FsrMotion::new(Generator::Fsr, true, "").unwrap().threshold, 10.0);
+        assert_eq!(FsrMotion::new(Generator::Fsr, true, "15").unwrap().threshold, 15.0);
+    }
+
+    #[test]
+    fn fsr_motion_uses_speed_independent_of_frame_rate() {
+        for fps in [24, 30, 60, 120, 144] {
+            let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+            let step = Duration::from_secs_f32(1.0 / fps as f32);
+            let start = Instant::now();
+            for i in 0..=fps {
+                let y = 6.0 * (step * i).as_secs_f32();
+                assert!(!drive(&mut motion, [0.0, y, 0.0], start + step * i));
+            }
+            for i in 1..=fps {
+                let y = 6.0 + 20.0 * (step * i).as_secs_f32();
+                drive(&mut motion, [0.0, y, 0.0], start + step * (fps + i));
+            }
+            assert!(motion.paused());
+        }
+    }
+
+    #[test]
+    fn fsr_motion_needs_thirty_consecutive_slow_frames() {
+        let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+        let (mut x, mut t) = (0.0, Instant::now());
+        let mut advance = |meters: f32| {
+            t += Duration::from_millis(100);
+            x += meters;
+            drive(&mut motion, [x, 0.0, 0.0], t)
+        };
+        assert!(!advance(0.0));
+        assert!(advance(5.0)); // smoothed 12.5 m/s
+        for _ in 0..30 {
+            assert!(advance(0.9)); // just below the pause threshold
+        }
+        assert!(advance(0.0)); // smoothed < 7 m/s
+        assert!(advance(3.0)); // interrupt the slow streak
+        assert!(advance(0.0)); // 9.42 m/s
+        assert!(advance(0.0)); // 7.07 m/s
+        for _ in 0..29 {
+            assert!(advance(0.0));
+        }
+        assert!(!advance(0.0));
+    }
+
+    #[test]
+    fn fsr_motion_forgets_a_pause_after_a_cut_jump_or_stall() {
+        for (cut, x, elapsed_ms) in [(true, 8.0, 16), (false, 500.0, 16), (false, 20.0, 501)] {
+            let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+            let t = Instant::now();
+            assert!(!drive(&mut motion, [0.0; 3], t));
+            let t = t + Duration::from_millis(16);
+            assert!(drive(&mut motion, [2.0, 0.0, 0.0], t));
+            let sample = FsrCamera { position: [x, 0.0, 0.0], ..camera(0.0) };
+            let next = t + Duration::from_millis(elapsed_ms);
+            assert_eq!(motion.observe(sample, next, cut), MotionStep::Prime);
+            assert_eq!(motion.speed, 0.0);
+            assert_eq!(motion.observe(sample, next + Duration::from_millis(16), false), MotionStep::Interpolate);
+        }
+    }
+
+    #[test]
+    fn fsr_motion_in_place_turn_needs_two_samples_and_a_quiet_interval() {
+        use MotionStep::*;
+        for fps in [24, 30, 60, 120, 144] {
+            let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+            let step = Duration::from_secs_f32(1.0 / fps as f32);
+            let t = Instant::now();
+            let angle = 6.0 * step.as_secs_f32();
+            assert_eq!(motion.observe(camera(0.0), t, false), Prime);
+            assert_eq!(motion.observe(camera(angle), t + step, false), Interpolate);
+            let t = t + 2 * step;
+            let yaw = angle * 2.0;
+            assert_eq!(motion.observe(camera(yaw), t, false), Pause);
+            assert_eq!(motion.speed, 0.0);
+            // Below the entry threshold yet still moving too quickly to resume.
+            let held = camera(yaw + 0.3);
+            assert_eq!(motion.observe(held, t + Duration::from_millis(100), false), Pause);
+            assert_eq!(motion.observe(held, t + Duration::from_millis(219), false), Pause);
+            assert_eq!(motion.observe(held, t + Duration::from_millis(220), false), Prime);
+            assert_eq!(motion.observe(held, t + Duration::from_millis(220) + step, false), Interpolate);
+        }
+    }
+
+    #[test]
+    fn fsr_motion_slow_pan_across_yaw_wrap_and_one_frame_wobble_keep_interpolating() {
+        use MotionStep::*;
+        let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+        let mut t = Instant::now();
+        assert_eq!(motion.observe(camera(3.13), t, false), Prime);
+        for yaw in [-3.13, -3.11, -2.96, -3.11, -3.11, -3.1] {
+            t += Duration::from_millis(16);
+            assert_eq!(motion.observe(camera(yaw), t, false), Interpolate);
+        }
+    }
+
+    #[test]
+    fn fsr_motion_interruption_lens_change_and_camera_snap_prime_once() {
+        use MotionStep::*;
+        let mut motion = FsrMotion::new(Generator::Fsr, true, "").unwrap();
+        let mut t = Instant::now();
+        for sample in [camera(0.0), camera(1.2), FsrCamera { fov: 0.6, ..camera(1.2) }] {
+            t += Duration::from_millis(16);
+            assert_eq!(motion.observe(sample, t, false), Prime);
+            t += Duration::from_millis(16);
+            assert_eq!(motion.observe(sample, t, false), Interpolate);
+        }
+        motion.clear();
+        let sample = FsrCamera { position: [10.0; 3], ..camera(1.2) };
+        assert_eq!(motion.observe(sample, t + Duration::from_millis(16), false), Prime);
+        assert_eq!(motion.observe(sample, t + Duration::from_millis(32), false), Interpolate);
+    }
+}
+
 /// Everything the presenting side has, under one lock: the thread that
 /// presents the title's frames and [`pacer`] take turns.
 struct Presenting {
@@ -1218,6 +1534,8 @@ struct Presenting {
     interval: Duration,
     /// The last frame's camera, if the frame before this one was generated to.
     earlier: Option<View>,
+    motion: Option<FsrMotion>,
+    fsr_startup: Option<FsrStartup>,
     /// The next evaluation starts anew: the frame before it was not given
     /// to the feature.
     anew: bool,
@@ -1255,6 +1573,8 @@ impl Presenting {
             last: None,
             interval: Duration::from_micros(33_333),
             earlier: None,
+            motion: None,
+            fsr_startup: None,
             anew: true,
             step: Duration::from_micros(33_333),
             failures: 0,
@@ -1572,6 +1892,7 @@ fn switch(
     if wanted == current && (wanted == 0 || running() == Some(generator)) {
         return current;
     }
+    FSR_PAUSED.store(false, Relaxed);
     if wanted == 0 {
         if let Some(p) = presenting.as_mut() {
             // Show the last frame's own picture before the caller presents this one.
@@ -1602,6 +1923,15 @@ fn switch(
             PACER.call_once(|| {
                 let _ = std::thread::Builder::new().name("larp-frame-pacer".into()).spawn(pacer);
             });
+        }
+    }
+    if let Some(p) = presenting.as_mut() {
+        let setting = std::env::var("LARP_FG_PAUSE_SPEED").unwrap_or_default();
+        p.motion = FsrMotion::new(generator, host.is_amd(), &setting);
+        p.fsr_startup = (generator == Generator::Fsr && host.is_amd() && held(&FSR_RUNS).is_none())
+            .then(FsrStartup::default);
+        if let Some(motion) = &p.motion {
+            tracing::info!(threshold = motion.threshold, "AMD FSR interpolation: camera speed limit in m/s (LARP_FG_PAUSE_SPEED=0 disables)");
         }
     }
     GENERATED_EACH.store(wanted, Relaxed);
@@ -1671,7 +2001,19 @@ pub(crate) fn present(
         crate::framewarp::note(crate::framewarp::WarpState::BlockedByFg);
     }
     let Some(p) = presenting.as_mut() else { return false };
-    if p.swap_chain != *swap_chain {
+    // Resource safety and history resets still apply if the user turns off
+    // the separate fast-motion policy.
+    let amd_fsr = generator == Generator::Fsr && host.is_amd();
+    let changed_chain = p.swap_chain != *swap_chain;
+    let changed_surface = changed_chain || p.window != (window, format);
+    if changed_surface && amd_fsr {
+        // Never copy a queued old-size picture into the replacement back buffer.
+        DROPPED.fetch_add(p.waiting.len() as u64, Relaxed);
+        p.waiting.clear();
+        p.anew = true;
+        p.earlier = None;
+    }
+    if changed_chain {
         p.swap_chain = swap_chain.clone();
     }
     // What still waits is shown in the window as it was when it was made.
@@ -1692,14 +2034,38 @@ pub(crate) fn present(
     // Why this frame is presented as it is, if it is.
     let aside = |p: &mut Presenting, counter: &AtomicU64| {
         counter.fetch_add(1, Relaxed);
+        if let Some(startup) = &mut p.fsr_startup {
+            startup.previous = None;
+        }
         p.anew = true;
         p.earlier = None;
         false
     };
+    // A missing sample breaks continuity; deliberately paused frames still
+    // have valid camera samples and must keep tracking motion for recovery.
+    let interrupted = |p: &mut Presenting, counter: &AtomicU64| {
+        if let Some(motion) = &mut p.motion {
+            motion.clear();
+            FSR_PAUSED.store(false, Relaxed);
+        }
+        aside(p, counter)
+    };
     if plain {
-        return aside(p, &STEPPED_ASIDE);
+        return interrupted(p, &STEPPED_ASIDE);
     }
-    let Some(inputs) = inputs else { return aside(p, &NO_INPUTS) };
+    let Some(inputs) = inputs else { return interrupted(p, &NO_INPUTS) };
+    if amd_fsr && !fsr_guides_fit(size, inputs.render, inputs.vectors_size, inputs.vectors_at_output, &inputs.copies.made_for) {
+        static SAID: Once = Once::new();
+        SAID.call_once(|| tracing::warn!(
+            picture = ?size, render = ?inputs.render, motion = ?inputs.vectors_size,
+            display_motion = inputs.vectors_at_output,
+            guides = ?inputs.copies.made_for.each_ref().map(|d| (d.Width, d.Height)),
+            "AMD FSR interpolation: incompatible guide dimensions, showing the original frame (said once; counted)"
+        ));
+        // This is a missing input, not an SDK failure. Do not give up on
+        // generation during a resize. The next usable dispatch primes history.
+        return interrupted(p, &NO_INPUTS);
+    }
     let Some(view) = inputs.camera.as_ref().and_then(|camera| View::of(camera, &inputs)) else {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -1712,8 +2078,29 @@ pub(crate) fn present(
                  are presented as they are (said once; counted)"
             );
         }
-        return aside(p, &NO_CAMERA);
+        return interrupted(p, &NO_CAMERA);
     };
+    let mut prime = false;
+    if let Some(motion) = &mut p.motion {
+        let [_, _, forward, position] = view.axes();
+        // View::of accepts a small axis-length error. Normalize it so changing
+        // scale on a stationary camera cannot look like a turn at high FPS.
+        let length = forward.iter().map(|v| v * v).sum::<f32>().sqrt();
+        let sample = FsrCamera { position, forward: forward.map(|v| v / length), fov: view.fov };
+        let before = motion.paused();
+        let step = motion.observe(sample, now, changed_surface || inputs.reset);
+        let paused = step == MotionStep::Pause;
+        if paused != before {
+            FSR_PAUSED.store(paused, Relaxed);
+            tracing::debug!(paused, speed = motion.speed, turning = motion.last_turn.is_some(), "AMD FSR interpolation: camera motion transition");
+        }
+        if paused {
+            // catch_up already drained pending pictures. Present the real frame,
+            // and reset FSR history on the next evaluation without reallocating.
+            return aside(p, &FAST_FRAMES);
+        }
+        prime = step == MotionStep::Prime;
+    }
     {
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -1743,12 +2130,27 @@ pub(crate) fn present(
     if p.refused == Some(wanted) {
         return aside(p, failed);
     }
+    if let Some(startup) = &mut p.fsr_startup {
+        if !startup.ready(wanted, changed_surface || inputs.reset || prime, p.step) {
+            if startup.deferred == 1 {
+                tracing::info!("AMD FSR interpolation: deferring first context while presenting original frames");
+            }
+            // The next input must remain comparable. Do not discard the
+            // camera sample or reset the startup budget on a deliberate skip.
+            p.anew = true;
+            p.earlier = None;
+            return false;
+        }
+        tracing::info!(deferred_frames = startup.deferred, "AMD FSR interpolation: requesting first context");
+        p.fsr_startup = None;
+    }
     let Some(pictures) = p.pictures_for(size, format, each as usize, over) else {
         give_up(generator, format_args!("no textures for the generated frames"));
         return aside(p, failed);
     };
-    let reset = p.anew || inputs.reset || p.earlier.is_none();
     let mut feature = p.feature.clone().filter(|f| f.made_for == wanted);
+    let reset = p.anew || inputs.reset || p.earlier.is_none() || prime
+        || (amd_fsr && feature.is_none());
     let mut made = None;
     // Why the generation failed, if it did.
     let mut failure: Option<String> = None;
@@ -1889,6 +2291,12 @@ pub(crate) fn present(
     p.anew = false;
     p.earlier = Some(view);
     RESETS.fetch_add(u64::from(reset), Relaxed);
+    if reset && amd_fsr {
+        // The dispatch seeded a new history. There is no continuous pair to
+        // interpolate yet; show the real frame once and start pacing next time.
+        p.show(host, Shown::Kept);
+        return true;
+    }
     GENERATED[generator.index()].fetch_add(u64::from(each), Relaxed);
     // The first generated frame now; the others and the title's own at
     // even steps of its frame time.
@@ -2453,6 +2861,9 @@ pub(crate) fn before_resize() {
     p.waiting.clear();
     p.anew = true;
     p.earlier = None;
+    if let Some(startup) = &mut p.fsr_startup {
+        startup.previous = None;
+    }
     p.wait();
 }
 
@@ -2521,7 +2932,7 @@ pub(crate) fn report(frames: f64) {
     tracing::debug!(
         "  frame generation {}: per second {:.1} frames generated by DLSS and {:.1} by FSR, {:.1} presented by \
          it, {:.1} of the title's frames; per frame of the title {:.2} input copies, {:.2} presented as they are \
-         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} failed with DLSS and \
+         for no submitted dispatch, {:.2} for no camera, {:.2} read back at once, {:.2} for fast motion, {:.2} failed with DLSS and \
          {:.2} with FSR (generation, feature or list), {:.2} resets, {:.2} of its own pictures shown late (the \
          next frame was there), {:.2} generated pictures let go; {} inputs of lists never submitted; since the \
          start {} layer contexts made, {} input copy pairs",
@@ -2537,6 +2948,7 @@ pub(crate) fn report(frames: f64) {
         take(&NO_INPUTS) / frames,
         take(&NO_CAMERA) / frames,
         take(&STEPPED_ASIDE) / frames,
+        take(&FAST_FRAMES) / frames,
         take(&FAILED[dlss]) / frames,
         take(&FAILED[fsr]) / frames,
         take(&RESETS) / frames,
@@ -2563,6 +2975,62 @@ mod tests {
         counts[2].fetch_add(3, Relaxed);
         write_pacing(std::time::Duration::from_secs(6), true, window);
         assert_eq!(counts.each_ref().map(|n| n.load(Relaxed)), [0, 0, 0, 0, 1]);
+    }
+
+    #[test]
+    fn amd_fsr_startup_defers_once_and_survives_cuts_stalls_and_resizes() {
+        use super::{Duration, FsrStartup, Generator, Made};
+        let wanted = Made {
+            generator: Generator::Fsr, picture: (2560, 1440, 28), render: [1712, 960], flags: 8, mvfg_guides: None,
+        };
+        let frame = Duration::from_millis(33);
+        for first in [frame, Duration::from_millis(711)] {
+            let mut startup = FsrStartup::default();
+            assert!(!startup.ready(wanted, true, first));
+            assert!(startup.ready(wanted, false, frame));
+            assert_eq!(startup.deferred, 1);
+        }
+        for (next, cut, step) in [
+            (wanted, true, frame),
+            (wanted, false, Duration::from_millis(501)),
+            (Made { render: [1280, 720], ..wanted }, false, frame),
+            (Made { picture: (1920, 1080, 28), ..wanted }, false, frame),
+            (Made { flags: 10, ..wanted }, false, frame),
+        ] {
+            let mut startup = FsrStartup::default();
+            assert!(!startup.ready(wanted, false, frame));
+            assert!(!startup.ready(next, cut, step));
+            assert!(startup.ready(next, false, frame));
+        }
+        let mut startup = FsrStartup::default();
+        for _ in 0..3 {
+            assert!(!startup.ready(wanted, false, frame));
+            startup.previous = None; // missing guide or camera between usable frames
+        }
+        assert!(startup.ready(wanted, true, frame));
+        assert_eq!(startup.deferred, 3);
+    }
+
+    #[test]
+    fn amd_fsr_requires_valid_motion_coverage_before_interpolating_again() {
+        use super::{D3D12_RESOURCE_DESC, fsr_guides_fit};
+        let render = [1280, 720];
+        let picture = [2560, 1440];
+        let texture = |[w, h]: [u32; 2]| D3D12_RESOURCE_DESC {
+            Width: u64::from(w), Height: h, ..Default::default()
+        };
+        let guides = [texture(render), texture([2560, 1472])];
+        let fits = |active, pair| fsr_guides_fit(picture, render, active, true, &pair);
+        assert!(fits(picture, guides));
+        assert!(!fits(render, guides)); // valid allocation, stale active rectangle
+        for clipped in [[2559, 1440], [2560, 1439], render] {
+            assert!(!fits(picture, [texture(render), texture(clipped)]));
+            assert!(!fits(clipped, guides));
+        }
+        assert!(!fits(picture, [texture([1280, 719]), texture(picture)]));
+        assert!(fsr_guides_fit(picture, render, render, false, &[texture(render); 2]));
+        assert!(!fsr_guides_fit(render, picture, picture, false, &[texture(picture); 2]));
+        assert!(fits(picture, guides));
     }
 
     #[test]

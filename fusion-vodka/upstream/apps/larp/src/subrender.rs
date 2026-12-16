@@ -655,6 +655,100 @@ mod tests {
     }
 
     #[test]
+    fn lighting_wave_orders_the_active_producer_before_c() {
+        let source = 12;
+        let c = PART_C_PHASE.addr();
+        for (four_way, producer) in [(false, source), (true, PART_A2_PHASE.addr())] {
+            let order = LightingOrder::new(true, four_way, source, false, ThreeWaySync::Past46).unwrap();
+            let ready = [(11, source), (22, PART_A2_PHASE.addr()), (33, c)];
+            let mut out = [33, 11, 22];
+            order.order_wave(&mut out, ready.into_iter());
+            assert_eq!(out, if producer == source { [11, 33, 22] } else { [22, 11, 33] });
+        }
+    }
+
+    #[test]
+    fn lighting_worker_keeps_the_active_producer_ahead_of_c() {
+        let source = 12;
+        let c = PART_C_PHASE.addr();
+        for (four_way, producer) in [(false, source), (true, PART_A2_PHASE.addr())] {
+            for sync in [ThreeWaySync::Past46, ThreeWaySync::Past47, ThreeWaySync::Full] {
+                let order = LightingOrder::new(true, four_way, source, false, sync).unwrap();
+                assert_eq!(order.producer, producer);
+                let mut ready = ReadyLighting::default();
+                assert_eq!(order.worker_pick(Some(99), c, 1, &ready), 1);
+                order.record(&mut ready, 2, producer);
+                assert_eq!(order.worker_pick(Some(c), 0, 0, &ready), 2);
+                assert_eq!(order.worker_pick(Some(99), c, 1, &ready), 2);
+                order.record(&mut ready, 0, producer);
+                assert_eq!(order.worker_pick(Some(producer), c, 1, &ready), 0);
+            }
+            assert!(LightingOrder::new(true, four_way, source, false, ThreeWaySync::None).is_none());
+        }
+        assert!(LightingOrder::new(true, false, 0, true, ThreeWaySync::Past46).is_none());
+        assert!(LightingOrder::new(false, false, source, false, ThreeWaySync::Past46).is_none());
+    }
+
+    #[test]
+    fn lighting_49b_has_a_ready_producer_in_each_tier_and_can_opt_out() {
+        let source = 12;
+        let b = PART_B_PHASE.addr();
+        for tier in 2..=4 {
+            let producer = if tier == 4 { PART_A2_PHASE.addr() } else { source };
+            for enabled in [false, true] {
+                let order = LightingOrder::new(tier >= 3, tier == 4, source, enabled, ThreeWaySync::Past46);
+                let mut out = [11, 99, 22];
+                if let Some(order) = order {
+                    order.order_wave(&mut out, [(11, b), (22, producer)].into_iter());
+                    let mut ready = ReadyLighting::default();
+                    order.record(&mut ready, 2, producer);
+                    assert_eq!(order.worker_pick(Some(b), 0, 0, &ready), if enabled { 2 } else { 0 });
+                    assert_eq!(order.worker_pick(Some(99), b, 1, &ready), if enabled { 2 } else { 1 });
+                }
+                assert_eq!(out, if enabled { [22, 99, 11] } else { [11, 99, 22] });
+            }
+        }
+    }
+
+    #[test]
+    fn full_lighting_orders_prerequisites_even_with_only_two_workers() {
+        let [a1, a2, b, c] = [12, PART_A2_PHASE.addr(), PART_B_PHASE.addr(), PART_C_PHASE.addr()];
+        let order = LightingOrder::new(true, true, a1, true, ThreeWaySync::Full).unwrap();
+        let phases = [a1, a2, b, c];
+        // All 24 LPT rankings, with an unrelated task pinned between slots.
+        for &x in &phases {
+            for &y in phases.iter().filter(|&&p| p != x) {
+                for &z in phases.iter().filter(|&&p| p != x && p != y) {
+                    let last = *phases.iter().find(|&&p| p != x && p != y && p != z).unwrap();
+                    let mut out = [x, y, 99, z, last];
+                    order.order_wave(&mut out, phases.into_iter().map(|p| (p, p)));
+                    assert_eq!(out[2], 99);
+                    assert_eq!(out[4], c);
+                    assert!(out.iter().position(|&p| p == a2) < out.iter().position(|&p| p == b));
+                    let mut ready = ReadyLighting::default();
+                    for (j, &phase) in out.iter().enumerate() {
+                        order.record(&mut ready, j, phase);
+                    }
+                    let chosen = order.worker_pick(Some(out[0]), c, 4, &ready);
+                    assert_eq!(out[chosen], a2);
+                }
+            }
+        }
+        // A2 may already be running. C still must not jump ahead of A1 or B.
+        for predecessor in [a1, b] {
+            let mut ready = ReadyLighting::default();
+            order.record(&mut ready, 2, predecessor);
+            assert_eq!(order.worker_pick(Some(c), 0, 0, &ready), 2);
+        }
+        // Three-way A was popped, but B still precedes C only under Full.
+        let late = LightingOrder::new(true, false, 0, true, ThreeWaySync::Full).unwrap();
+        let mut out = [c, b];
+        late.order_wave(&mut out, [(c, c), (b, b)].into_iter());
+        assert_eq!(out, [b, c]);
+        assert!(LightingOrder::new(true, false, 0, true, ThreeWaySync::Past46).is_none());
+    }
+
+    #[test]
     fn lighting_49_target_accepts_original_and_tls_relocated_load_and_fails_closed_otherwise() {
         // The old 8-byte check began with the same strict 6-byte `mov eax, [rip + ..]`.
         assert_eq!(LIGHT_49_TARGET_CHECK.prefix, &[0x8B, 0x05, 0xEA, 0x2E, 0x85, 0x05]);
@@ -894,6 +988,37 @@ mod tests {
         assert_eq!(LIGHT_SRC_PHASE.load(Ordering::Acquire), at(&first));
         assert!(take_split_source(&LIGHT_SRC_PHASE, at(&first)));
         LIGHT_IN_FLIGHT.store(0, Ordering::Release);
+
+        // Exercise the actual split-state reset here so no two tests mutate
+        // this process-wide barrier concurrently. A2 and B alone are not Full.
+        light_sync_reset(true);
+        light_signal_part_a_done();
+        light_signal_part_b_done();
+        let ready = || {
+            let g = LIGHT_SYNC.0.lock().unwrap();
+            let depth = DEPTH_READY.load(Ordering::Acquire);
+            let fast = full_lighting_ready(
+                PART_A_DONE_FAST.load(Ordering::Acquire),
+                PART_B_DONE_FAST.load(Ordering::Acquire),
+                depth,
+            );
+            assert_eq!(fast, full_lighting_ready(g.3, g.4, depth));
+            fast
+        };
+        assert!(!ready());
+        light_signal_depth_ready();
+        assert!(ready());
+        light_sync_reset(true);
+        light_signal_depth_ready();
+        light_signal_part_b_done();
+        assert!(!ready());
+        light_signal_part_a_done();
+        assert!(ready());
+        light_sync_reset(false);
+        light_signal_part_a_done();
+        assert!(!ready());
+        light_signal_part_b_done();
+        assert!(ready());
     }
 
     #[test]
@@ -970,6 +1095,111 @@ mod tests {
         for (a, b) in [(1u64, 2u64), (0xDEAD_BEEF, 0x1234_5678_9ABC), (u64::MAX, 7)] {
             // SAFETY: the stub passes through (no split tier on this thread).
             assert_eq!(unsafe { larp_test_site_5120(a, b) }, a.wrapping_mul(3) ^ b);
+        }
+    }
+
+    std::arch::global_asm!(
+        "
+        .globl larp_test_site_3f
+    larp_test_site_3f:
+        push rbx
+        push rdi
+        push rbp
+        push r12
+        sub rsp, 0x28
+        mov rbp, rsp
+        mov rbx, r8
+        mov rdi, r9
+        mov r12, r9
+        jmp larp_light_at_3f
+        .globl larp_test_resume_3f
+    larp_test_resume_3f:
+        cmp rbp, rsp
+        jne 2f
+        cmp rdi, r12
+        jne 2f
+        add rsp, 0x28
+        pop r12
+        pop rbp
+        pop rdi
+        pop rbx
+        ret
+    2:
+        ud2
+        "
+    );
+
+    unsafe extern "C" {
+        fn larp_test_site_3f(a: u64, b: u64, fake_rbx: u64, fake_rdi: u64) -> u64;
+        fn larp_test_resume_3f();
+    }
+
+    #[test]
+    fn light_3f_stub_passthrough_preserves_stack_and_rdi() {
+        LIGHT_MARKER_TARGET.store(fake_5120_callee as *const () as usize, Ordering::Release);
+        LIGHT_3F_RESUME.store(larp_test_resume_3f as *const () as usize, Ordering::Release);
+        assert_eq!(TLS_LIGHT_ROLE.with(Cell::get), 0);
+        for (a, b, rbx_v, rdi_v) in [
+            (7u64, 11u64, 0x1000_0100, 0xCAFE_BABE_0000_0001),
+            (0xDEAD_BEEF, 42, 0x2000_0000, 0x0),
+        ] {
+            // SAFETY: `TLS_LIGHT_ROLE == 0`, so `larp_light_at_3f` takes the passthrough path.
+            assert_eq!(unsafe { larp_test_site_3f(a, b, rbx_v, rdi_v) }, a.wrapping_mul(3) ^ b);
+        }
+    }
+
+    #[test]
+    fn three_way_sync_defaults_to_past46_and_accepts_overrides() {
+        assert_eq!(parse_three_way_sync(None), ThreeWaySync::Past46);
+        assert_eq!(parse_three_way_sync(Some("")), ThreeWaySync::Past46);
+        assert_eq!(parse_three_way_sync(Some("unknown")), ThreeWaySync::Past46);
+        assert_eq!(parse_three_way_sync(Some("past46")), ThreeWaySync::Past46);
+        assert_eq!(parse_three_way_sync(Some("46")), ThreeWaySync::Past46);
+        assert_eq!(parse_three_way_sync(Some("past47")), ThreeWaySync::Past47);
+        assert_eq!(parse_three_way_sync(Some("47")), ThreeWaySync::Past47);
+        assert_eq!(parse_three_way_sync(Some("full")), ThreeWaySync::Full);
+        assert_eq!(parse_three_way_sync(Some("all")), ThreeWaySync::Full);
+        assert_eq!(parse_three_way_sync(Some("none")), ThreeWaySync::None);
+        assert_eq!(parse_three_way_sync(Some("0")), ThreeWaySync::None);
+        assert_eq!(parse_three_way_sync(Some("off")), ThreeWaySync::None);
+    }
+
+    #[test]
+    fn read_light_a2_dil_matches_retail_conjunction_and_handles_null() {
+        let null_slot: usize = 0;
+        // SAFETY: `null_slot` is a valid stack `usize` holding null.
+        assert_eq!(unsafe { read_light_a2_dil(&null_slot) }, 0);
+
+        let mut backing = vec![0u8; 0x260];
+        let slot: usize = backing.as_ptr() as usize;
+        // SAFETY: `backing` covers `+0x8` (u32) and `+0x248` (u64).
+        unsafe {
+            assert_eq!(read_light_a2_dil(&slot), 0);
+            *(backing.as_mut_ptr().add(0x248) as *mut u64) = 0x1234;
+            assert_eq!(read_light_a2_dil(&slot), 0);
+            *(backing.as_mut_ptr().add(0x008) as *mut u32) = 1;
+            assert_eq!(read_light_a2_dil(&slot), 1);
+            *(backing.as_mut_ptr().add(0x248) as *mut u64) = 0;
+            assert_eq!(read_light_a2_dil(&slot), 0);
+        }
+    }
+
+    #[test]
+    fn clear_p11_rt_active_flag_clears_only_active_state() {
+        // SAFETY: null is a safe no-op.
+        unsafe { clear_p11_rt_active_flag(0) };
+
+        let mut gctx = vec![0u8; 0x12380];
+        let base = gctx.as_mut_ptr() as usize;
+        // SAFETY: `gctx` covers offset `+0x1237c`.
+        unsafe {
+            gctx[0x1237C] = 1;
+            clear_p11_rt_active_flag(base);
+            assert_eq!(gctx[0x1237C], 0);
+            // Non-1 sentinel values must stay untouched, matching `cmp byte [rcx+0x1237c], 1; jne`.
+            gctx[0x1237C] = 2;
+            clear_p11_rt_active_flag(base);
+            assert_eq!(gctx[0x1237C], 2);
         }
     }
 }
@@ -1562,13 +1792,39 @@ unsafe fn verify_tls_load_check(base: usize, check: &TlsLoadCheck) -> Result<(),
 const LIGHT_3WAY_TARGET_CHECKS: [ByteCheck; 1] = [
     ByteCheck { name: "lighting 0x63ab target", rva: 0x015B_63AB, expected: &[0x49, 0x8B, 0x4D, 0x00, 0xBA, 0x01, 0x00, 0x00, 0x00] },
 ];
+/// `0x15b4dd8`: `mov rax, [rip + 0x7a27791]` (`0x08fd_c570`), `cmp qword ptr [rax + 0x248], 0`,
+/// `setne dil`, `cmp dword ptr [rax + 0x8], 0`, `setne sil`. Check the final AND
+/// and all three uses of the predicate replicated for Part A2 in `on_light_at_3f`.
+const LIGHT_4WAY_TARGET_CHECKS: [ByteCheck; 5] = [
+    ByteCheck {
+        name: "lighting dil load",
+        rva: 0x015B_4DD8,
+        expected: &[
+            0x48, 0x8B, 0x05, 0x91, 0x77, 0xA2, 0x07,
+            0x48, 0x83, 0xB8, 0x48, 0x02, 0x00, 0x00, 0x00,
+            0x40, 0x0F, 0x95, 0xC7,
+            0x83, 0x78, 0x08, 0x00,
+            0x40, 0x0F, 0x95, 0xC6,
+        ],
+    },
+    ByteCheck { name: "lighting and dil, sil", rva: 0x015B_4E09, expected: &[0x40, 0x20, 0xF7] },
+    ByteCheck { name: "lighting test dil 1", rva: 0x015B_57E8, expected: &[0x40, 0x84, 0xFF] },
+    ByteCheck { name: "lighting test dil 2", rva: 0x015B_5875, expected: &[0x40, 0x84, 0xFF] },
+    ByteCheck { name: "lighting test dil 3", rva: 0x015B_59EA, expected: &[0x40, 0x84, 0xFF] },
+];
 
 const SITE_P11_58: CallSitePatch = CallSitePatch { name: "p11_at_58", rva: 0x0125_8B62, expected: [0xE8, 0xE9, 0x0E, 0x11, 0xFF] };
 const SITE_P11_6D: CallSitePatch = CallSitePatch { name: "p11_at_6d", rva: 0x0125_90BA, expected: [0xE8, 0x91, 0x09, 0x11, 0xFF] };
-const P11_TARGET_CHECKS: [ByteCheck; 3] = [
+const P11_TARGET_CHECKS: [ByteCheck; 4] = [
     ByteCheck { name: "p11 body", rva: 0x0125_8AE0, expected: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57] },
     ByteCheck { name: "p11 0x6d target", rva: 0x0125_90B2, expected: &[0x49, 0x8B, 0x0F, 0xBA, 0x6D, 0x00, 0x00, 0x00] },
     ByteCheck { name: "p11 epilog", rva: 0x0125_9375, expected: &[0x48, 0x89, 0xF1, 0xBA, 0xCA, 0x33, 0x36, 0x2F] },
+    // `EndRenderTargets` (`0x4addf0`): clears `byte [rcx + 0x1237c]` from 1 to 0, replicated in `on_p11_at_6d`.
+    ByteCheck {
+        name: "p11 end_rt",
+        rva: 0x004A_DDF0,
+        expected: &[0x80, 0xB9, 0x7C, 0x23, 0x01, 0x00, 0x01, 0x75, 0x07, 0xC6, 0x81, 0x7C, 0x23, 0x01, 0x00, 0x00, 0xC3],
+    },
 ];
 
 /// Subrender worker-queue scheduling mode (`LARP_SUBRENDER_LPT`):
@@ -1682,16 +1938,122 @@ fn fast_pop_enabled() -> bool {
 
 fn a2_first_enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
-    *ENABLED.get_or_init(|| std::env::var("LARP_SUBRENDER_A2_FIRST").as_deref() == Ok("1"))
+    *ENABLED.get_or_init(|| {
+        !matches!(
+            std::env::var("LARP_SUBRENDER_A2_FIRST").ok().as_deref().map(str::trim),
+            Some("0" | "false" | "off" | "no")
+        )
+    })
 }
 
-fn order_lighting_producer(tasks: &mut [usize], a2: usize, b: usize) {
-    let a2_at = tasks.iter().position(|&task| task == a2);
-    let b_at = tasks.iter().position(|&task| task == b);
-    if let (Some(a2_at), Some(b_at)) = (a2_at, b_at)
-        && b_at < a2_at
+/// B waits for PAST_46 at 49b in *every* split tier. Its producer is the
+/// exact source phase in two/three-way and A2 in four-way. Full also needs
+/// A1's depth release and B's completion before C may lock its render target.
+struct LightingOrder {
+    producer: usize,
+    depth: usize,
+    before_b: bool,
+    before_c: bool,
+    full: bool,
+}
+
+/// Task pointers in an initial wave, queue offsets during a dynamic pop.
+/// Only ready entries from the same movable queue segment are recorded.
+#[derive(Default)]
+struct ReadyLighting {
+    producer: Option<usize>,
+    depth: Option<usize>,
+    b: Option<usize>,
+    c: Option<usize>,
+}
+
+impl LightingOrder {
+    fn current(split_3way: bool, split_4way: bool) -> Option<Self> {
+        if !split_3way && !SPLIT_ACTIVE_THIS_FRAME.load(Ordering::Acquire) {
+            return None;
+        }
+        Self::new(
+            split_3way,
+            split_4way,
+            LIGHT_SRC_PHASE.load(Ordering::Acquire),
+            a2_first_enabled(),
+            lighting_3way_sync(),
+        )
+    }
+
+    fn new(split_3way: bool, split_4way: bool, source: usize, a2_first: bool, sync: ThreeWaySync) -> Option<Self> {
+        let producer = if split_4way { PART_A2_PHASE.addr() } else { source };
+        let before_b = a2_first && producer != 0;
+        let before_c = split_3way && sync != ThreeWaySync::None;
+        // In a three-way split A can already be running (source == 0) while
+        // B and C are still in the ring. Full must keep ordering B before C.
+        let full = split_3way && sync == ThreeWaySync::Full;
+        let depth = if full && split_4way { source } else { 0 };
+        (before_b || (before_c && producer != 0) || full).then_some(Self { producer, depth, before_b, before_c, full })
+    }
+
+    fn record(&self, slots: &mut ReadyLighting, task: usize, phase: usize) {
+        if phase == 0 {
+            return;
+        }
+        if phase == self.producer {
+            slots.producer = Some(task);
+        } else if phase == self.depth {
+            slots.depth = Some(task);
+        } else if phase == PART_B_PHASE.addr() {
+            slots.b = Some(task);
+        } else if phase == PART_C_PHASE.addr() {
+            slots.c = Some(task);
+        }
+    }
+
+    fn order_wave(&self, out: &mut [usize], ready: impl Iterator<Item = (usize, usize)>) {
+        let mut slots = ReadyLighting::default();
+        for (task, phase) in ready {
+            self.record(&mut slots, task, phase);
+        }
+        // Move C behind all its prerequisites first. Otherwise swapping B
+        // into C's old position can put B ahead of its own producer.
+        if self.before_c && let Some(c) = slots.c {
+            for producer in [slots.producer, slots.depth, slots.b.filter(|_| self.full)].into_iter().flatten() {
+                order_lighting_producer(out, producer, c);
+            }
+        }
+        if self.before_b && let (Some(producer), Some(b)) = (slots.producer, slots.b) {
+            order_lighting_producer(out, producer, b);
+        }
+    }
+
+    fn prerequisite(&self, phase: usize, ready: &ReadyLighting) -> Option<usize> {
+        if self.before_b && phase == PART_B_PHASE.addr() {
+            return ready.producer;
+        }
+        if self.before_c && phase == PART_C_PHASE.addr() {
+            return ready.producer.or(ready.depth).or(ready.b.filter(|_| self.full));
+        }
+        None
+    }
+
+    // Called only with a hoist credit. A consumer's weight can justify a
+    // hoist, but its ready producer gets that slot, even if it weighs less.
+    fn worker_pick(&self, ready_head: Option<usize>, best_phase: usize, pick: usize, ready: &ReadyLighting) -> usize {
+        if let Some(j) = ready_head.and_then(|phase| self.prerequisite(phase, ready)) {
+            return j;
+        }
+        if pick != 0 {
+            return self.prerequisite(best_phase, ready).unwrap_or(pick);
+        }
+        pick
+    }
+}
+
+fn order_lighting_producer(tasks: &mut [usize], producer: usize, consumer: usize) {
+    let producer_at = tasks.iter().position(|&task| task == producer);
+    let consumer_at = tasks.iter().position(|&task| task == consumer);
+    if let (Some(producer_at), Some(consumer_at)) = (producer_at, consumer_at)
+        && consumer_at < producer_at
     {
-        tasks.swap(b_at, a2_at);
+        tasks.swap(consumer_at, producer_at);
     }
 }
 
@@ -1849,6 +2211,7 @@ fn lpt_schedule_wave(tasks: &[(usize, u32, u8)], mode: LptMode, limit: usize, ou
 thread_local! {
     static TLS_DYN_HOISTED: Cell<bool> = const { Cell::new(false) };
     static TLS_B_BLOCKED_US: Cell<u64> = const { Cell::new(0) };
+    static TLS_C_BLOCKED_US: Cell<u64> = const { Cell::new(0) };
 }
 
 fn lpt_dynamic_pop_enabled() -> bool {
@@ -2085,8 +2448,11 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
         SEGMENT_BOUND.store(0, Ordering::Relaxed);
     }
 
+    let split_3way = SPLIT_3WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
+    let split_4way = SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
+    let order = LightingOrder::current(split_3way, split_4way);
     let mode = lpt_mode();
-    if mode != LptMode::Off && (room > 0 || a2_first_enabled()) {
+    if mode != LptMode::Off && (room > 0 || order.is_some()) {
         // SAFETY: we exclusively hold `queue_mutex` and workers have not yet been woken.
         unsafe {
             let ring = (base + 0x9C3_BA30) as *mut usize;
@@ -2103,8 +2469,6 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
                 let use_ema = matches!(mode, LptMode::Dynamic | LptMode::All);
                 let (allow_dep, cap_hoist, dep_mode_name) = hoist_dep_cfg();
                 let limit = initial_hoist_limit(mode, cap_hoist, room);
-                let split_3way = SPLIT_3WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
-                let split_4way = SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
                 let p11_split = P11_SPLIT_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
                 let mut dep_total = 0u32;
                 let mut dep_ready = 0u32;
@@ -2183,23 +2547,11 @@ extern "system" fn lpt_lock_and_wake(mutex: usize) -> usize {
                 let mut out: [usize; 128] = [0; 128];
                 let initial = lpt_schedule_wave(&tasks[..count], mode, limit, &mut out[..count]);
 
-                if a2_first_enabled() && split_4way {
-                    let mut a2 = None;
-                    let mut b = None;
-                    for &(task, weight, _) in &tasks[..count] {
-                        if weight == 0 {
-                            continue;
-                        }
-                        let phase = (task as *const usize).read();
-                        if phase == PART_A2_PHASE.addr() {
-                            a2 = Some(task);
-                        } else if phase == PART_B_PHASE.addr() {
-                            b = Some(task);
-                        }
-                    }
-                    if let (Some(a2), Some(b)) = (a2, b) {
-                        order_lighting_producer(&mut out[..count], a2, b);
-                    }
+                if let Some(order) = order {
+                    let ready = tasks[..count].iter().filter(|t| t.1 != 0).map(|&(task, _, _)| {
+                        (task, (task as *const usize).read())
+                    });
+                    order.order_wave(&mut out[..count], ready);
                 }
                 grant_initial_credits(&ACTIVE_DYN_HOISTED, &INITIAL_HOISTS, initial as u32, credit_tracking);
 
@@ -2314,15 +2666,16 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         // The head runs next either way: its real readiness decides whether
         // it is skipped, not whether it could itself have been hoisted.
         let (head_ready, _, head_w) = lpt_eval_phase(head_phase, base, use_ema, fast, allow_dep);
-        let favor_a2 = a2_first_enabled() && SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire);
-        let a2 = PART_A2_PHASE.addr();
-        let b = PART_B_PHASE.addr();
+        let order = LightingOrder::current(
+            SPLIT_3WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire),
+            SPLIT_4WAY_ACTIVE_THIS_FRAME.load(Ordering::Acquire),
+        );
         let write_idx = ((base + 0x9C3_BE48) as *const u32).read_volatile() as u64 & 127;
         let stamp = (revision / EMA_WRITE_DONE) << 7 | write_idx;
         let stable_bound = fast && revision.is_multiple_of(EMA_WRITE_DONE) && stamp < (1 << 34);
         if stable_bound
             && head_ready
-            && !favor_a2
+            && order.is_none()
             && let Some(bound) = segment_prefix_bound(SEGMENT_BOUND.load(Ordering::Relaxed), stamp, slot0)
             && (bound < DYN_HEAVY_US || bound <= head_w)
             && revision == WEIGHT_REVISION.load(Ordering::Acquire)
@@ -2334,7 +2687,11 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
         let mut best_w = 0u32;
         let mut bound = 0u32;
         let mut segment_end = (slot0 + count) & 127;
-        let (mut a2_pick, mut b_pick) = (None, None);
+        let mut ready_lighting = ReadyLighting::default();
+        if head_ready && let Some(order) = order.as_ref() {
+            order.record(&mut ready_lighting, 0, head_phase);
+        }
+        let mut best_phase = 0;
         for j in 1..count {
             let ptr = ring.add((read_idx + 1 + j) & 127).read();
             if ptr == 0 {
@@ -2345,15 +2702,11 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
             let (_, hoistable, w) = lpt_eval_phase(phase, base, use_ema, fast, allow_dep);
             bound = bound.max(w);
             if hoistable {
-                if favor_a2 {
-                    if phase == a2 {
-                        a2_pick = Some((j, w));
-                    }
-                    if phase == b {
-                        b_pick = Some(j);
-                    }
+                if let Some(order) = order.as_ref() {
+                    order.record(&mut ready_lighting, j, phase);
                 }
                 if w > best_w {
+                    best_phase = phase;
                     best_w = w;
                     best_j = j;
                 }
@@ -2368,21 +2721,13 @@ extern "system" fn lpt_worker_lock_and_pick(mutex: usize) -> usize {
             SEGMENT_BOUND.store(packed, Ordering::Relaxed);
         }
 
-        let mut prioritize_producer = false;
-        if let Some((a2_j, a2_w)) = a2_pick {
-            prioritize_producer = head_ready && head_phase == b;
-            if prioritize_producer || b_pick == Some(best_j) {
-                best_j = a2_j;
-                if prioritize_producer {
-                    best_w = a2_w;
-                }
-            }
-        } else if favor_a2 && head_ready && head_phase == a2 && b_pick == Some(best_j) {
-            return res;
+        if head_ready && (best_w < DYN_HEAVY_US || best_w <= head_w) {
+            best_j = 0;
         }
-        let should_hoist = best_j > 0
-            && (prioritize_producer || !head_ready || (best_w >= DYN_HEAVY_US && best_w > head_w));
-        if should_hoist {
+        if let Some(order) = order {
+            best_j = order.worker_pick(head_ready.then_some(head_phase), best_phase, best_j, &ready_lighting);
+        }
+        if best_j > 0 {
             let best_ptr = ring.add((read_idx + 1 + best_j) & 127).read();
             // Rotate ring[0..=best_j] right by 1 so all remaining tasks preserve exact FIFO order.
             for k in (1..=best_j).rev() {
@@ -2475,18 +2820,24 @@ enum ThreeWaySync {
     Full,
 }
 
+fn parse_three_way_sync(val: Option<&str>) -> ThreeWaySync {
+    match val.map(|v| v.trim().to_ascii_lowercase()).as_deref() {
+        Some("none" | "0" | "off") => ThreeWaySync::None,
+        Some("past46" | "46") => ThreeWaySync::Past46,
+        Some("past47" | "47") => ThreeWaySync::Past47,
+        Some("full" | "all") => ThreeWaySync::Full,
+        // Before Marker 0x47, Part A (A2 in four-way) calls 0x16c8250 at
+        // 0x15b57e3. That thunk jumps to 0x16c8260, which writes 0x8769dc0,
+        // 0x8769dc4 and 0x8769d2c. The call at 0x15b57f2 reads 0x8d422a0
+        // and 0x8d422b0 before Part C writes them. Waiting for PAST_46
+        // preserves that order while C can still overlap the rest of A and B.
+        _ => ThreeWaySync::Past46,
+    }
+}
+
 fn lighting_3way_sync() -> ThreeWaySync {
     static MODE: OnceLock<ThreeWaySync> = OnceLock::new();
-    *MODE.get_or_init(|| match std::env::var("LARP_LIGHTING_3WAY_SYNC") {
-        Ok(val) => match val.trim().to_ascii_lowercase().as_str() {
-            "none" | "0" | "off" => ThreeWaySync::None,
-            "past46" | "46" => ThreeWaySync::Past46,
-            "past47" | "47" => ThreeWaySync::Past47,
-            "full" | "all" => ThreeWaySync::Full,
-            _ => ThreeWaySync::None,
-        },
-        Err(_) => ThreeWaySync::None,
-    })
+    *MODE.get_or_init(|| parse_three_way_sync(std::env::var("LARP_LIGHTING_3WAY_SYNC").ok().as_deref()))
 }
 
 fn lighting_prof_enabled() -> bool {
@@ -2652,6 +3003,9 @@ static PAST_46_FAST: AtomicBool = AtomicBool::new(true);
 static PAST_47_FAST: AtomicBool = AtomicBool::new(true);
 static PART_A_DONE_FAST: AtomicBool = AtomicBool::new(true);
 static PART_B_DONE_FAST: AtomicBool = AtomicBool::new(true);
+// Only Full in a four-way split needs a separate A1 predecessor. A2's
+// marker 49 describes its own work, not the depth copy recorded by A1.
+static DEPTH_READY: AtomicBool = AtomicBool::new(true);
 // (epoch, past_46, past_47, part_a_done, part_b_done)
 static LIGHT_SYNC: (Mutex<(u64, bool, bool, bool, bool)>, Condvar) =
     (Mutex::new((0, true, true, true, true)), Condvar::new());
@@ -2725,7 +3079,7 @@ unsafe fn read_tls_base() -> usize {
     }
 }
 
-fn light_sync_reset() -> u64 {
+fn light_sync_reset(wait_for_depth: bool) -> u64 {
     let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
     g.0 = g.0.wrapping_add(1);
     g.1 = false;
@@ -2738,9 +3092,20 @@ fn light_sync_reset() -> u64 {
     PAST_47_FAST.store(false, Ordering::Release);
     PART_A_DONE_FAST.store(false, Ordering::Release);
     PART_B_DONE_FAST.store(false, Ordering::Release);
+    DEPTH_READY.store(!wait_for_depth, Ordering::Release);
     // A waiter of an older epoch (none once the set has drained) must see it.
     LIGHT_SYNC.1.notify_all();
     epoch
+}
+
+fn light_signal_depth_ready() {
+    if DEPTH_READY.load(Ordering::Acquire) {
+        return;
+    }
+    // Serialize with the slow-path condition check to avoid missing a wake.
+    let _guard = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
+    DEPTH_READY.store(true, Ordering::Release);
+    LIGHT_SYNC.1.notify_all();
 }
 
 fn light_signal_past_46() {
@@ -2791,20 +3156,21 @@ fn light_wait_past_46() {
     }
     let my_epoch = TLS_LIGHT_EPOCH.with(Cell::get);
     let prof = lighting_prof_enabled();
-    let time_wait = prof || a2_first_enabled();
-    let start = time_wait.then(light_prof_now_us);
+    let start = light_prof_now_us();
     let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
     while g.0 == my_epoch && !g.1 {
         g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
     }
     drop(g);
-    if let Some(start) = start {
-        let elapsed = light_prof_now_us().saturating_sub(start);
-        TLS_B_BLOCKED_US.with(|wait| wait.set(wait.get().saturating_add(elapsed)));
-        if prof {
-            LIGHT_PROF_B_WAIT_US.fetch_add(elapsed, Ordering::Relaxed);
-        }
+    let elapsed = light_prof_now_us().saturating_sub(start);
+    TLS_B_BLOCKED_US.with(|wait| wait.set(wait.get().saturating_add(elapsed)));
+    if prof {
+        LIGHT_PROF_B_WAIT_US.fetch_add(elapsed, Ordering::Relaxed);
     }
+}
+
+fn full_lighting_ready(a_done: bool, b_done: bool, depth_ready: bool) -> bool {
+    a_done && b_done && depth_ready
 }
 
 fn light_wait_part_c() {
@@ -2812,14 +3178,18 @@ fn light_wait_part_c() {
     if mode == ThreeWaySync::None {
         return;
     }
-    let t0 = if lighting_prof_enabled() { light_prof_now_us() } else { 0 };
     let ready_fast = || match mode {
         ThreeWaySync::None => true,
         ThreeWaySync::Past46 => PAST_46_FAST.load(Ordering::Acquire),
         ThreeWaySync::Past47 => PAST_47_FAST.load(Ordering::Acquire),
-        ThreeWaySync::Full => PART_A_DONE_FAST.load(Ordering::Acquire) && PART_B_DONE_FAST.load(Ordering::Acquire),
+        ThreeWaySync::Full => full_lighting_ready(
+            PART_A_DONE_FAST.load(Ordering::Acquire),
+            PART_B_DONE_FAST.load(Ordering::Acquire),
+            DEPTH_READY.load(Ordering::Acquire),
+        ),
     };
     if !ready_fast() {
+        let start = light_prof_now_us();
         let my_epoch = TLS_LIGHT_EPOCH.with(Cell::get);
         let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
         while g.0 == my_epoch
@@ -2827,14 +3197,17 @@ fn light_wait_part_c() {
                 ThreeWaySync::None => true,
                 ThreeWaySync::Past46 => g.1,
                 ThreeWaySync::Past47 => g.2,
-                ThreeWaySync::Full => g.3 && g.4,
+                ThreeWaySync::Full => full_lighting_ready(g.3, g.4, DEPTH_READY.load(Ordering::Acquire)),
             }
         {
             g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
         }
-    }
-    if t0 != 0 {
-        LIGHT_PROF_C_WAIT_US.fetch_add(light_prof_now_us().saturating_sub(t0), Ordering::Relaxed);
+        drop(g);
+        let elapsed = light_prof_now_us().saturating_sub(start);
+        TLS_C_BLOCKED_US.with(|wait| wait.set(wait.get().saturating_add(elapsed)));
+        if lighting_prof_enabled() {
+            LIGHT_PROF_C_WAIT_US.fetch_add(elapsed, Ordering::Relaxed);
+        }
     }
 }
 
@@ -2842,16 +3215,19 @@ fn light_wait_at_4e(role: u8) {
     if role != 2 {
         return;
     }
-    let t0 = if lighting_prof_enabled() { light_prof_now_us() } else { 0 };
     if !PART_A_DONE_FAST.load(Ordering::Acquire) {
+        let start = light_prof_now_us();
         let my_epoch = TLS_LIGHT_EPOCH.with(Cell::get);
         let mut g = LIGHT_SYNC.0.lock().unwrap_or_else(|e| e.into_inner());
         while g.0 == my_epoch && !g.3 {
             g = LIGHT_SYNC.1.wait(g).unwrap_or_else(|e| e.into_inner());
         }
-    }
-    if t0 != 0 {
-        LIGHT_PROF_B_WAIT_US.fetch_add(light_prof_now_us().saturating_sub(t0), Ordering::Relaxed);
+        drop(g);
+        let elapsed = light_prof_now_us().saturating_sub(start);
+        TLS_B_BLOCKED_US.with(|wait| wait.set(wait.get().saturating_add(elapsed)));
+        if lighting_prof_enabled() {
+            LIGHT_PROF_B_WAIT_US.fetch_add(elapsed, Ordering::Relaxed);
+        }
     }
 }
 
@@ -2998,7 +3374,7 @@ fn inject_lighting_split(list: usize, base: usize) -> (bool, bool, bool) {
         let src_arg = ((src_phase + 0x18) as *const u32).read();
 
         LIGHT_TIER.store(if want_4way { 4 } else if want_3way { 3 } else { 2 }, Ordering::Relaxed);
-        light_sync_reset();
+        light_sync_reset(want_4way && lighting_3way_sync() == ThreeWaySync::Full);
         // Only this exact instance becomes Part A (`lpt_exec_task`).
         LIGHT_SRC_PHASE.store(src_phase, Ordering::Release);
 
@@ -3169,10 +3545,45 @@ unsafe fn bind_static_cbv(base: usize, gctx: usize, id_rva: usize, cbv_rva: usiz
     }
 }
 
+/// Evaluates retail `1.0.2.1` (`0x15b4dd8..0x15b4e09`) Part A2 live boolean
+/// `dil = (*(u64*)(p + 0x248) != 0) && (*(u32*)(p + 0x8) != 0)`.
+#[inline]
+unsafe fn read_light_a2_dil(ptr_slot: *const usize) -> usize {
+    // SAFETY: caller guarantees `ptr_slot` points to the readable `0x08fd_c570`
+    // pointer cell (or a test fixture with the same layout).
+    unsafe {
+        let p = ptr_slot.read();
+        if p == 0 {
+            return 0;
+        }
+        let has_248 = *((p + 0x248) as *const u64) != 0;
+        let has_8 = *((p + 0x008) as *const u32) != 0;
+        usize::from(has_248 && has_8)
+    }
+}
+
+/// Matches retail `0x4addf0` (`EndRenderTargets`): clears `gctx + 0x1237c`
+/// from 1 to 0 when active so P11 Part A does not leak an open render-target
+/// state flag on its worker context when jumping to epilog at Marker `0x6d`.
+#[inline]
+unsafe fn clear_p11_rt_active_flag(gctx: usize) {
+    if gctx == 0 {
+        return;
+    }
+    // SAFETY: caller passes a live worker `gctx` (or test buffer >= `0x1237d`).
+    unsafe {
+        let flag = (gctx + 0x1237C) as *mut u8;
+        if flag.read() == 1 {
+            flag.write(0);
+        }
+    }
+}
+
 /// Called by `larp_light_at_3f` (`0x15b4b71`). For Part A2 (`role == 4`),
 /// Part B (`role == 2`), or Part C (`role == 3`), binds the pure per-thread
-/// `gctx` deferred lighting globals (zero draws) and returns the target jump address.
-extern "C" fn on_light_at_3f() -> usize {
+/// `gctx` deferred lighting globals (zero draws), writes the exact `rdi`
+/// value the target block expects to `out_rdi`, and returns the target jump address.
+extern "C" fn on_light_at_3f(this_ptr: usize, out_rdi: *mut usize) -> usize {
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if role != 2 && role != 3 && role != 4 {
         return 0;
@@ -3211,6 +3622,15 @@ extern "C" fn on_light_at_3f() -> usize {
             bind_cbv_2();
             bind_gi_cbv();
         }
+        // Part A2 (`0x15b5120..0x15b59ea`) tests `dil` computed in Part A1
+        // (`0x15b4dd8..0x15b4e09`) three times before `0x15b59ed: mov rdi, rbx`.
+        // Part B and Part C sit after `0x15b59ed` and expect `rdi == rbx` (`this_ptr`).
+        let target_rdi = if role == 4 {
+            read_light_a2_dil((base + 0x08FD_C570) as *const usize)
+        } else {
+            this_ptr
+        };
+        out_rdi.write(target_rdi);
     }
     match role {
         4 => base + 0x015B_5120,
@@ -3227,6 +3647,8 @@ extern "C" fn on_light_at_5120() -> usize {
         return 0;
     }
     if TLS_LIGHT_ROLE.with(Cell::get) == 1 {
+        // C may now enter LockRT even while A1 is finishing its epilogue.
+        light_signal_depth_ready();
         return LPT_BASE.load(Ordering::Relaxed) + 0x015B_6D84;
     }
     0
@@ -3282,9 +3704,16 @@ extern "C" fn on_p11_at_58(this_ptr: usize) -> usize {
 }
 
 /// Called by `larp_p11_at_6d` (`0x12590ba: call 0x369a50`, Marker `0x6d`).
-/// For P11 Part A (`role == 1`), returns Epilog (`0x1259375`).
+/// For P11 Part A (`role == 1`), closes the render-target active flag set at
+/// `0x1258f70` (`EndRenderTargets`, `0x4addf0`) and returns Epilog (`0x1259375`).
 extern "C" fn on_p11_at_6d() -> usize {
     if TLS_P11_ROLE.with(Cell::get) == 1 {
+        // SAFETY: P11 Part A runs on a subrender worker with live TLS and `gctx`.
+        unsafe {
+            let tls = read_tls_base();
+            let gctx = *((tls + 0x12A8) as *const usize);
+            clear_p11_rt_active_flag(gctx);
+        }
         return LPT_BASE.load(Ordering::Relaxed) + 0x0125_9375;
     }
     0
@@ -3347,7 +3776,7 @@ extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
 
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
 /// waits for `PART_A_DONE`; in 3/4-way mode, Part C syncs at `0x15b63b4` via
-/// `LARP_LIGHTING_3WAY_SYNC` (default `none`).
+/// `LARP_LIGHTING_3WAY_SYNC` (default `past46`).
 extern "system" fn light_at_4e(ctx: usize, marker_id: u32) -> u64 {
     let role = TLS_LIGHT_ROLE.with(Cell::get);
     if role == 2 || role == 3 {
@@ -3388,17 +3817,20 @@ larp_light_at_3f:
     push rdx
     push r8
     push r9
-    sub rsp, 0x60
+    sub rsp, 0x70
     movups [rsp + 0x20], xmm0
     movups [rsp + 0x30], xmm1
     movups [rsp + 0x40], xmm2
     movups [rsp + 0x50], xmm3
+    mov rcx, rbx
+    lea rdx, [rsp + 0x60]
     call {on_3f}
     movups xmm0, [rsp + 0x20]
     movups xmm1, [rsp + 0x30]
     movups xmm2, [rsp + 0x40]
     movups xmm3, [rsp + 0x50]
-    add rsp, 0x60
+    mov r10, [rsp + 0x60]
+    add rsp, 0x70
     pop r9
     pop r8
     pop rdx
@@ -3408,7 +3840,7 @@ larp_light_at_3f:
     call qword ptr [rip + {marker_target}]
     jmp qword ptr [rip + {resume_3f}]
 1:
-    mov rdi, rbx
+    mov rdi, r10
     jmp rax
 
     .globl larp_light_at_5120
@@ -3776,6 +4208,8 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
 
     if light_kind == 2 {
         TLS_B_BLOCKED_US.with(|wait| wait.set(0));
+    } else if light_kind == 3 {
+        TLS_C_BLOCKED_US.with(|wait| wait.set(0));
     }
 
     // SAFETY: `base + 0x43c4370` is `subrender_exec_task`.
@@ -3786,17 +4220,24 @@ extern "system" fn lpt_exec_task(task: usize, gctx: usize, async_ctx: usize) -> 
     if track_ema
         && let Some(slot) = ema_slot
     {
-        let elapsed = if is_4way && light_kind == 2 && a2_first_enabled() {
-            dt.saturating_sub(TLS_B_BLOCKED_US.with(Cell::get))
-        } else {
-            dt
+        // Exclude condvar sync wait from LPT's work-duration EMA; otherwise a
+        // waiting Part B or Part C looks heavier than Part A2 and gets hoisted
+        // ahead of its producer in a self-reinforcing convoy.
+        let blocked = match light_kind {
+            2 => TLS_B_BLOCKED_US.with(Cell::get),
+            3 => TLS_C_BLOCKED_US.with(Cell::get),
+            _ => 0,
         };
+        let elapsed = dt.saturating_sub(blocked);
         lpt_ema_update(slot, elapsed.min(u64::from(u32::MAX)) as u32);
     }
 
     if is_lighting {
         // Deadlock-proof safety net: if Part A/A2 or Part B exits by any path, always unblock waiters.
-        if (light_kind == 1 && !is_4way) || light_kind == 5 {
+        if light_kind == 1 && is_4way {
+            // Some paths leave A1 before the normal 5120 marker.
+            light_signal_depth_ready();
+        } else if light_kind == 1 || light_kind == 5 {
             light_signal_part_a_done();
         } else if light_kind == 2 {
             light_signal_part_b_done();
@@ -4013,7 +4454,10 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads: 
                         }
                     }
                     if three_way_ok && lighting_split_4way_enabled() {
-                        match install_sites(base, &[(SITE_LIGHT_5120, jump(larp_light_at_5120 as *const () as usize))]) {
+                        let four_way = verify_byte_checks(base, &LIGHT_4WAY_TARGET_CHECKS).and_then(|()| {
+                            install_sites(base, &[(SITE_LIGHT_5120, jump(larp_light_at_5120 as *const () as usize))])
+                        });
+                        match four_way {
                             Ok(()) => {
                                 SPLIT_4WAY_INSTALLED.store(true, Ordering::Release);
                                 four_way_ok = true;

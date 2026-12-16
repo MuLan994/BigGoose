@@ -42,9 +42,8 @@
 //! ours or the title's own translate them is tried and chosen while the
 //! title runs ([`adapt`]).
 //!
-//! Translating threads: the logical processors less two, at most 8 (the
-//! best of 4, 8, 16 and 32 at a heavy spot; more contend inside
-//! translation).
+//! Translating threads: half the available frame processors, 2 to 8
+//! unless explicitly overridden.
 
 use super::*;
 use std::collections::VecDeque;
@@ -622,14 +621,15 @@ fn priority_mode() -> PriorityMode {
 }
 
 #[inline]
-fn pack_owner(slot: usize, epoch: u64) -> u64 {
+pub(crate) fn pack_owner(slot: usize, epoch: u64) -> u64 {
+    if slot >= 255 { return 0; }
     ((slot as u64) + 1) | (epoch << 8)
 }
 
 #[inline]
-fn unpack_owner(packed: u64) -> Option<(usize, u64)> {
+pub(crate) fn unpack_owner(packed: u64) -> Option<(usize, u64)> {
     let tag = (packed & 0xff) as usize;
-    if tag == 0 || tag > MOST_THREADS {
+    if tag == 0 {
         return None;
     }
     Some((tag - 1, packed >> 8))
@@ -640,8 +640,8 @@ fn duplicate_current_thread_handle() -> usize {
     use windows_sys::Win32::Foundation::{DUPLICATE_SAME_ACCESS, DuplicateHandle, HANDLE};
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, GetCurrentThread, THREAD_SET_INFORMATION};
     let mut handle: HANDLE = std::ptr::null_mut();
-    // SAFETY: pseudo-handles refer to the current process/thread; `larp-list-*`
-    // workers run for the life of the process so the duplicated handle stays valid.
+    // SAFETY: pseudo-handles refer to the current process/thread. The slot
+    // owns the duplicate until the worker registration drops.
     let ok = unsafe {
         let proc = GetCurrentProcess();
         DuplicateHandle(
@@ -693,6 +693,23 @@ fn set_thread_priority_os(_handle: usize, _is_self: bool, _above_normal: bool) -
     false
 }
 
+pub(crate) struct WorkerRegistration<'a>(&'a WorkerSlot);
+
+impl Drop for WorkerRegistration<'_> {
+    fn drop(&mut self) {
+        // Serialize removal with external SetThreadPriority calls. No stale
+        // waiter can reach a closed (possibly recycled) handle.
+        let handle = std::mem::take(&mut held(&self.0.ctrl).handle);
+        #[cfg(not(windows))]
+        let _ = handle;
+        #[cfg(windows)]
+        if handle != 0 {
+            // SAFETY: this is the unique duplicate removed from the slot.
+            unsafe { windows_sys::Win32::Foundation::CloseHandle(handle as _) };
+        }
+    }
+}
+
 struct WorkerCtrl {
     handle: usize,
     boosted: bool,
@@ -705,14 +722,14 @@ struct WorkerCtrl {
 /// safely raise a preempted worker mid-chunk by matching its active odd `epoch`,
 /// using Dekker `SeqCst` ordering so a finishing worker cannot miss the boost.
 #[repr(align(64))]
-struct WorkerSlot {
+pub(crate) struct WorkerSlot {
     epoch: AtomicU64,
     boosted: AtomicBool,
     ctrl: Mutex<WorkerCtrl>,
 }
 
 impl WorkerSlot {
-    const fn new() -> Self {
+    pub(crate) const fn new() -> Self {
         Self {
             epoch: AtomicU64::new(0),
             boosted: AtomicBool::new(false),
@@ -720,23 +737,34 @@ impl WorkerSlot {
         }
     }
 
-    fn register_current_thread(&self) {
-        let handle = duplicate_current_thread_handle();
-        held(&self.ctrl).handle = handle;
+    pub(crate) fn register_current_thread(&self) -> WorkerRegistration<'_> {
+        let mut ctrl = held(&self.ctrl);
+        debug_assert_eq!(ctrl.handle, 0);
+        ctrl.handle = duplicate_current_thread_handle();
+        WorkerRegistration(self)
     }
 
     #[inline]
-    fn is_boosted(&self) -> bool {
+    pub(crate) fn is_boosted(&self) -> bool {
         // After end_recording(), even the gate before dropping READY must
         // participate in the booster's SeqCst ordering.
         self.boosted.load(SeqCst)
     }
 
-    fn begin_recording(&self) -> u64 {
+    // A requested compile starts at NORMAL. An earlier waiter may already
+    // have raised it while the worker was leaving the queue lock.
+    pub(crate) fn if_unboosted(&self, run: impl FnOnce()) {
+        let ctrl = held(&self.ctrl);
+        if !ctrl.boosted {
+            run();
+        }
+    }
+
+    pub(crate) fn begin_recording(&self) -> u64 {
         self.epoch.fetch_add(1, SeqCst) + 1
     }
 
-    fn end_recording(&self) {
+    pub(crate) fn end_recording(&self) {
         self.epoch.fetch_add(1, SeqCst);
     }
 
@@ -744,7 +772,7 @@ impl WorkerSlot {
         self.boost_if_epoch_with(ep, is_self, set_thread_priority_os)
     }
 
-    fn boost_if_epoch_with(
+    pub(crate) fn boost_if_epoch_with(
         &self,
         ep: u64,
         is_self: bool,
@@ -778,7 +806,7 @@ impl WorkerSlot {
         self.ensure_normal_with(set_thread_priority_os)
     }
 
-    fn ensure_normal_with(&self, mut set_prio: impl FnMut(usize, bool, bool) -> bool) -> bool {
+    pub(crate) fn ensure_normal_with(&self, mut set_prio: impl FnMut(usize, bool, bool) -> bool) -> bool {
         if !self.is_boosted() {
             return false;
         }
@@ -828,8 +856,10 @@ fn boost_owner(rec: &Recording) {
         return;
     }
     let packed = rec.owner.load(Acquire);
-    if let Some((slot, ep)) = unpack_owner(packed) {
-        WORKER_SLOTS[slot].boost_if_epoch(ep, false);
+    if let Some((slot, ep)) = unpack_owner(packed)
+        && let Some(worker) = WORKER_SLOTS.get(slot)
+    {
+        worker.boost_if_epoch(ep, false);
     }
 }
 
@@ -854,6 +884,26 @@ fn trace_us() -> u64 {
     })
 }
 
+// HITCH_THIN_WAIT adds the entire duration of submitted(), including work
+// stolen by its caller. Keep coarse timings for outliers without enabling
+// per-chunk cycle sampling or retaining RecordingTrace on every recording.
+const SLOW_SUBMISSION_US: u64 = 32_000;
+
+fn reserve_slow_report(next: &AtomicU64, now_ms: u64) -> bool {
+    next.fetch_update(Relaxed, Relaxed, |deadline| {
+        (now_ms >= deadline).then(|| now_ms.saturating_add(5_000))
+    }).is_ok()
+}
+
+fn slow_report_due(total_us: u64) -> bool {
+    if total_us < SLOW_SUBMISSION_US {
+        return false;
+    }
+    static CLOCK: OnceLock<std::time::Instant> = OnceLock::new();
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let elapsed = CLOCK.get_or_init(std::time::Instant::now).elapsed();
+    reserve_slow_report(&NEXT, elapsed.as_millis() as u64)
+}
 
 /// Maximum cached back-lists per host list type (`[0]` direct, `[1]` compute):
 /// `BACKS_MOST * 2 <= 96` total (NOT Whiskey's 512) so idle lists never hoard
@@ -1351,15 +1401,11 @@ fn start() {
             if prio_mode.disable_throttling() {
                 crate::host::disable_thread_power_throttling();
             }
-            match prio_mode {
-                PriorityMode::AboveNormal => {
-                    let _ = set_thread_priority_os(0, true, true);
-                }
-                PriorityMode::Demand => {
-                    WORKER_SLOTS[slot].register_current_thread();
-                }
-                PriorityMode::Normal | PriorityMode::NormalUnthrottled => {}
+            if prio_mode == PriorityMode::AboveNormal {
+                let _ = set_thread_priority_os(0, true, true);
             }
+            let _registration = (prio_mode == PriorityMode::Demand)
+                .then(|| WORKER_SLOTS[slot].register_current_thread());
             loop {
                 let mut recording = {
                     let mut ready = held(&READY);
@@ -1527,6 +1573,7 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     let mut sleep_us = 0u64;
     let mut inline_lists = 0usize;
     let mut waits = 0usize;
+    let mut timeouts = 0usize;
     let mut out = Vec::with_capacity(lists.len());
     let mut slots: Vec<Option<Arc<Recording>>> = Vec::with_capacity(lists.len());
     let mut pending: Vec<Arc<Recording>> = Vec::new();
@@ -1566,8 +1613,12 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             slots.push(Some(recording));
         }
     }
-    let closed_us = if threshold != 0 { thin_t0.elapsed().as_micros() as u64 } else { 0 };
     let incomplete = pending.len();
+    let closed_us = if threshold != 0 || incomplete != 0 {
+        thin_t0.elapsed().as_micros() as u64
+    } else {
+        0
+    };
     if !pending.is_empty() {
         // Immediately elevate any worker already translating an in-flight
         // recording from this batch so it runs in parallel with our inline work.
@@ -1577,12 +1628,10 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             }
         }
         let mut run_inline = |rec: Arc<Recording>| {
-            let start = (threshold != 0).then(std::time::Instant::now);
+            let start = std::time::Instant::now();
             rec.run_guarded();
-            if let Some(start) = start {
-                inline_us += start.elapsed().as_micros() as u64;
-                inline_lists += 1;
-            }
+            inline_us += start.elapsed().as_micros() as u64;
+            inline_lists += 1;
         };
         // Claim the first (largest) queued recording and leave the rest at the
         // front of `READY` for workers, waking any idle workers immediately.
@@ -1630,15 +1679,14 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
             let target = &pending[0];
             let inner = held(&target.inner);
             if !target.done() {
-                let start = (threshold != 0).then(std::time::Instant::now);
+                let start = std::time::Instant::now();
                 let notified = target.wait_for_change(inner, true, std::time::Duration::from_millis(5));
                 if !notified {
                     check_ready = true;
+                    timeouts += 1;
                 }
-                if let Some(start) = start {
-                    sleep_us += start.elapsed().as_micros() as u64;
-                    waits += 1;
-                }
+                sleep_us += start.elapsed().as_micros() as u64;
+                waits += 1;
             }
         }
     }
@@ -1668,9 +1716,11 @@ pub(crate) fn submitted(lists: &[This]) -> Vec<This> {
     out.truncate(written);
     let total_us = thin_t0.elapsed().as_micros() as u64;
     crate::host::note_hitch_us(crate::host::HITCH_THIN_WAIT, total_us);
-    if threshold != 0 && total_us >= threshold {
+    if (threshold != 0 && total_us >= threshold) || (threshold == 0 && slow_report_due(total_us)) {
         tracing::info!(
-            total_us, closed_us, inline_us, sleep_us, inline_lists, waits, incomplete,
+            total_us, closed_us, inline_us, sleep_us, inline_lists, waits, timeouts, incomplete,
+            close_timed = threshold != 0 || incomplete != 0,
+            writer_boost = rewrite_boost_enabled(),
             lists = lists.len(),
             other_us = total_us.saturating_sub(closed_us + inline_us + sleep_us),
             "deferred lists: submission time on the calling thread"
@@ -1723,6 +1773,8 @@ thread_local! {
     /// threads of ours, whatever [`adapt`] says), the tables it has locked,
     /// and their locks.
     static REWRITING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    #[cfg(windows)]
+    static REWRITE_PREV_PRIO: std::cell::Cell<Option<i32>> = const { std::cell::Cell::new(None) };
     static LOCKED: std::cell::Cell<u128> = const { std::cell::Cell::new(0) };
     static HELD: std::cell::RefCell<Vec<std::sync::RwLockWriteGuard<'static, ()>>> =
         const { std::cell::RefCell::new(Vec::new()) };
@@ -1744,6 +1796,43 @@ impl Drop for Rewriting {
         REWRITING.set(false);
         LOCKED.set(0);
         HELD.with_borrow_mut(Vec::clear);
+        #[cfg(windows)]
+        if let Some(previous) = REWRITE_PREV_PRIO.take()
+            && !set_rewrite_priority(previous)
+        {
+            static SAID: std::sync::Once = std::sync::Once::new();
+            SAID.call_once(|| tracing::warn!(previous, "deferred lists: could not restore table writer priority"));
+        }
+    }
+}
+
+fn rewrite_boost_enabled() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        cfg!(windows) && priority_mode().peak_priority() > 0
+            && default_on_flag(std::env::var("BIGGOOSE_THIN_WRITER_BOOST").ok().as_deref())
+    })
+}
+
+// Adapted from VODKA 0.7.6. A translator may run at ABOVE_NORMAL while
+// blocked on a normal-priority table writer. Raise only the writer of a
+// non-empty rewrite, before the first shard, then restore after the last.
+#[cfg(windows)]
+fn set_rewrite_priority(level: i32) -> bool {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+    #[cfg(test)]
+    HELD.with_borrow(|held| assert!(held.is_empty(), "priority changed while holding table locks"));
+    // SAFETY: the non-Send guard and the rewrite run on this thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), level) != 0 }
+}
+
+#[cfg(windows)]
+fn elevate_writer() {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, THREAD_PRIORITY_ABOVE_NORMAL};
+    // SAFETY: synchronous query of this thread. The error sentinel is i32::MAX.
+    let before = unsafe { GetThreadPriority(GetCurrentThread()) };
+    if before < THREAD_PRIORITY_ABOVE_NORMAL && set_rewrite_priority(THREAD_PRIORITY_ABOVE_NORMAL) {
+        REWRITE_PREV_PRIO.set(Some(before));
     }
 }
 
@@ -1763,6 +1852,10 @@ pub(crate) fn table_writing(i: u32) {
     let table = i as usize % TABLES;
     if !REWRITING.get() || LOCKED.get() >> table & 1 != 0 {
         return;
+    }
+    #[cfg(windows)]
+    if LOCKED.get() == 0 && rewrite_boost_enabled() {
+        elevate_writer();
     }
     HELD.with_borrow_mut(|held| {
         let shards = &LOCKS[table][..lanes()];
@@ -2766,6 +2859,28 @@ mod scheduler_tests {
     }
 
     #[test]
+    fn slow_submission_diagnostics_are_bounded_across_submitters() {
+        assert!(!slow_report_due(SLOW_SUBMISSION_US - 1));
+        let next = AtomicU64::new(0);
+        let reports = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                scope.spawn(|| {
+                    for _ in 0..256 {
+                        if reserve_slow_report(&next, 17) {
+                            reports.fetch_add(1, Relaxed);
+                        }
+                    }
+                });
+            }
+        });
+        assert_eq!(reports.load(Relaxed), 1);
+        assert!(!reserve_slow_report(&next, 5_016));
+        assert!(reserve_slow_report(&next, 5_017));
+        assert!(!reserve_slow_report(&next, 17));
+    }
+
+    #[test]
     fn promotion_orders_only_pending_work_and_claims_each_recording_once() {
         let [small, big, tie, running, other] = std::array::from_fn(|_| job(false));
         small.handed.store(10, Release);
@@ -3389,6 +3504,37 @@ mod table_lock_tests {
     /// No lock of table `i` is held for writing.
     fn free(i: usize) -> bool {
         LOCKS[i][..lanes()].iter().all(|s| s.0.try_read().is_ok())
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn rewrite_boost_is_lazy_and_restores_exact_priority_after_every_lane() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority, SetThreadPriority};
+        std::thread::spawn(|| {
+            // SAFETY: all priority operations are local to this test worker.
+            let thread = unsafe { GetCurrentThread() };
+            let priority = || unsafe { GetThreadPriority(thread) };
+            for before in [-1, 0, 1] {
+                assert_ne!(unsafe { SetThreadPriority(thread, before) }, 0);
+                drop(Rewriting::begin());
+                assert_eq!(priority(), before);
+                let elevated = rewrite_boost_enabled() && before < 1;
+                for _ in 0..64 {
+                    let guard = Rewriting::begin();
+                    assert_eq!(priority(), before);
+                    table_writing(118);
+                    table_writing(118);
+                    table_writing(119);
+                    assert_eq!(priority(), if elevated { 1 } else { before });
+                    assert_eq!(REWRITE_PREV_PRIO.get(), elevated.then_some(before));
+                    HELD.with_borrow(|held| assert_eq!(held.len(), 2 * lanes()));
+                    drop(guard);
+                    assert!(free(118) && free(119));
+                    assert_eq!(priority(), before);
+                    assert_eq!(REWRITE_PREV_PRIO.get(), None);
+                }
+            }
+        }).join().unwrap();
     }
 
     #[test]

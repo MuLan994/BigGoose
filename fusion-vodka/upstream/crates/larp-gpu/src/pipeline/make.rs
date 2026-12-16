@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize,
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use crate::list::{WorkerSlot, pack_owner, unpack_owner};
 use super::Shader;
 use super::host::{GraphicsState, HostPipeline};
 
@@ -363,6 +364,8 @@ pub(crate) struct Pending {
     preload_tier: AtomicU8,
     made: OnceLock<Option<HostPipeline>>,
     completion: Completion,
+    // Transient worker + odd epoch. Never part of a shader or PSO cache key.
+    owner: AtomicU64,
     /// What identifies it across runs (shader containers and state).
     key: String,
     /// The frame a draw or dispatch first asked for it in ([`first_ask`]).
@@ -422,6 +425,7 @@ impl Pending {
             preload_tier: AtomicU8::new(tier),
             made: OnceLock::new(),
             completion: Completion::default(),
+            owner: AtomicU64::new(0),
             key,
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -445,6 +449,7 @@ impl Pending {
             preload_tier: AtomicU8::new(TIER_NONE),
             made: OnceLock::new(),
             completion: Completion::default(),
+            owner: AtomicU64::new(0),
             key: quad_key(&base.key),
             asked: AtomicU64::new(u64::MAX),
             warmed: AtomicBool::new(false),
@@ -1163,6 +1168,9 @@ fn wait_for(p: &Arc<Pending>, frame: u64) {
         make_here(p);
     } else if p.made.get().is_none() {
         let _noted = crate::stall::doing(crate::stall::Doing::PipelineWait, frame);
+        // claim_for_wait observed MAKING under QUEUE. The owner token is
+        // already visible. Donate before arming, never under DONE_LOCK.
+        boost_pipeline_owner(p);
         let mut held = p.completion.arm();
         let done = &p.completion.done;
         let mut said = Duration::from_secs(60);
@@ -1694,6 +1702,9 @@ pub(crate) fn created(p: Pending) -> Arc<Pending> {
     let lazy = lazy_pipelines();
     let plan = predictions();
     START.call_once(|| {
+        // Start before list IO or any enqueues. The progress worker may be
+        // scheduled late and its 15s throughput windows can miss the first jobs.
+        let _ = STARTUP_SAMPLE.set(BulkSample::collect());
         let replay_drawn = lazy
             && std::env::var_os("LARP_LAZY_DRAWN_REPLAY").is_some_and(|v| v == "1")
             && preload_floor_for(preload_no_depth_mode(), TIER_DRAWN).is_some()
@@ -1860,6 +1871,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
         // A shared shader can have a different live stage from the recorded
         // one. Keep the resolved base for every such exact mask request.
         let mut recorded_masks = HashSet::new();
+        let mut replay_states = super::created::ReplayStates::default();
         let resolved = list.into_iter().filter_map(|listed| {
             let shaders: Option<Vec<Arc<Shader>>> = listed
                 .shaders
@@ -1877,7 +1889,7 @@ fn listed(lazy: bool, replay_drawn: bool, plan: Predictions) {
                 without_shader += 1;
                 return None;
             };
-            let p = Pending::new(shaders, listed.graphics());
+            let p = Pending::new(shaders, replay_states.graphics(&listed));
             if lazy && listed_quad_key(&listed.shaders, &p).as_ref() != p.key() {
                 // A shared container resolved with a different stage.
                 // Let live creation supply this record instead.
@@ -2009,6 +2021,7 @@ fn phases_pending(listing: &AtomicBool, waiting: &AtomicU64) -> bool {
 /// Only the first batch owns the menu gate. New gameplay jobs cannot arm it.
 static HOLD: AtomicBool = AtomicBool::new(false);
 static NO_PROGRESS_THREAD: AtomicBool = AtomicBool::new(false);
+static STARTUP_SAMPLE: OnceLock<BulkSample> = OnceLock::new();
 
 pub(super) fn startup_active() -> bool {
     HOLD.load(Ordering::Relaxed)
@@ -2023,6 +2036,9 @@ fn end_startup_if_idle() -> bool {
     }
     set_worker_phase_locked(&mut queue, &HOLD, false);
     drop(queue);
+    if let Some(start) = STARTUP_SAMPLE.get() {
+        start.report_startup(BulkSample::collect());
+    }
     prebind::finish();
     true
 }
@@ -2223,10 +2239,12 @@ fn stalled_jobs(
     )
 }
 
-fn report_stall(waiting: u64, finished: u64) -> bool {
+fn report_stall(waiting: u64, finished: u64, startup: bool, driver_note: impl FnOnce() -> String) -> bool {
     if waiting > STALLED_TAIL as u64 {
-        // A large backlog (#1142) says little about which jobs are active.
-        // Avoid both the shared map scan and the driver registry lock.
+        // A large backlog (#2774) says little about which jobs are active.
+        // Never scan SHARED here. During startup only, try the same bounded
+        // driver snapshot as the tail. It never waits on a worker.
+        let driver = startup.then(driver_note);
         tracing::warn!(
             waiting, finished,
             workers = WORKERS.load(Ordering::Relaxed),
@@ -2235,17 +2253,18 @@ fn report_stall(waiting: u64, finished: u64) -> bool {
             listing = LISTING.load(Ordering::Relaxed),
             hold = HOLD.load(Ordering::Relaxed),
             at_phases = AT_PHASES.load(Ordering::Relaxed),
+            driver = driver.as_deref(),
             "pipelines: no progress for 30 seconds"
         );
         return true;
     }
     let Ok(shared) = SHARED.try_lock() else { return false };
-    let pending = shared.as_ref().and_then(|map| stalled_jobs(map, recovering_preloads()));
+    let pending = shared.as_ref().and_then(|map| stalled_jobs(map, startup));
     drop(shared);
     tracing::warn!(
         waiting, finished, pending_keys_available = pending.is_some(),
         sampled_pending = pending.as_ref().map_or(0, Vec::len),
-        driver = %super::blobs::stall_note(),
+        driver = %driver_note(),
         "pipelines: no progress for 30 seconds"
     );
     for (state, p) in pending.into_iter().flatten() {
@@ -2287,6 +2306,27 @@ struct BulkSample {
 }
 
 impl BulkSample {
+    // Exactly once on the successful transition, including the no-progress-
+    // thread path. This is elapsed time at the menu gate, not time per PSO.
+    fn report_startup(&self, end: Self) {
+        let work = end.finished.saturating_sub(self.finished);
+        let hold = end.at.saturating_duration_since(self.at);
+        let active = hold.saturating_sub(HOLD_EMPTY);
+        tracing::info!(
+            gate_ms = hold.as_millis() as u64,
+            active_ms = active.as_millis() as u64,
+            finished = work,
+            loaded = end.loaded.saturating_sub(self.loaded),
+            compiled = end.made.saturating_sub(self.made),
+            skipped = end.skipped.saturating_sub(self.skipped),
+            shader_hits = end.shaders.0.saturating_sub(self.shaders.0),
+            shader_misses = end.shaders.1.saturating_sub(self.shaders.1),
+            translation_ms = end.translation_ns[0].saturating_sub(self.translation_ns[0]) / 1_000_000,
+            driver_ms = end.driver_us.1.saturating_sub(self.driver_us.1) / 1000,
+            "pipelines: startup summary"
+        );
+    }
+
     fn collect() -> Self {
         Self {
             at: Instant::now(),
@@ -2369,7 +2409,9 @@ fn progress() {
                 }
             }
             // Report once per stall, even with the banner hidden.
-            stall.check(waiting, finished, Instant::now(), || report_stall(waiting, finished));
+            stall.check(waiting, finished, Instant::now(), || {
+                report_stall(waiting, finished, recovering_preloads(), super::blobs::stall_note)
+            });
             let listing = LISTING.load(Ordering::Acquire);
             let idle = hold && startup_idle(&mut empty_since, listing || waiting != 0, Instant::now());
             if waiting == 0 {
@@ -2466,7 +2508,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>, stage: Loading
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "\u{e000} Biggoose  2.0".into(), tone: Tone::Rgb([218, 234, 255]) },
+                    Span { column: 0, text: "\u{e000} Biggoose  2.1".into(), tone: Tone::Rgb([218, 234, 255]) },
                     Span { column: COLUMNS - percent.len() as u16, text: percent, tone: Tone::Rgb(MINT) },
                 ],
             },
@@ -2801,7 +2843,12 @@ impl Queue {
         Some(p)
     }
 
+    #[cfg(test)]
     fn pop(&mut self, worker: usize) -> Option<Arc<Pending>> {
+        self.pop_any(worker).map(|(p, _)| p)
+    }
+
+    fn pop_any(&mut self, worker: usize) -> Option<(Arc<Pending>, bool)> {
         self.done(worker);
         // A requested entry can have been claimed by a title thread ([`claim`]).
         let requested = std::iter::from_fn(|| self.requested.pop_front())
@@ -2809,6 +2856,7 @@ impl Queue {
         // Compute pipelines ahead of graphics preloads (drawn -> rts=0 shadows
         // -> other graphics_no_depth -> async depth-tested geometry), using
         // lookahead to avoid compiling the same brand-new shader on two workers.
+        let is_requested = requested.is_some();
         let p = requested
             .or_else(|| {
                 std::iter::from_fn(|| self.compute_queued.pop_front())
@@ -2819,7 +2867,7 @@ impl Queue {
             .or_else(|| Self::pop_from_graphics(&mut self.preload_other, &self.compiling))
             .or_else(|| Self::pop_from_graphics(&mut self.queued, &self.compiling))?;
         self.begin(worker, &p);
-        Some(p)
+        Some((p, is_requested))
     }
 
     /// The first queued graphics pipeline in `lane` none of whose shaders
@@ -2992,7 +3040,89 @@ fn leaves(index: usize, steady: usize, holding: bool) -> bool {
     index >= steady && !holding
 }
 
-fn next(worker: usize, plan: &WorkerPlan) -> Option<Arc<Pending>> {
+// Explicit worker counts are capped at 32. Size dynamically for the "low"
+// and "medium" presets on hosts with many processor groups.
+static PIPELINE_WORKER_SLOTS: OnceLock<Box<[WorkerSlot]>> = OnceLock::new();
+
+fn boost_pipeline_owner(p: &Pending) {
+    let Some(slots) = PIPELINE_WORKER_SLOTS.get() else { return };
+    static PRIORITY: OnceLock<i32> = OnceLock::new();
+    let level = *PRIORITY.get_or_init(|| match std::env::var("LARP_PIPELINE_HOLD_PRIORITY") {
+        Ok(v) if v.trim().eq_ignore_ascii_case("normal") => 0,
+        _ => 1,
+    });
+    donate_priority(p, slots, level);
+}
+
+fn donate_priority(p: &Pending, slots: &[WorkerSlot], level: i32) {
+    let Some((index, epoch)) = unpack_owner(p.owner.load(Ordering::Acquire)) else { return };
+    let Some(slot) = slots.get(index) else { return };
+    slot.boost_if_epoch_with(epoch, false, |handle, _, _| {
+        // SAFETY: the registration keeps the duplicate alive under the slot lock.
+        handle != 0 && unsafe {
+            windows_sys::Win32::System::Threading::SetThreadPriority(handle as _, level) != 0
+        }
+    });
+}
+
+struct PipelineOwnerGuard<'a> {
+    p: Arc<Pending>,
+    slot: &'a WorkerSlot,
+    token: u64,
+    requested: bool,
+    bulk: bool,
+    current_bulk: &'a mut Option<bool>,
+}
+
+impl<'a> PipelineOwnerGuard<'a> {
+    fn begin(
+        p: Arc<Pending>, slot: &'a WorkerSlot, index: usize, requested: bool, bulk: bool,
+        current_bulk: &'a mut Option<bool>,
+    ) -> Self {
+        let token = pack_owner(index, slot.begin_recording());
+        p.owner.store(token, Ordering::Release);
+        Self { p, slot, token, requested, bulk, current_bulk }
+    }
+
+    fn prepare(&mut self) {
+        let current_bulk = &mut *self.current_bulk;
+        if *current_bulk != Some(self.bulk) || self.requested && !self.bulk {
+            self.slot.if_unboosted(|| {
+                sync_worker_priority(self.bulk, current_bulk);
+                if self.requested && !self.bulk {
+                    set_compile_priority(0);
+                }
+            });
+        }
+    }
+}
+
+fn set_compile_priority(level: i32) -> bool {
+    use windows_sys::Win32::System::Threading::{GetCurrentThread, SetThreadPriority};
+    // SAFETY: synchronous call on the compiling thread.
+    unsafe { SetThreadPriority(GetCurrentThread(), level) != 0 }
+}
+
+impl Drop for PipelineOwnerGuard<'_> {
+    fn drop(&mut self) {
+        // An unasked warm-up can release and requeue this same Pending
+        // before returning. Never clear its successor's owner.
+        let _ = self.p.owner.compare_exchange(self.token, 0, Ordering::Release, Ordering::Relaxed);
+        self.slot.end_recording();
+        // A donation can beat prepare() after a bulk transition. The restored
+        // baseline then belongs to this job, not to the cached worker mode.
+        if self.slot.is_boosted() {
+            *self.current_bulk = None;
+        }
+        let baseline = if self.bulk { 0 } else { -1 };
+        let restored = self.slot.ensure_normal_with(|_, _, _| set_compile_priority(baseline));
+        if !restored && self.requested && !self.bulk {
+            set_compile_priority(baseline);
+        }
+    }
+}
+
+fn next<'a>(worker: usize, plan: &WorkerPlan, current_bulk: &'a mut Option<bool>) -> Option<PipelineOwnerGuard<'a>> {
     let drawn_floor = drawn_preload_floor();
     let mut queue = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
     let cap = in_world_worker_cap();
@@ -3027,15 +3157,18 @@ fn next(worker: usize, plan: &WorkerPlan) -> Option<Arc<Pending>> {
             continue;
         }
         let popped = match work {
-            Work::Any => queue.pop(worker),
-            Work::Requested => queue.pop_requested(worker),
+            Work::Any => queue.pop_any(worker),
+            Work::Requested => queue.pop_requested(worker).map(|p| (p, true)),
             Work::Parked => {
                 queue.done(worker);
                 None
             }
         };
-        if let Some(p) = popped {
-            return Some(p);
+        if let Some((p, requested)) = popped {
+            // Publish while still holding QUEUE. A failed claim can now
+            // immediately donate priority, even before the first make call.
+            let slot = &PIPELINE_WORKER_SLOTS.get().unwrap()[worker];
+            return Some(PipelineOwnerGuard::begin(p, slot, worker, requested, bulk, current_bulk));
         }
         queue = work.signal().wait(queue).unwrap_or_else(|e| e.into_inner());
     }
@@ -3641,6 +3774,9 @@ fn workers() -> bool {
         let _ = crate::host::host();
         crate::drivercache::start();
         let (plan, adaptive) = worker_count();
+        let slots = PIPELINE_WORKER_SLOTS.get_or_init(|| {
+            (0..plan.spawn).map(|_| WorkerSlot::new()).collect()
+        });
         let prebind_on_worker = prebind::enabled();
         for _ in 0..plan.spawn {
             // Failed spawns must not leave a hole at worker zero, the only
@@ -3654,6 +3790,7 @@ fn workers() -> bool {
                     // Its blobs wait for room in the writers' queue; a
                     // title thread's do not (`super::blobs::queue`).
                     super::blobs::waits_for_room();
+                    let _registration = slots[i].register_current_thread();
                     let mut current_bulk = None;
                     sync_worker_priority(bulk_building(), &mut current_bulk);
                     loop {
@@ -3668,11 +3805,12 @@ fn workers() -> bool {
                             sync_driver_compiler_priority(false);
                         }
                         let asked = Instant::now();
-                        let Some(p) = next(i, &plan) else {
+                        let Some(mut job) = next(i, &plan, &mut current_bulk) else {
                             WORKERS.fetch_sub(1, Ordering::Relaxed);
                             return;
                         };
-                        worker_makes(&p, asked, |p| p.make(prebind_on_worker));
+                        job.prepare();
+                        worker_makes(&job.p, asked, |p| p.make(prebind_on_worker));
                     }
                 });
             if let Err(e) = spawned {
@@ -3881,6 +4019,90 @@ mod tests {
 
     const GIB: u64 = 1 << 30;
 
+    #[cfg(windows)]
+    #[test]
+    fn requested_jobs_run_normal_and_only_the_matching_owner_inherits_priority() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        std::thread::spawn(|| {
+            // SAFETY: querying this test thread synchronously.
+            let priority = || unsafe { GetThreadPriority(GetCurrentThread()) };
+            let slots = [WorkerSlot::new(), WorkerSlot::new()];
+            let _registered = slots[1].register_current_thread();
+            let mut current = Some(false);
+            assert!(set_compile_priority(-1));
+            let mut queue = Queue::new();
+            for requested in [false, true] {
+                let p = Arc::new(Pending::new(Vec::new(), None));
+                queue.push(&p, if requested { REQUESTED } else { QUEUED });
+                let (p, from_requested) = queue.pop_any(1).unwrap();
+                assert_eq!(requested, from_requested);
+                let mut guard = PipelineOwnerGuard::begin(p.clone(), &slots[1], 1, requested, false, &mut current);
+                guard.prepare();
+                assert_eq!(priority(), if requested { 0 } else { -1 });
+                assert!(!claim(&p));
+                std::thread::scope(|s| {
+                    s.spawn(|| donate_priority(&p, &slots, 1)).join().unwrap();
+                });
+                assert_eq!(priority(), 1);
+                guard.prepare();
+                assert_eq!(priority(), 1);
+                drop(guard);
+                assert_eq!(current, None);
+                assert_eq!(priority(), -1);
+                assert_eq!(p.owner.load(Ordering::Acquire), 0);
+            }
+        }).join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn donation_before_bulk_prepare_does_not_leave_gameplay_at_normal_priority() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        std::thread::spawn(|| {
+            let slots = [WorkerSlot::new()];
+            let _registered = slots[0].register_current_thread();
+            let mut current = Some(false);
+            assert!(set_compile_priority(-1));
+            let p = Arc::new(Pending::new(Vec::new(), None));
+            let mut job = PipelineOwnerGuard::begin(p.clone(), &slots[0], 0, false, true, &mut current);
+            donate_priority(&p, &slots, 1);
+            job.prepare();
+            drop(job);
+            assert_eq!(current, None);
+            sync_worker_priority(false, &mut current);
+            // SAFETY: synchronous query of the test thread.
+            assert_eq!(unsafe { GetThreadPriority(GetCurrentThread()) }, -1);
+        }).join().unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_finishing_pipeline_rejects_late_donations_and_keeps_its_successor() {
+        use windows_sys::Win32::System::Threading::{GetCurrentThread, GetThreadPriority};
+        std::thread::spawn(|| {
+            let slots = [WorkerSlot::new(), WorkerSlot::new()];
+            let _registered = slots[0].register_current_thread();
+            assert!(set_compile_priority(-1));
+            let p = Arc::new(Pending::new(Vec::new(), None));
+            std::thread::scope(|s| {
+                let booster = s.spawn(|| {
+                    for _ in 0..2000 { donate_priority(&p, &slots, 1); }
+                });
+                let (mut a, mut b) = (None, None);
+                for _ in 0..200 {
+                    let first = PipelineOwnerGuard::begin(p.clone(), &slots[0], 0, false, false, &mut a);
+                    let next = PipelineOwnerGuard::begin(p.clone(), &slots[1], 1, false, false, &mut b);
+                    drop(first);
+                    assert_eq!(p.owner.load(Ordering::Acquire), next.token);
+                    drop(next);
+                }
+                booster.join().unwrap();
+            });
+            // SAFETY: synchronous query of the test thread after both owners finished.
+            assert_eq!(unsafe { GetThreadPriority(GetCurrentThread()) }, -1);
+        }).join().unwrap();
+    }
+
     #[cfg(panic = "unwind")]
     #[test]
     fn a_make_that_panics_wakes_waiters_and_the_same_worker_runs_the_next_job() {
@@ -4010,6 +4232,28 @@ mod tests {
             });
         }
         assert_eq!(reports, [60, 122, 153]);
+    }
+
+    #[test]
+    fn stalled_backlog_samples_driver_once_during_startup_only() {
+        let start = Instant::now();
+        for startup in [false, true] {
+            let mut watch = StallWatch::default();
+            let mut samples = Vec::new();
+            for (seconds, waiting) in [(0, 50_000), (29, 50_000), (30, 50_000), (60, 50_000), (61, 5), (91, 5)] {
+                watch.check(waiting, 10, start + Duration::from_secs(seconds), || {
+                    report_stall(waiting, 10, startup, || {
+                        samples.push(seconds);
+                        "pipeline calls unavailable".into()
+                    })
+                });
+            }
+            if startup {
+                assert_eq!(samples, [30, 91]);
+            } else {
+                assert!(samples.is_empty());
+            }
+        }
     }
 
     #[test]

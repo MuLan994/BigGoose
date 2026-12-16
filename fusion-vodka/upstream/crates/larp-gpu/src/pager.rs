@@ -1987,8 +1987,8 @@ fn elastic_next(
     room: u64,
     target: u64,
 ) -> u64 {
-    if refused > 0 && card.saturating_sub(room) + ELASTIC_STEP <= target && budget < most {
-        return (budget + ELASTIC_STEP).min(most);
+    if refused > 0 && card.saturating_sub(room).saturating_add(ELASTIC_STEP) <= target && budget < most {
+        return budget.saturating_add(ELASTIC_STEP).min(most);
     }
     if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
         // Never under the pool's use, rounded up to a step.

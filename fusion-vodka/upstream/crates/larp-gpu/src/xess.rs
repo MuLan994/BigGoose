@@ -338,9 +338,21 @@ struct State {
     initialised: Option<u32>,
     velocity_scale: [f32; 2],
     exposure_multiplier: f32,
-    /// A dispatch since the context was initialised: the first resets the
-    /// history.
+    /// Only the immediately preceding successful dispatch owns valid history.
     evaluated: bool,
+}
+
+impl State {
+    // Invalidate before any fallible SDK call, including exposure lookup.
+    // Only the same locked dispatch can publish its successful history.
+    fn begin_dispatch(&mut self, requested: bool) -> bool {
+        let valid = std::mem::take(&mut self.evaluated);
+        requested || !valid
+    }
+
+    fn finish_dispatch(&mut self, result: i32) {
+        self.evaluated = result >= SUCCESS;
+    }
 }
 
 // SAFETY: the runtime's context is used under `state`'s lock alone.
@@ -367,6 +379,14 @@ pub(crate) struct Context {
     max_render: [u32; 2],
     output: [u32; 2],
     quality: i32,
+}
+
+impl Context {
+    pub(crate) fn missed(&self) {
+        if let Some(runtime) = &self.runtime {
+            runtime.state.lock().unwrap_or_else(|e| e.into_inner()).evaluated = false;
+        }
+    }
 }
 
 /// The init flags for the title's create flags, with or without the
@@ -482,19 +502,22 @@ fn negate_jitter() -> bool {
 
 /// Records XeSS into the title's host list where its dispatch stands. Ok:
 /// recorded (the list then holds the context's share); the caller does the
-/// rest a recorded upscale is followed by.
+/// rest a recorded upscale is followed by. Return the reset actually used
+/// to stop interpolation across failed submissions, just as FSR does.
 pub(crate) fn dispatch(
     ctx: &Context,
     list: &crate::host::HostList,
     state: &mut crate::draw::State,
     d: &Dispatch,
-) -> Result<(), ()> {
+) -> Result<bool, ()> {
     let _zone = larp_tracy::zone!("upscaler: XeSS execute");
     let (Some(api), Some(runtime)) = (API.get(), ctx.runtime.as_ref()) else {
+        ctx.missed();
         SKIPPED.fetch_add(1, Relaxed);
         return Err(());
     };
     if d.upscale != ctx.output || d.render[0] > ctx.max_render[0] || d.render[1] > ctx.max_render[1] {
+        ctx.missed();
         SKIPPED.fetch_add(1, Relaxed);
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -517,6 +540,7 @@ pub(crate) fn dispatch(
         crate::dlss::output_resource(list, d.output),
     );
     let (Some(color), Some(depth), Some(vectors), Some(output)) = found else {
+        ctx.missed();
         SKIPPED.fetch_add(1, Relaxed);
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
@@ -533,6 +557,7 @@ pub(crate) fn dispatch(
     };
     let exposure = crate::dlss::input_resource(list, d.exposure);
     let mut s = runtime.state.lock().unwrap_or_else(|e| e.into_inner());
+    let reset = s.begin_dispatch(d.reset);
     let flags = match s.initialised {
         Some(flags) => flags,
         None => {
@@ -618,7 +643,7 @@ pub(crate) fn dispatch(
         output: output.as_raw(),
         jitter,
         exposure: 1.0,
-        reset_history: u32::from(d.reset || !s.evaluated),
+        reset_history: u32::from(reset),
         input: d.render,
         color_base: [0, 0],
         velocity_base: [0, 0],
@@ -633,6 +658,7 @@ pub(crate) fn dispatch(
     // SAFETY: an initialised context, an open host list and live host
     // resources in the states the runtime asks.
     let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
+    s.finish_dispatch(result);
     drop(s);
     // The runtime set its own heaps, root signature and pipeline.
     state.after_foreign(list);
@@ -642,9 +668,8 @@ pub(crate) fn dispatch(
         once_failed("executing", result);
         return Err(());
     }
-    runtime.state.lock().unwrap_or_else(|e| e.into_inner()).evaluated = true;
     EVALUATED.fetch_add(1, Relaxed);
-    Ok(())
+    Ok(reset)
 }
 
 /// The XeSS part of the upscaler's report line (diagnostics builds).
@@ -666,6 +691,28 @@ pub(crate) fn report(frames: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn failed_or_skipped_dispatch_breaks_only_this_contexts_history() {
+        let mut first = State::default();
+        let mut second = State::default();
+        for state in [&mut first, &mut second] {
+            assert!(state.begin_dispatch(false));
+            state.finish_dispatch(SUCCESS);
+        }
+        assert!(!first.begin_dispatch(false));
+        first.finish_dispatch(SUCCESS - 1);
+        assert!(first.begin_dispatch(false));
+        // Early return before execute, e.g. missing an exposure texture.
+        assert!(first.begin_dispatch(false));
+        first.finish_dispatch(SUCCESS + 1);
+        assert!(!first.begin_dispatch(false));
+        assert!(!second.begin_dispatch(false));
+        first.finish_dispatch(SUCCESS);
+        assert!(first.begin_dispatch(true));
+        first.finish_dispatch(SUCCESS);
+        assert!(!first.begin_dispatch(false));
+    }
 
     #[test]
     fn presets_hold_the_title_ratios() {

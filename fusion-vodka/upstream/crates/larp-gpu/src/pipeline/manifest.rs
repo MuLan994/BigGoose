@@ -156,6 +156,15 @@ const RUNTIME_ONLY: &[&str] = &[
     "LARP_OVERLAY_THEME",
     "LARP_DLSS_PRESET",
     "LARP_XESS_FG",
+    // These select presentation / pacing, adjust interpolation at run time,
+    // or record device faults. None changes a title PSO. Keep extension
+    // loaders, shader switches and unrelated D3D12 flags in the identity.
+    "LARP_FRAME_GENERATION",
+    "LARP_FRAME_GENERATOR",
+    "LARP_REFLEX",
+    "LARP_FG_PAUSE_SPEED",
+    "LARP_MVFG_GHOST",
+    "LARP_D3D12_DRED",
     // Frame pacing and memory reporting do not change pipeline descriptions.
     "LARP_FRAME_RATE",
     "LARP_MEM_LOG",
@@ -939,6 +948,8 @@ mod tests {
         for key in [
             "LARP_NO_TEARING", "LARP_PERF_OVERLAY", "LARP_PANEL_SCALE", "LARP_OVERLAY_THEME", "LARP_DLSS_PRESET",
             "LARP_XESS_FG", "Larp_Input_Script", "LARP_PROMPTS", "LARP_MNK_BINDINGS", "LARP_DS_TRIGGERS",
+            "LARP_FRAME_GENERATION", "LARP_FRAME_GENERATOR", "LARP_REFLEX",
+            "LARP_FG_PAUSE_SPEED", "LARP_MVFG_GHOST", "LARP_D3D12_DRED",
             "LARP_DS_TRIGGER_STRENGTH", "LARP_DS_TRIGGER_RUMBLE", "LARP_DS_HAPTICS", "LARP_DS_LIGHTBAR",
             "LARP_DS_TOUCHPAD", "LARP_DS_SDL", "LARP_OWNED", "LARP_DSTORAGE_CACHE_GB", "LARP_DSTORAGE_PRIORITY",
             "LARP_SUBRENDER_WORKERS", "LARP_ADAPTIVE_MIP_LIMITS",
@@ -982,6 +993,9 @@ mod tests {
             "LARP_FSR_PATH_EXTRA",
             "LARP_MIXER_CADENCE_UNKNOWN", "LARP_PIPELINE_RECOVERY_UNKNOWN",
             "LARP_FRAME_RATE_UNKNOWN", "LARP_MEM_LOG_UNKNOWN",
+            "LARP_FRAME_GENERATION_UNKNOWN", "LARP_FRAME_GENERATOR_UNKNOWN", "LARP_REFLEX_UNKNOWN",
+            "LARP_FG_PAUSE_SPEED_UNKNOWN", "LARP_MVFG_GHOST_UNKNOWN", "LARP_D3D12_DRED_UNKNOWN",
+            "LARP_D3D12_DEBUG", "LARP_D3D12_GBV", "LARP_PINGPONG_EXCHANGE", "LARP_PROMOTE_BINDINGS",
             "LARP_MFG_UNLOCKER", "LARP_RT", "LARP_AMD_GLASS_PREPASS", "VKD3D_CONFIG",
         ] {
             assert!(with(key).is_none(), "{key} must stay in the identity");

@@ -9,6 +9,10 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use windows::Win32::Devices::Display::{
+    DISPLAYCONFIG_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME, DISPLAYCONFIG_DEVICE_INFO_HEADER,
+    DisplayConfigGetDeviceInfo,
+};
 use windows::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_12_0;
 use windows::Win32::Graphics::Direct3D12::*;
@@ -22,6 +26,7 @@ use windows::core::{Interface, PCWSTR, w};
 
 use crate::askwhy::{Ask, Who};
 use crate::hostmem::Pool;
+use crate::pipeline::{WindowsIdentity, set_windows_identity};
 
 mod cardwait;
 mod sweepfree;
@@ -1821,7 +1826,19 @@ pub(crate) fn fail(what: std::fmt::Arguments) -> ! {
         // SAFETY: a plain query.
         if let Err(e) = unsafe { host.device.GetDeviceRemovedReason() } {
             removed = true;
+            let list_failure = text.starts_with("a host command list did not reset (")
+                || text == "no host list for the submission prelude";
             text.push_str(&format!("; device removed: {e}"));
+            // The relay may not get to diagnose the removal before a second
+            // thread sees a reset failure. Do not walk our list or allocation
+            // maps here: the reporting thread may already hold their locks.
+            if list_failure {
+                if dred_hw_on() {
+                    text.push_str(&host.list_failure_dred());
+                } else {
+                    text.push_str(DRED_OFF);
+                }
+            }
             log_removal_context();
         }
         match host.log_messages() {
@@ -2287,6 +2304,150 @@ fn adapter_filter_rejects_software_and_accepts_both_hardware_vendors() {
     assert!(!hardware_adapter(&desc));
 }
 
+// Native adapter identity and tests from LARP PR #376 (vendored larp-v130).
+/// Native driver blob compatibility for the adapter selected by D3D12.
+pub(crate) fn windows_pipeline_identity(adapter: &IDXGIAdapter3, pix: bool) -> Option<WindowsIdentity> {
+    // SAFETY: the live adapter fills a descriptor with value fields.
+    let desc = unsafe { adapter.GetDesc1() }.ok()?;
+    // The LUID addresses this adapter in the current boot. Windows returns a
+    // device interface path, which identifies the instance across boots.
+    let mut name = DISPLAYCONFIG_ADAPTER_NAME {
+        header: DISPLAYCONFIG_DEVICE_INFO_HEADER {
+            r#type: DISPLAYCONFIG_DEVICE_INFO_GET_ADAPTER_NAME,
+            size: size_of::<DISPLAYCONFIG_ADAPTER_NAME>() as u32,
+            adapterId: desc.AdapterLuid,
+            id: 0,
+        },
+        ..Default::default()
+    };
+    // SAFETY: the header starts a writable packet of its declared size.
+    let status = unsafe { DisplayConfigGetDeviceInfo((&raw mut name).cast()) };
+    let display_path = (status == 0).then_some(name.adapterDevicePath.as_slice());
+    let (identity_name, used_description) = adapter_identity_name(&desc, display_path);
+    if used_description {
+        tracing::debug!(
+            status,
+            "host adapter: using DXGI description for native pipeline identity"
+        );
+    }
+    // SAFETY: DXGI accepts this IID to report the selected adapter's driver
+    // package version, shared by its D3D9, D3D11 and D3D12 UMDs since WDDM 2.3.
+    let driver = unsafe { adapter.CheckInterfaceSupport(&IDXGIDevice::IID) }
+        .inspect_err(|error| tracing::debug!(%error, "host adapter: no driver package version"))
+        .ok()? as u64;
+    adapter_identity(&desc, &identity_name, driver, pix)
+}
+
+// A display-less adapter still has a stable DXGI description. Prefix it so
+// it cannot collide with a display path; the identity also hashes its PCI IDs.
+fn adapter_identity_name(
+    desc: &DXGI_ADAPTER_DESC1,
+    display_path: Option<&[u16]>,
+) -> (Vec<u16>, bool) {
+    if let Some(path) = display_path
+        && let Some(end) = path.iter().position(|&unit| unit == 0).filter(|&end| end != 0)
+    {
+        return (path[..=end].to_vec(), false);
+    }
+    // An empty description would give every unnamed device with the same
+    // PCI IDs the same "desc:" key. Keep this case in memory only.
+    if desc.Description[0] == 0 {
+        return (Vec::new(), true);
+    }
+    let mut name: Vec<u16> = "desc:".encode_utf16().collect();
+    name.extend(
+        desc.Description
+            .iter()
+            .copied()
+            .take_while(|&unit| unit != 0),
+    );
+    name.push(0);
+    (name, true)
+}
+
+fn adapter_identity(desc: &DXGI_ADAPTER_DESC1, name: &[u16], driver: u64, pix: bool) -> Option<WindowsIdentity> {
+    if desc.Flags & (DXGI_ADAPTER_FLAG_SOFTWARE.0 | DXGI_ADAPTER_FLAG_REMOTE.0) as u32 != 0
+        || desc.VendorId == 0
+        || desc.DeviceId == 0
+        || driver == 0
+    {
+        return None;
+    }
+    let end = name.iter().position(|&unit| unit == 0).filter(|&end| end != 0)?;
+    let mut hash = blake3::Hasher::new();
+    for id in [desc.VendorId, desc.DeviceId, desc.SubSysId, desc.Revision] {
+        hash.update(&id.to_le_bytes());
+    }
+    for &unit in &name[..end] {
+        let unit = u8::try_from(unit).map_or(unit, |ascii| u16::from(ascii.to_ascii_lowercase()));
+        hash.update(&unit.to_le_bytes());
+    }
+    Some(WindowsIdentity { adapter: *hash.finalize().as_bytes(), driver, pix })
+}
+
+#[cfg(test)]
+#[test]
+fn windows_pipeline_identity_uses_device_instance_across_luid_changes() {
+    let mut desc = DXGI_ADAPTER_DESC1 { VendorId: 1, DeviceId: 2, ..Default::default() };
+    let a = adapter_identity(&desc, &[65, 0], 1, false).unwrap();
+    desc.AdapterLuid.LowPart = 3;
+    desc.AdapterLuid.HighPart = 4;
+    let restarted = adapter_identity(&desc, &[65, 0], 1, false).unwrap();
+    let recased = adapter_identity(&desc, &[97, 0], 1, false).unwrap();
+    let other_adapter = adapter_identity(&desc, &[66, 0], 1, false).unwrap();
+    assert_eq!(a.adapter, restarted.adapter);
+    assert_eq!(a.adapter, recased.adapter);
+    assert_ne!(a.adapter, other_adapter.adapter);
+    assert!(adapter_identity(&desc, &[0], 1, false).is_none());
+    assert!(adapter_identity(&desc, &[65], 1, false).is_none());
+    assert!(adapter_identity(&desc, &[65, 0], 0, false).is_none());
+}
+
+#[cfg(test)]
+#[test]
+fn headless_adapters_are_named_by_their_description() {
+    let mut desc = DXGI_ADAPTER_DESC1 {
+        VendorId: 0x10de,
+        DeviceId: 0x1f0b,
+        ..Default::default()
+    };
+    let (missing, _) = adapter_identity_name(&desc, None);
+    assert!(adapter_identity(&desc, &missing, 1, false).is_none());
+    desc.Description[..4].copy_from_slice(&[78, 86, 73, 0]);
+
+    let (fallback, used_description) = adapter_identity_name(&desc, None);
+    let expected: Vec<u16> = "desc:NVI".encode_utf16().chain([0]).collect();
+    assert!(used_description);
+    assert_eq!(fallback, expected);
+    let (empty_path, used_description) = adapter_identity_name(&desc, Some(&[0, 0]));
+    assert!(used_description);
+    assert_eq!(empty_path, fallback);
+    let (unterminated_path, used_description) = adapter_identity_name(&desc, Some(&[65]));
+    assert!(used_description);
+    assert_eq!(unterminated_path, fallback);
+    let path = [65, 0];
+    let (display_name, used_description) = adapter_identity_name(&desc, Some(&path));
+    assert!(!used_description);
+    assert_eq!(display_name, path);
+
+    let identity = adapter_identity(&desc, &fallback, 1, false).unwrap();
+    desc.AdapterLuid.LowPart = 3;
+    desc.AdapterLuid.HighPart = 4;
+    let (restarted_name, _) = adapter_identity_name(&desc, None);
+    let restarted = adapter_identity(&desc, &restarted_name, 1, false).unwrap();
+    assert_eq!(identity.adapter, restarted.adapter);
+
+    desc.Description[0] = 110;
+    let (recased_name, _) = adapter_identity_name(&desc, None);
+    let recased = adapter_identity(&desc, &recased_name, 1, false).unwrap();
+    assert_eq!(identity.adapter, recased.adapter);
+
+    let other = DXGI_ADAPTER_DESC1 { VendorId: 0x10de, DeviceId: 0x1f02, ..desc };
+    let (other_name, _) = adapter_identity_name(&other, None);
+    let other_identity = adapter_identity(&other, &other_name, 1, false).unwrap();
+    assert_ne!(identity.adapter, other_identity.adapter);
+}
+
 fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
     // Before the device: vkd3d-proton reads its options when it is made.
     crate::pipeline::prepare_host();
@@ -2348,6 +2509,13 @@ fn create(usage: HostUse) -> Result<Host, DeviceFailure> {
         }
         let (device, selected, desc) = select_device(usage)?;
         let adapter = selected.cast::<IDXGIAdapter3>().ok();
+        if !on_wine() {
+            // Check after PIX loading and device selection. PIX can also
+            // launch us with its capturer preloaded. Timing capture alone
+            // does not change the GPU pipeline blob compatibility scope.
+            let pix = crate::pix::capturing() || GetModuleHandleW(w!("WinPixGpuCapturer.dll")).is_ok();
+            set_windows_identity(adapter.as_ref().and_then(|a| windows_pipeline_identity(a, pix)));
+        }
         let nvidia = desc.VendorId == 0x10de;
         let amd = desc.VendorId == 0x1002;
         let rdna2 = amd && larp_shader::emit::rdna2_device(desc.DeviceId);
@@ -12171,6 +12339,48 @@ impl Host {
         None
     }
 
+    /// A bounded hardware-only snapshot for reset/prelude failure paths.
+    /// Never follow allocation names or take application resource locks.
+    fn list_failure_dred(&self) -> String {
+        let Ok(dred) = self.device.cast::<ID3D12DeviceRemovedExtendedData1>() else {
+            return "; no device-removed data from this D3D12".to_owned();
+        };
+        // SAFETY: on device removal the D3D12 runtime owns these read-only
+        // nodes and their command history for the lifetime of the device.
+        unsafe {
+            let mut text = match dred.GetPageFaultAllocationOutput1() {
+                Ok(fault) if fault.PageFaultVA != 0 => format!(
+                    "; DRED page fault; recently freed allocations it lay in: {}",
+                    if fault.pHeadRecentFreedAllocationNode.is_null() { "none" } else { "present" }
+                ),
+                Ok(_) => "; no page fault recorded".to_owned(),
+                Err(_) => "; no page-fault data".to_owned(),
+            };
+            if let Ok(output) = dred.GetAutoBreadcrumbsOutput() {
+                let mut node = output.pHeadAutoBreadcrumbNode;
+                let mut reported = 0;
+                for _ in 0..64 {
+                    let Some(entry) = node.as_ref() else { break };
+                    node = entry.pNext;
+                    let Some(&done) = entry.pLastBreadcrumbValue.as_ref() else { continue };
+                    if done == 0 || !complete_breadcrumb_history(done, entry.BreadcrumbCount)
+                        || entry.pCommandHistory.is_null()
+                    {
+                        continue;
+                    }
+                    let next = *entry.pCommandHistory.add(done as usize);
+                    text.push_str(&format!(
+                        "; a list stopped at command {done} of {} ({})",
+                        entry.BreadcrumbCount, op_text(next)
+                    ));
+                    reported += 1;
+                    if reported == 3 { break; }
+                }
+            }
+            text
+        }
+    }
+
     /// With `LARP_D3D12_DRED`: the faulting address and the allocations
     /// it lies in (by the names we give them) or the title memory copy just
     /// below it; for each list that did not finish, the command it stopped
@@ -12267,7 +12477,7 @@ impl Host {
             let mut plain = crumbs.pHeadAutoBreadcrumbNode;
             while let Some(p) = plain.as_ref() {
                 let done = p.pLastBreadcrumbValue.as_ref().copied().unwrap_or(0);
-                if done < p.BreadcrumbCount && !p.pCommandHistory.is_null() {
+                if complete_breadcrumb_history(done, p.BreadcrumbCount) && !p.pCommandHistory.is_null() {
                     let history =
                         std::slice::from_raw_parts(p.pCommandHistory, p.BreadcrumbCount as usize);
                     text.push_str(&format!(
@@ -17473,6 +17683,12 @@ fn in_flight(history: &[D3D12_AUTO_BREADCRUMB_OP], markers: &[(u32, String)], do
 /// that none were kept.
 const DRED_OFF: &str = "; no GPU diagnostics requested. Enable GPU crash details in Settings > Advanced to collect DRED data.";
 
+// DRED retains only the last 65,536 operations in a ring. Once it wraps,
+// a contiguous slice indexed from the first marker cannot be reconstructed.
+fn complete_breadcrumb_history(done: u32, count: u32) -> bool {
+    done < count && count <= 65_536
+}
+
 /// A breadcrumb command for a device-removed report: its number in the
 /// runtime's enumeration and the list method that records it.
 fn op_text(op: D3D12_AUTO_BREADCRUMB_OP) -> String {
@@ -19581,6 +19797,16 @@ mod mips_retire_batch_tests {
 #[cfg(test)]
 mod removal_report_tests {
     use super::*;
+
+    #[test]
+    fn dred_skips_missing_completed_and_wrapped_history() {
+        assert!(!complete_breadcrumb_history(0, 0));
+        assert!(complete_breadcrumb_history(0, 1));
+        assert!(complete_breadcrumb_history(65_535, 65_536));
+        assert!(!complete_breadcrumb_history(1, 1));
+        assert!(!complete_breadcrumb_history(65_536, 65_537));
+        assert!(!complete_breadcrumb_history(1, u32::MAX));
+    }
 
     #[test]
     fn breadcrumb_ops_and_allocations_are_named() {

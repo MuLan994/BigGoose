@@ -13,7 +13,10 @@
 //! it had compiled (two runs compiled the same 2,500 one after
 //! the other).
 //!
-//! - An entry is `blobs/<first two hex digits>/<the rest>` beside the
+//! - Native Windows scopes driver binaries by display adapter, driver
+//!   version and PIX. Creation history stays shared. The legacy unscoped
+//!   native directory is never used as a fallback.
+//!   An entry is `<scope>/<first two hex digits>/<the rest>` beside the
 //!   library's file: a header of ours (a tag, the blob's length and a hash
 //!   of it), then the host's blob. A file that is short, of another tag or
 //!   whose hash does not match is counted as damaged and taken as absent.
@@ -71,26 +74,52 @@ pub(crate) fn dir() -> Option<&'static PathBuf> {
     DIR.get()
 }
 
-/// The entries' folder: one of its own with the GPU capture library in
-/// the process, which the host takes no other run's pipelines with
-/// (`crate::pix`), and under vkd3d-proton one for each host the blobs are
-/// made for ([`vkd3d_host`]).
+// Native scope compatible with LARP PR #376 (vendored larp-v130).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct WindowsIdentity {
+    pub(crate) adapter: [u8; 32],
+    pub(crate) driver: u64,
+    pub(crate) pix: bool,
+}
+
+static WINDOWS_IDENTITY: OnceLock<Option<WindowsIdentity>> = OnceLock::new();
+static ENTRIES: OnceLock<Option<PathBuf>> = OnceLock::new();
+
+pub(crate) fn set_windows_identity(identity: Option<WindowsIdentity>) {
+    let _ = WINDOWS_IDENTITY.set(identity);
+}
+
+fn windows_entries(root: &Path, identity: Option<WindowsIdentity>) -> Option<PathBuf> {
+    let identity = identity.filter(|i| i.driver != 0 && i.adapter != [0; 32])?;
+    let adapter = blake3::Hash::from_bytes(identity.adapter);
+    let mode = if identity.pix { "pix" } else { "plain" };
+    Some(root.join(format!("blobs-windows-v1-{adapter}-{:016x}-{mode}", identity.driver)))
+}
+
+/// Never freeze a missing identity in an early, pre-device probe. The
+/// manifest and the disk index must agree on the same directory.
 fn entries() -> Option<&'static Path> {
-    static ENTRIES: OnceLock<PathBuf> = OnceLock::new();
+    if let Some(dir) = ENTRIES.get() {
+        return dir.as_deref();
+    }
     let dir = DIR.get()?;
-    Some(
-        ENTRIES
-            .get_or_init(|| {
-                if crate::pix::capturing() {
-                    dir.join("blobs-pix")
-                } else if let Some(host) = vkd3d_host() {
-                    dir.join(format!("blobs-{host}"))
-                } else {
-                    dir.join("blobs")
-                }
-            })
-            .as_path(),
-    )
+    if crate::host::on_wine() {
+        return ENTRIES.get_or_init(|| Some(if crate::pix::capturing() {
+            dir.join("blobs-pix")
+        } else if let Some(host) = vkd3d_host() {
+            dir.join(format!("blobs-{host}"))
+        } else {
+            dir.join("blobs")
+        })).as_deref();
+    }
+    let identity = *WINDOWS_IDENTITY.get()?;
+    ENTRIES.get_or_init(|| {
+        let scoped = windows_entries(dir, identity);
+        let scope = if scoped.is_none() { "memory" }
+            else if identity.is_some_and(|i| i.pix) { "windows-pix" } else { "windows" };
+        tracing::info!(scope, "pipeline blobs: cache scope");
+        scoped
+    }).as_deref()
 }
 
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
@@ -457,6 +486,8 @@ fn disk_index(dir: &Path) -> &'static DiskIndex {
 fn invalidate_indexed(name: &str) {
     if let (Some(dir), Some(key)) = (entries(), parse_hex(name)) {
         disk_index(dir).remove(&key);
+    } else if memory_only() {
+        RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
     }
 }
 
@@ -520,7 +551,9 @@ pub(crate) fn on_disk(name: &str) -> bool {
     if QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|q| q.contains_key(name)) {
         return true;
     }
-    let Some(dir) = entries() else { return false };
+    let Some(dir) = entries() else {
+        return memory_only() && RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).blobs.contains_key(name);
+    };
     if let Some(key) = parse_hex(name) {
         return disk_index(dir).contains(&key);
     }
@@ -542,7 +575,14 @@ fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
         return Found::Blob(blob.clone());
     }
-    let Some(dir) = entries() else { return Found::Absent };
+    let Some(dir) = entries() else {
+        if memory_only()
+            && let Some(blob) = RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).blobs.get(name)
+        {
+            return Found::Blob(Arc::clone(blob));
+        }
+        return Found::Absent;
+    };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
     let bytes = std::fs::read(path_of(dir, name));
@@ -702,6 +742,48 @@ pub(crate) static PASSED_OVER: AtomicU64 = AtomicU64::new(0);
 /// Blobs handed to the writer and not on disk yet, by name: a second
 /// pipeline of the same name meanwhile is given this one.
 static QUEUED: Mutex<Option<HashMap<String, Arc<[u8]>>>> = Mutex::new(None);
+
+// A driver without an identifiable version must not read or populate any
+// disk scope. Keep a small FIFO for same-process reuse instead. It has no
+// writer, never claims on-disk validity, and is dropped on process exit.
+fn memory_only() -> bool {
+    matches!(ENTRIES.get(), Some(None))
+}
+
+#[derive(Default)]
+struct Resident {
+    blobs: HashMap<String, Arc<[u8]>>,
+    order: std::collections::VecDeque<String>,
+    bytes: u64,
+}
+
+static RESIDENT: std::sync::LazyLock<Mutex<Resident>> = std::sync::LazyLock::new(Mutex::default);
+
+impl Resident {
+    fn remove(&mut self, name: &str) {
+        if let Some(old) = self.blobs.remove(name) {
+            self.order.retain(|key| key != name);
+            self.bytes -= old.len() as u64;
+        }
+    }
+
+    fn insert(&mut self, name: &str, blob: Arc<[u8]>, cap: u64) {
+        self.remove(name);
+        let len = blob.len() as u64;
+        let fits = len != 0 && len <= cap;
+        let target = if fits { cap - len } else { cap };
+        while self.bytes > target || (fits && self.blobs.len() >= 8192) {
+            let Some(key) = self.order.pop_front() else { break };
+            if let Some(old) = self.blobs.remove(&key) {
+                self.bytes -= old.len() as u64;
+            }
+        }
+        if !fits { return; }
+        self.bytes += len;
+        self.order.push_back(name.to_owned());
+        self.blobs.insert(name.to_owned(), blob);
+    }
+}
 
 /// Both a cached load and a fresh compilation can enter the driver compiler.
 /// Keep the guard inside the attempt so a refused load still takes the usual
@@ -1001,6 +1083,12 @@ fn ensure_parent_dir(parent: &Path) -> std::io::Result<()> {
 fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
     let len = blob.len() as u64;
     let cap = queue_cap(crate::host::available_commit_headroom());
+    if entries().is_none() {
+        if memory_only() {
+            RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).insert(name, blob, cap.min(128 << 20));
+        }
+        return;
+    }
     let patience = room_patience();
     let began = Instant::now();
     let room = QUEUED_BYTES.acquire(len, cap, patience);
@@ -1447,10 +1535,44 @@ mod tests {
     }
 
     #[test]
+    fn legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory() {
+        let root = Path::new("cache");
+        let a = WindowsIdentity { adapter: [1; 32], driver: 123, pix: false };
+        let path = windows_entries(root, Some(a)).unwrap();
+        assert!(path.file_name().unwrap().to_str().unwrap().ends_with("-000000000000007b-plain"));
+        for other in [
+            WindowsIdentity { adapter: [2; 32], ..a },
+            WindowsIdentity { driver: 124, ..a },
+            WindowsIdentity { pix: true, ..a },
+        ] {
+            let different = windows_entries(root, Some(other)).unwrap();
+            assert_ne!(different, path);
+            assert_ne!(different, root.join("blobs-pix"));
+            assert_ne!(different, root.join("blobs"));
+        }
+        assert_eq!(windows_entries(root, Some(a)), Some(path));
+        assert_eq!(windows_entries(root, None), None);
+        assert_eq!(windows_entries(root, Some(WindowsIdentity { driver: 0, ..a })), None);
+        assert_eq!(windows_entries(root, Some(WindowsIdentity { adapter: [0; 32], ..a })), None);
+        let mut resident = Resident::default();
+        resident.insert("a", Arc::from(&b"one"[..]), 6);
+        resident.insert("b", Arc::from(&b"two"[..]), 6);
+        resident.insert("a", Arc::from(&b"new"[..]), 6);
+        resident.insert("c", Arc::from(&b"add"[..]), 6);
+        assert_eq!(&*resident.blobs["a"], b"new");
+        assert!(!resident.blobs.contains_key("b"));
+        assert_eq!(resident.bytes, 6);
+        resident.insert("a", Arc::from(&b"bad"[..]), 0);
+        assert_eq!(resident.bytes, 0);
+        assert!(Resident::default().blobs.is_empty());
+    }
+
+    #[test]
     fn flush_waits_for_writes_on_every_shard() -> std::io::Result<()> {
         let root = std::env::temp_dir().join(format!("larp-blob-writers-{}", std::process::id()));
         std::fs::create_dir(&root)?;
         use_pipeline_cache(root.clone());
+        set_windows_identity(Some(WindowsIdentity { adapter: [7; 32], driver: 42, pix: false }));
         let dir = entries().expect("pipeline cache has an entries directory");
         assert!(dir.starts_with(&root));
 

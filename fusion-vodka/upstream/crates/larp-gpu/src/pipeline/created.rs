@@ -241,7 +241,7 @@ const IO_BUFFER: usize = 1024 * 1024;
 
 /// A missing file has no entries. Propagate other errors so a subsequent
 /// save retries the scan before truncating either file.
-fn index_file(path: &Path, tag: &[u8; 8], key: fn(&[u8]) -> Option<String>) -> io::Result<(HashSet<String>, u64)> {
+fn index_file(path: &Path, tag: &[u8; 8], key: impl FnMut(&[u8]) -> Option<String>) -> io::Result<(HashSet<String>, u64)> {
     let file = match std::fs::File::open(path) {
         Ok(file) => file,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok((HashSet::new(), 0)),
@@ -254,7 +254,7 @@ fn index_file(path: &Path, tag: &[u8; 8], key: fn(&[u8]) -> Option<String>) -> i
 fn index_records(
     input: impl Read,
     tag: &[u8; 8],
-    key: fn(&[u8]) -> Option<String>,
+    mut key: impl FnMut(&[u8]) -> Option<String>,
 ) -> io::Result<(HashSet<String>, u64)> {
     let mut keys = HashSet::new();
     let whole = read_records(input, tag, |body| {
@@ -316,7 +316,10 @@ fn read_records(
 }
 
 fn load_disk(dir: &Path) -> io::Result<Disk> {
-    let (keys, whole) = index_file(&dir.join(FILE), TAG, indexed_key)?;
+    let (keys, whole) = {
+        let mut index = DescriptionIndex::default();
+        index_file(&dir.join(FILE), TAG, |body| index.key(body))?
+    };
     let (shaders, shaders_whole) = index_file(&dir.join(SHADERS_FILE), SHADERS_TAG, |body| {
         Some(blake3::hash(body).to_hex()[..16].to_owned())
     })?;
@@ -900,6 +903,26 @@ impl Stream {
     }
 }
 
+// A duplicate Pending is dropped immediately after interning. Without a
+// temporary owner its stream's Weak then expires between every two records.
+// Keep a bounded set only for this replay. No change to the shared PSO map.
+const MAX_SHARED_STATES: usize = 4096;
+#[derive(Default)]
+pub(super) struct ReplayStates(Vec<Arc<GraphicsState>>);
+
+impl ReplayStates {
+    pub(super) fn graphics(&mut self, record: &Listed) -> Option<Arc<GraphicsState>> {
+        let stream = record.state.as_ref()?;
+        let pin = self.0.len() < MAX_SHARED_STATES && Rc::strong_count(stream) > 1
+            && stream.bytes.len() <= 4096 && stream.decoded.borrow().strong_count() == 0;
+        let state = record.graphics()?;
+        if pin {
+            self.0.push(state.clone());
+        }
+        Some(state)
+    }
+}
+
 impl Listed {
     pub(crate) fn graphics(&self) -> Option<Arc<GraphicsState>> {
         let stream = self.state.as_ref()?;
@@ -992,7 +1015,53 @@ fn record_key(shaders: &[(&str, String)], graphics: Option<&GraphicsState>) -> S
     super::make::key_of(shaders.iter().map(|(stage, hash)| (*stage, hash.as_str())), graphics)
 }
 
-/// The save index reuses the record buffer. Decode directly from that borrow.
+// Saving scans all records even when most describe the same state. Memoize
+// only validated, byte-identical streams. Never key by a truncated digest,
+// pointers or shader names. Keep stage order in every single PSO key.
+#[derive(Default)]
+struct DescriptionIndex {
+    streams: HashMap<Box<[u8]>, Box<GraphicsState>>,
+    bytes: usize,
+}
+
+impl DescriptionIndex {
+    const LIMIT: usize = 16 * 1024 * 1024;
+
+    fn key(&mut self, body: &[u8]) -> Option<String> {
+        self.index_key(body, true)
+    }
+
+    fn index_key(&mut self, body: &[u8], rotate: bool) -> Option<String> {
+        let (shaders, bytes) = header(body)?;
+        let Some(bytes) = bytes else { return Some(record_key(&shaders, None)) };
+        if let Some(graphics) = self.streams.get(bytes) {
+            return Some(record_key(&shaders, Some(graphics)));
+        }
+        let graphics = Stream::decode(bytes)?;
+        let key = record_key(&shaders, Some(&graphics));
+        // Budget for the owned stream, input layout, names and cached text.
+        let size = bytes.len() * 4 + graphics.describe().len() + std::mem::size_of::<GraphicsState>();
+        if size > Self::LIMIT {
+            return Some(key);
+        }
+        if self.streams.len() >= MAX_SHARED_STATES || size > Self::LIMIT - self.bytes {
+            // Descriptions repeat in runs. A fixed table keeps the very first
+            // states forever and decodes every later family on every record.
+            // Rotate only the scratch table, never the set of saved keys.
+            if !rotate {
+                return Some(key);
+            }
+            self.streams.clear();
+            self.bytes = 0;
+        }
+        self.streams.insert(bytes.into(), Box::new(graphics));
+        self.bytes += size;
+        Some(key)
+    }
+}
+
+/// Original reader retained as the independent key oracle for tests.
+#[cfg(test)]
 fn indexed_key(body: &[u8]) -> Option<String> {
     let (shaders, bytes) = header(body)?;
     let graphics = match bytes {
@@ -1005,12 +1074,18 @@ fn indexed_key(body: &[u8]) -> Option<String> {
 fn listed<'a>(body: &'a [u8], streams: &mut HashMap<&'a [u8], Rc<Stream>>) -> Option<Listed> {
     let (shaders, bytes) = header(body)?;
     let state = if let Some(bytes) = bytes {
-        // Validate before interning so replay stops at the same record as the save index.
-        let mut at = Reader(bytes);
-        while !at.0.is_empty() {
-            at.subobject()?;
-        }
-        Some(Rc::clone(streams.entry(bytes).or_insert_with(|| Stream::new(bytes))))
+        // Repeated entries compare all bytes with an already validated stream.
+        // The first malformed record still ends the readable prefix.
+        Some(match streams.entry(bytes) {
+            std::collections::hash_map::Entry::Occupied(e) => Rc::clone(e.get()),
+            std::collections::hash_map::Entry::Vacant(e) => {
+                let mut at = Reader(bytes);
+                while !at.0.is_empty() {
+                    at.subobject()?;
+                }
+                Rc::clone(e.insert(Stream::new(bytes)))
+            }
+        })
     } else {
         None
     };
@@ -1151,6 +1226,100 @@ mod stream_tests {
         let rebuilt = records[0].graphics().unwrap();
         let shaders = records[0].shaders.iter().map(|(stage, hash)| (*stage, hash.as_str()));
         assert_eq!(super::super::make::key_of(shaders, Some(&rebuilt)), key);
+    }
+
+    #[test]
+    fn save_index_preserves_keys_and_torn_tail_at_capacity() {
+        let mut file = TAG.to_vec();
+        let stream = subobject(9, &42u32.to_le_bytes());
+        for shader in [1, 2, 1, 3] {
+            push(&mut file, shader, Some(&stream));
+        }
+        push(&mut file, 1, None);
+        push(&mut file, 1, Some(&[]));
+        let good = file.len();
+        push(&mut file, 2, Some(&stream[..stream.len() - 1]));
+        push(&mut file, 4, Some(&stream));
+        let reference = index_records(file.as_slice(), TAG, indexed_key).unwrap();
+        assert_eq!(reference.1, good as u64);
+        for bytes in [0, DescriptionIndex::LIMIT] {
+            let mut index = DescriptionIndex { bytes, ..Default::default() };
+            let cached = index_records(file.as_slice(), TAG, |b| index.key(b)).unwrap();
+            assert_eq!(cached, reference);
+            assert_eq!(index.streams.len(), 2);
+            assert!(index.bytes <= DescriptionIndex::LIMIT);
+        }
+        let (records, whole) = parse(&file);
+        assert_eq!(whole, good as u64);
+        let mut replay = ReplayStates::default();
+        let first = Arc::downgrade(&replay.graphics(&records[0]).unwrap());
+        assert!(Arc::ptr_eq(&first.upgrade().unwrap(), &replay.graphics(&records[1]).unwrap()));
+        assert_eq!(replay.0.len(), 1);
+        drop(replay);
+        assert!(first.upgrade().is_none());
+    }
+
+    #[test]
+    fn rotation_reuses_the_new_family_and_rebuilds_evicted_keys() {
+        let a = subobject(9, &42u32.to_le_bytes());
+        let b = subobject(9, &73u32.to_le_bytes());
+        let body = |state: &[u8]| {
+            let mut file = Vec::new();
+            push(&mut file, 1, Some(state));
+            file.split_off(4)
+        };
+        let mut index = DescriptionIndex::default();
+        let before = index.key(&body(&a)).unwrap();
+        index.bytes = DescriptionIndex::LIMIT;
+        // A hit, malformed input or oversized description must not evict.
+        assert_eq!(index.key(&body(&a)).unwrap(), before);
+        assert_eq!(index.key(&body(&b[..b.len() - 1])), None);
+        let large = body(&subobject(9, &vec![0; DescriptionIndex::LIMIT / 4]));
+        assert_eq!(index.key(&large), indexed_key(&large));
+        assert!(index.streams.contains_key(a.as_slice()));
+        assert_eq!(index.bytes, DescriptionIndex::LIMIT);
+        assert_eq!(index.key(&body(&b)), indexed_key(&body(&b)));
+        assert_eq!(index.streams.len(), 1);
+        assert!(index.streams.contains_key(b.as_slice()));
+        let size = index.bytes;
+        assert_eq!(index.key(&body(&b)), indexed_key(&body(&b)));
+        assert_eq!(index.bytes, size);
+        assert_eq!(index.key(&body(&a)).unwrap(), before);
+        assert_eq!(index.streams.len(), 2);
+    }
+
+    #[test]
+    #[ignore = "read-only comparison on a local created-pipelines.bin specified by BIGGOOSE_HISTORY_SAMPLE"]
+    fn compare_local_history_index() {
+        let data = std::fs::read(std::env::var_os("BIGGOOSE_HISTORY_SAMPLE").unwrap()).unwrap();
+        let baseline = index_records(data.as_slice(), TAG, indexed_key).unwrap();
+        assert!(!baseline.0.is_empty());
+        let (records, whole) = parse(&data);
+        let mut retained = HashMap::new();
+        let mut replay = ReplayStates::default();
+        for r in &records {
+            let state = replay.graphics(r);
+            let key = record_key(&r.shaders, state.as_deref());
+            retained.entry(key).or_insert(state);
+        }
+        assert_eq!(whole, baseline.1);
+        assert_eq!(retained.len(), baseline.0.len());
+        assert!(retained.keys().all(|key| baseline.0.contains(key)));
+        println!("history records={} unique={} pinned={}", records.len(), retained.len(), replay.0.len());
+        drop((records, retained, replay));
+        for pair in 0..3 {
+            for rotate in [pair % 2 == 1, pair % 2 == 0] {
+                let mut index = DescriptionIndex::default();
+                let start = std::time::Instant::now();
+                // Compare bg4's fixed table with the rolling table on the
+                // same input. Both must match the uncached reader above.
+                let result = index_records(data.as_slice(), TAG, |b| index.index_key(b, rotate)).unwrap();
+                let elapsed = start.elapsed();
+                assert_eq!(result, baseline);
+                println!("index rotate={rotate} elapsed_us={} final_descriptions={} final_bytes={}",
+                    elapsed.as_micros(), index.streams.len(), index.bytes);
+            }
+        }
     }
 
     #[test]
