@@ -4,12 +4,12 @@
 
 BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检查硬件和所需组件，查找已有存档与管线缓存。进入游戏后，按 **F9** 查看性能，按 **F10** 调整即时生效的设置。
 
-**[下载 BigGoose 2.1 预发布版（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.1.zh-CN.md) · [2.0 稳定版](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+**[下载 BigGoose 2.1 正式版（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.1.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
 
-**2.1 新增**　启动前可查看显存用量估算，按 **Ctrl + K** 搜索「物体闪烁」可直达光影设置。遇到闪退时，可导出对应那次运行的诊断信息。本版还新增反光、水面和 AMD 帧生成兼容选项。
+**2.1 新增**　在启动台选择 **Series S** 或 **Series X**，启动前就能查看显存用量估算。启动器会记住修改器开关。游戏内帧率默认隐藏，已选过显示模式的用户保留原设置。
 
 > [!IMPORTANT]
-> **请将 2.1 解压到新目录试用。** 保留旧版并备份存档。首次启动时，驱动可能需要为当前显卡重建管线，耗时会增加。无需删除旧缓存。[查看迁移步骤](#migration)
+> **请将 2.1 解压到新目录。** 保留旧版并备份存档。首次启动时，驱动可能需要为当前显卡重建管线，耗时会增加。无需删除旧缓存。[查看迁移步骤](#migration)
 
 ## 快速启动
 
@@ -34,11 +34,12 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 | 入口 | 用途 |
 | --- | --- |
 | `Ctrl` + `K` | 在启动器中搜索设置和工具 |
+| 启动台海报 | 选择主机档位。默认使用 Series S，Series X 的预估显存用量更高 |
 | 画面与性能 | 分别选择超分、帧生成器和倍率。选项自动保存，需要重启的设置下次启动生效 |
 | 按键映射 | 按动作或按键搜索，录入主键、备用键和鼠标按键 |
-| `F9` | 区分基础帧率与帧生成后的输出帧率，查看帧时间和显存占用 |
+| `F9` | 在精简、详细、隐藏三种模式间循环切换。帧率默认隐藏，可在「画面与性能」中设置启动时的显示模式 |
 | `F10` | 在游戏内调整可以立即生效的选项 |
-| `F4` | 打开已启用的单人修改器。默认关闭，仅限离线单人使用，启用前请备份存档 |
+| `F4` | 打开 WorldSmith 单人修改器。开关默认关闭，在「修改器」中启用后，每次启动游戏都会生效，直到手动关闭。仅限离线单人使用，启用前请备份存档 |
 
 默认配置为 **1920 × 1080、FSR 平衡、基础帧率上限 30 FPS、帧生成关闭**。这是起始配置，实际表现取决于硬件、驱动和场景。比较设置时，建议在同一地点每次只调整一项，并用 F9 对比基础帧率和帧时间。
 
@@ -60,7 +61,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 
 **为什么 Windows 显示“未知发布者”？**
 
-启动器和内核尚未签名。请按下载版本核对完整包的 SHA-256，见 [2.1 预发布版](docs/release-v2.1.zh-CN.md#sha-256) 或 [2.0 稳定版](docs/release-v2.0.zh-CN.md#sha-256)。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
+启动器和内核尚未签名。请按下载版本核对完整包的 SHA-256，见 [2.1](docs/release-v2.1.zh-CN.md#sha-256) 或 [2.0](docs/release-v2.0.zh-CN.md#sha-256)。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
 
 **为什么导入缓存后还需要编译？**
 
@@ -94,7 +95,7 @@ $dist = (Resolve-Path -LiteralPath '../BigGoose 2.1').Path
 
 ## 项目与许可
 
-BigGoose 是独立项目，与游戏开发商和发行商无关联。[运行内核](fusion-vodka/upstream)基于 [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) 和 LARP，使用 Series S 配置。共享配置见 [fusion-core](fusion/crates/fusion-core)。硬件适配与启动核验参考 [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) 和 Project Kovak。
+BigGoose 是独立项目，与游戏开发商和发行商无关联。[运行内核](fusion-vodka/upstream)基于 [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) 和 LARP。共享配置见 [fusion-core](fusion/crates/fusion-core)。硬件适配与启动核验参考 [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) 和 Project Kovak。
 
 [worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md)，美术由 Cavs 提供。随包组件的许可证和声明保存在 `licenses` 及对应组件目录。
 

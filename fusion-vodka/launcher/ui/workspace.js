@@ -37,6 +37,7 @@ function commandList(){
  add(tr("导出运行日志"),"Biggoose","log",exportLog,"日志 反馈 导出 log export");
  add(tr("数据迁移"),tr("缓存与存档"),"folder",()=>show("transfer"),"import saves pipeline render 导入 渲染管线 存档 备份");
  add(tr("修改器"),"WorldSmith","pad",()=>show("trainer"),"trainer mods F4 模组");
+ add(localText("主机档位","Console model"),tr("启动台"),"pad",go("home","console-model"),"Xbox Series S Series X 主机 机型 档位 console");
  if(state.adapter?.nvidia)add(tr("NVIDIA 着色器堆"),group,"chip",()=>{show("setup");$("heap-row").scrollIntoView({block:"center"});},"shader cache 2048 着色器缓存 显存");
  add(tr("恢复上次画面设置"),group,"history",restoreGraphics,"recover backup rollback 还原 回退");
  for(const [id,zh,en,alias] of [
@@ -151,7 +152,7 @@ function syncWorkspace(){
  $("search").disabled=working||!loaded;
  const sr=$("upscaler").value,mode=$("quality").value;
  const effective=mode==="native"&&!allowsNative()?"quality":mode;
- const name=sr==="off"?localText("游戏默认 · TAAU","Game default · TAAU"):displayOption("upscaler",sr)+" "+(effective==="native"?"DLAA":displayOption("quality",effective));
+ const name=sr==="off"?localText("游戏默认 · TAAU","Game default · TAAU"):displayOption("upscaler",sr)+" "+(effective==="native"&&sr==="dlss"?"DLAA":displayOption("quality",effective));
  const summary=[$("resolution").value.replace("x"," × "),name];
  const fg=$("generation").value,backend=activeGenerator($("generator").value,fg);
  const cap=$("base").value;

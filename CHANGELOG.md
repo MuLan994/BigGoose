@@ -6,10 +6,13 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
-## [2.1 pre-release](https://github.com/MuLan994/BigGoose/releases/tag/v2.1) · 2026-12-16
+## [2.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.1) · 2026-12-16
 
-**Graphics compatibility, pipeline reuse and crash reports** · [Full release notes and checksum](docs/release-v2.1.md)
+**Console selection, saved preferences and graphics compatibility** · [Full release notes and checksum](docs/release-v2.1.md)
 
+- **Home**　The Series S and Series X selector is back on the banner. Series S is the default. Series X has a higher VRAM estimate.
+- **Trainer**　WorldSmith is off by default. Once enabled, it stays on across launches until you turn it off. Press F4 to open the menu.
+- **Performance overlay**　FPS starts hidden by default. Your saved display mode still applies. Use F9 to switch views.
 - **Before launch**　Home and Graphics show estimated VRAM usage. Launch checks warn about low disk space and flag unsupported DLSS settings after a GPU change.
 - **Rendering**　Missing shader inputs can no longer inherit a previous object's constants on the corrected path. Added controls for lighting, reflection trails and shoreline flicker.
 - **Frame generation**　AMD FSR checks its initial inputs and can pause interpolation during rapid movement. XeSS clears stale history when processing resumes after an interruption.

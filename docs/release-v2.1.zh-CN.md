@@ -1,14 +1,17 @@
-# BigGoose 2.1 · 预发布版
+# BigGoose 2.1 · 正式版
 
 [English](release-v2.1.md) · **简体中文**　|　[更新日志](../CHANGELOG.zh-CN.md)
 
-**[下载 Windows x64 完整包](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [快速启动](../README.zh-CN.md#快速启动) · [2.0 稳定版](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [SHA-256](#sha-256)
+**[下载 Windows x64 完整包](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [快速启动](../README.zh-CN.md#快速启动) · [上一版](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [SHA-256](#sha-256)
 
 > [!IMPORTANT]
-> **请将 2.1 解压到新目录试用。** 关闭游戏和启动器，备份存档，再完整解压。运行 `BigGoose 2.1` 目录中的 `Biggoose.exe`，在「数据迁移」中核对来源和日期。导入存档会替换对应目录，请先保留 2.0，确认新版能正常读档。
+> **之前下载过 2.1 的玩家请重新下载。** 正式版沿用相同文件名，可用下方 SHA-256 区分。关闭游戏和启动器，备份存档，再完整解压到新目录。运行 `BigGoose 2.1` 目录中的 `Biggoose.exe`，在「数据迁移」中核对来源和日期。导入存档会替换对应目录，请保留旧版，直到确认新版能正常读档。
 
 ## 新增与改进
 
+- **主机档位**　在启动台海报上选择 Series S 或 Series X。默认使用 Series S，Series X 的预估显存用量更高。
+- **单人修改器**　WorldSmith 默认关闭。开启后每次启动游戏都会生效，直到手动关闭。离线单人游戏中按 **F4** 打开菜单。
+- **游戏内帧率**　默认隐藏，保留玩家在「画面与性能」中已选的显示模式。按 **F9** 在精简、详细、隐藏之间循环切换。
 - **显存与磁盘**　启动前可查看显存用量估算。预计达到预算时，可按提示调整，再从启动台点击「恢复上次画面设置」回退。启动核验也会检查系统盘和用户目录所在盘的可用空间。
 - **光照与反射**　此前缺少常量缓冲时，可能把上一个物体的着色器参数用于下一次绘制。现在这类缺失输入会读到零值。按 **Ctrl + K** 可搜索「光影稳定性」「反光拖影修正」或「海滩与水面闪烁」。
 - **帧生成**　AMD 使用 FSR 插帧时会核对输入尺寸，最初几帧先输出原始画面。「高速防重影」可在高速移动或连续快转时暂停插帧。XeSS 跳过一帧后会在恢复时清除过期的画面历史。
@@ -20,12 +23,12 @@ Windows 现在按显卡、驱动版本和 PIX 捕获模式分别保存驱动缓�
 
 本地使用 201,512 条历史记录对照，两种配置各测三轮，索引耗时中位数从 1.285 秒降至 0.899 秒。此项测试只计时内存中的索引构建，尚未测量管线编译总耗时和游戏帧率。
 
-RTX 3060 Ti 已通过独立的 D3D12 常量缓冲回读测试。RTX 5060 Laptop 上的物体闪烁和 RX 6600 上的动画后闪退仍需在游戏中复测。
+RTX 3060 Ti 已通过独立的 D3D12 常量缓冲回读测试。RTX 5060 Laptop 上的物体闪烁和 RX 6600 上的动画后闪退仍需在游戏中复测。Windows 下的 AMD 显卡和 Linux/Proton 环境也有待实机验证。
 
 完整包不含游戏本体。启动器和内核尚未签名。
 
 ## SHA-256
 
 ```text
-8a20f8fb0911f525f520512345bac01b49edb450dd613cdae0647833b7455e9f  BigGoose-v2.1-windows-x64.zip
+11150b4dad6f17335819aaabcf0bd2e7d1816efe3a24250148eaefdfa4fd6b56  BigGoose-v2.1-windows-x64.zip
 ```

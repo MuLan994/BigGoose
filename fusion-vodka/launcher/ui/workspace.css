@@ -33,6 +33,12 @@ h1{font-size:22px;letter-spacing:.2px}
 #home .hero-inner{padding:25px clamp(22px,3vw,38px)}
 #home .edition{display:flex;gap:10px;align-items:center;font-size:10px;color:#ffc6ad;letter-spacing:2.6px}
 #home .edition i{height:2px;width:24px;background:var(--sun)}
+#home .edition .segments{width:158px;max-width:100%;min-height:30px;border-radius:8px;background:#101328c9;border-color:#f7cebe40;letter-spacing:normal}
+#home .edition .segments:before{background:#ffc6ad;box-shadow:none;border-radius:5px}
+#home .edition .segments button{color:#fff1eb;font-size:12px;padding:3px;white-space:nowrap}
+#home .edition .segments button[aria-checked=true]{color:#241b24}
+#home .edition .segments button:hover:not([aria-checked=true]){background:#ffffff1a}
+@media(max-width:540px){#home .edition i{display:none}#home .edition{gap:5px;letter-spacing:1px}}
 #home .hero h2{font-size:clamp(44px,4.5vw,67px);line-height:.95;margin:12px 0 17px;letter-spacing:-.05em}
 #home .hero em{color:var(--sun)}
 #render-summary{display:flex;flex-wrap:wrap;gap:6px}

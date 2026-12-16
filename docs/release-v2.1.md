@@ -1,14 +1,17 @@
-# BigGoose 2.1 · Pre-release
+# BigGoose 2.1
 
 **English** · [简体中文](https://github.com/MuLan994/BigGoose/blob/main/docs/release-v2.1.zh-CN.md)　|　[Changelog](https://github.com/MuLan994/BigGoose/blob/main/CHANGELOG.md)
 
-**[Download the Windows x64 ZIP](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [Quick start](https://github.com/MuLan994/BigGoose#quick-start) · [2.0 stable](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [SHA-256](https://github.com/MuLan994/BigGoose/blob/main/docs/release-v2.1.md#sha-256)
+**[Download the Windows x64 ZIP](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [Quick start](https://github.com/MuLan994/BigGoose#quick-start) · [Previous release](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [SHA-256](https://github.com/MuLan994/BigGoose/blob/main/docs/release-v2.1.md#sha-256)
 
 > [!IMPORTANT]
-> **Try 2.1 in a separate folder.** Close the game and launcher, back up your saves, then extract the whole ZIP. Run `Biggoose.exe` inside `BigGoose 2.1`. Check the source and date in **Import data**. Importing saves replaces matching folders. Keep 2.0 until you verify your progress.
+> **Already downloaded 2.1?** The final ZIP has the same filename. Download it again and check the SHA-256 below. Close the game and launcher, back up your saves, then extract the whole ZIP to a new folder. Run `Biggoose.exe` inside `BigGoose 2.1`. Check the source and date in **Import data**. Importing saves replaces matching folders. Keep your previous installation until you verify your progress.
 
 ## What's new
 
+- **Series S and Series X**　Choose the console profile on the Home banner. Series S is the default. Series X has a higher estimated VRAM requirement.
+- **WorldSmith**　The trainer is off by default. Once you enable it, it stays enabled across launches until you turn it off. Press **F4** to open the menu in offline single-player sessions.
+- **FPS overlay**　The overlay starts hidden unless you have saved a display mode in Graphics. Press **F9** to cycle through compact, detailed and hidden views.
 - **VRAM and storage**　Check estimated VRAM use before launch. If the estimate reaches the budget, review the suggested changes. **Previous settings** on Home restores the last graphics settings. Launch checks also cover free space on the system and user profile drives.
 - **Lighting and reflections**　Missing constant buffers could leave one object's shader values active for the next draw. The runtime now supplies zeros for those missing inputs. Press **Ctrl + K** to find **Lighting stability**, **Reflection trails** or **Shoreline flicker**.
 - **Frame generation**　On AMD, FSR checks input sizes and presents the first few frames without interpolation. **Fast motion** can pause interpolation during rapid movement or sustained turns. XeSS clears stale history after a missed frame.
@@ -20,12 +23,12 @@ Windows now keeps separate driver caches for each GPU, driver version and PIX ca
 
 In a local test with 201,512 history records, median indexing time fell from 1.285 to 0.899 seconds over three runs per configuration. The test measured in-memory indexing only. Total compilation time and game FPS remain unmeasured.
 
-An RTX 3060 Ti passed the isolated D3D12 constant-buffer test. Object flicker on RTX 5060 Laptop and crashes after the intro on RX 6600 still need in-game verification.
+An RTX 3060 Ti passed the isolated D3D12 constant-buffer test. Object flicker on RTX 5060 Laptop and crashes after the intro on RX 6600 still need in-game verification. Testing on Windows with AMD hardware and on Linux with Proton remains pending.
 
 The ZIP excludes game files. The launcher and runtime are unsigned.
 
 ## SHA-256
 
 ```text
-8a20f8fb0911f525f520512345bac01b49edb450dd613cdae0647833b7455e9f  BigGoose-v2.1-windows-x64.zip
+11150b4dad6f17335819aaabcf0bd2e7d1816efe3a24250148eaefdfa4fd6b56  BigGoose-v2.1-windows-x64.zip
 ```

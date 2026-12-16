@@ -4,12 +4,12 @@
 
 BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[Download BigGoose 2.1 pre-release for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.1.md) · [2.0 stable](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
+**[Download BigGoose 2.1 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.1.md) · [All releases](https://github.com/MuLan994/BigGoose/releases)
 
-**What's new in 2.1**　Check estimated VRAM use before launch, use **Ctrl + K** to find **Lighting stability** when objects flicker, and export a report tied to the run that failed. Reflections and AMD frame generation have new compatibility options.
+**What's new in 2.1**　Choose **Series S** or **Series X** on Home and check estimated VRAM use before launch. The launcher remembers whether you enabled WorldSmith. The FPS overlay starts hidden unless you've chosen a display mode.
 
 > [!IMPORTANT]
-> **Test 2.1 in a separate folder.** Keep the old installation and back up your saves. The first run can take longer while the driver rebuilds pipelines for your GPU. Leave the old cache in place. [Migration steps](#migration)
+> **Extract 2.1 to a new folder.** Keep the old installation and back up your saves. The first run can take longer while the driver rebuilds pipelines for your GPU. Leave the old cache in place. [Migration steps](#migration)
 
 <a id="快速启动"></a>
 
@@ -40,11 +40,12 @@ If the NVIDIA check reports an insufficient shader heap, choose **1024 MiB or hi
 | Where | What you can do |
 | --- | --- |
 | `Ctrl` + `K` | Search the launcher for settings and tools |
+| Home banner | Choose Series S (default) or Series X. Series X has a higher estimated VRAM requirement |
 | Graphics | Select upscaling, frame generator and multiplier separately. Changes save automatically. Restart-only settings apply on the next launch |
 | Key bindings | Search by action or key and record primary, secondary or mouse bindings |
-| `F9` | Compare base FPS with generated output and check frame time and VRAM usage |
+| `F9` | Cycle through compact, detailed and hidden views. The overlay starts hidden by default. You can choose a startup mode in Graphics |
 | `F10` | Adjust settings that take effect in game |
-| `F4` | Open the trainer if enabled. It is off by default. Back up saves first and use it only in offline single-player sessions |
+| `F4` | Open WorldSmith in offline single-player sessions. Back up your saves before enabling it in Trainer. The trainer is off by default and stays enabled across launches until you switch it off |
 
 The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame generation off**. Performance depends on hardware, drivers and scene complexity. To compare settings, change one option at a time and check base FPS and frame time in the same scene.
 
@@ -67,7 +68,7 @@ In 2.1, `data` holds saves and settings, `cache` holds pipeline data and `migrat
 
 **Why does Windows show “Unknown publisher”?**
 
-The launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the published checksum for [2.1 pre-release](docs/release-v2.1.md#sha-256) or [2.0 stable](docs/release-v2.0.md#sha-256). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+The launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the published checksum for [2.1](docs/release-v2.1.md#sha-256) or [2.0](docs/release-v2.0.md#sha-256). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
 
 **Why are pipelines compiling after an import?**
 
@@ -103,7 +104,7 @@ To reproduce the shader hashes, set `$env:DXC` to the x64 `dxc.exe` from Windows
 
 ## Credits and licenses
 
-BigGoose is independent of the game developer and publisher. The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and LARP, using the Series S profile. See [fusion-core](fusion/crates/fusion-core) for shared configuration. Hardware integration and launch checks draw on [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) and Project Kovak.
+BigGoose is independent of the game developer and publisher. The [runtime](fusion-vodka/upstream) builds on [Vodka 0.7.5](https://github.com/skuza-oss/vodka/tree/926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf) and LARP. See [fusion-core](fusion/crates/fusion-core) for shared configuration. Hardware integration and launch checks draw on [vodka-rdna](https://github.com/VGLALALA/vodka-rdna) and Project Kovak.
 
 [worldsmith by worldsmithh](fusion-vodka/upstream/crates/worldsmith-core/NOTICE.md), with artwork by Cavs. The `licenses` folder and individual component directories contain bundled licenses and notices.
 

@@ -158,7 +158,7 @@ function syncControls(){
 
 const seriesSNative=new Set(["1280x720","1280x800","1664x936","1680x1050","1920x1080","1920x1200","2560x1440"]);
 function allowsNative(){
- return $("upscaler").value==="dlss"&&seriesSNative.has($("resolution").value);
+ return $("console-model").value==="series-x"||($("upscaler").value==="dlss"&&seriesSNative.has($("resolution").value));
 }
 function pictureSize(sr,mode,output){
  const scale={native:1,"ultra quality":.77,quality:2/3,balanced:.58,performance:.5,"ultra performance":1/3}[mode];
@@ -191,7 +191,10 @@ function updatePicture(){
  $("taau").hidden=!off;
  $("taau").textContent=localText("游戏默认 · TAAU","Game default · TAAU");
  $("sr-note").textContent=off?localText("使用游戏自带 TAAU，帧生成关闭","Built-in TAAU with frame generation off"):localText("超分和帧生成器可以单独选择","Upscaling and frame generation can use different providers");
- $("quality-note").textContent=off?localText("内部尺寸由游戏控制","Internal size is set by the game"):allowed?localText("原生使用 DLAA，取决于显存条件","Native uses DLAA if memory permits"):localText("Series S 原生档仅限指定分辨率的 DLSS","Native requires DLSS at a supported Series S output");
+ $("quality-note").textContent=off?localText("内部尺寸由游戏控制","Internal size is set by the game"):
+  !allowed?localText("Series S 原生档仅限指定分辨率的 DLSS","Native requires DLSS at a supported Series S output"):
+  sr==="dlss"?localText("原生使用 DLAA，取决于显存条件","Native uses DLAA if memory permits"):
+  localText("原生档使用 100% 渲染比例","Native uses a 100% render scale");
  $("sharp-row").hidden=off||sr==="xess"||!originalValues.sharpening;
  for(const id of ["quality","generator","generation","dlss-addon"])if(off)$(id).disabled=true;
  const canMfg=!!(gpu?.mfgCompatible&&libs.mfg?.ready&&libs.streamline?.ready),canInt8=!!(gpu?.int8Compatible&&libs.int8?.ready);
@@ -247,7 +250,7 @@ function generationValid(){
  if($("upscaler").value==="off")return rate==="default"||rate==="off";
  return rate==="off"||rate==="default"||gen==="default"||Number(rate[0])<=maxGeneration(gen);
 }
-// Series S launch profile. Cost model adapted from Vodka v0.7.6
+// Series S and Series X. Cost model adapted from Vodka v0.7.6
 // launcher/src/budget.ts, in hundredths of a GiB. Rates above 4x extend
 // the 0.15 step and are estimates. DXGI reports a budget for this process,
 // not a forecast of the game's allocations, so keep the conservative cap.
@@ -264,7 +267,7 @@ function graphicsFit(p){
  const scale=p.sr==="dlss"?({quality:15,"ultra quality":30,native:45}[p.quality]||0):0;
  const rate=p.sr!=="off"&&/^[2-6]x$/.test(p.rate)?Number(p.rate[0]):0;
  const extra=(p.rr?90:0)+(p.nr?80:0)+(p.warp&&(!rate||p.generator==="dlss")?25:0);
- const estimate=540+output+extra+scale+(rate?45+(rate-2)*15:0);
+ const estimate=(p.model==="series-x"?570:540)+output+extra+scale+(rate?45+(rate-2)*15:0);
  const risk=estimate>=budget?"over":estimate+55>=budget?"tight":"fits";
  return {estimate,budget,dxgi,limit,risk,scale,rate,extra};
 }
@@ -274,7 +277,8 @@ function fitInputs(){
  const rtx=card?.upscaler==="dlss"&&sr!=="off";
  const enabled=(key,component)=>rtx&&lib?.[component]?.ready&&advancedEditor.setting(key)==="on";
  return {total:card?.gib,budget:audit?.budgetGiB??card?.budgetGiB,
-  sr,rate,resolution:$("resolution").value,quality:$("quality").value,
+  sr,rate,model:$("console-model").value,resolution:$("resolution").value,
+  quality:$("quality").value==="native"&&!allowsNative()?"quality":$("quality").value,
   rr:sr==="dlss"&&enabled("ray_reconstruction","rr"),
   nr:enabled("neural_rendering",card?.dlssMultiplier===6?"nr":"openNR"),
   generator:activeGenerator($("generator").value,rate),warp:enabled("frame_warp","warp")};

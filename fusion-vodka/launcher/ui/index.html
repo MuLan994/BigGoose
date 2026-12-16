@@ -51,7 +51,9 @@
           <button id="recovery-dismiss" aria-label="关闭" title="关闭"><b data-icon="close"></b></button>
         </section>
         <div class="hero"><div class="art"></div><div class="hero-inner">
-          <span class="edition"><i></i> XBOX SERIES S</span><h2 lang="en">Grand Theft<br>Auto <em>VI</em></h2>
+          <div class="edition"><i></i><label for="console-model">XBOX</label>
+            <select id="console-model"><option value="series-s">Series S</option><option value="series-x">Series X</option></select>
+          </div><h2 lang="en">Grand Theft<br>Auto <em>VI</em></h2>
           <span class="target" id="target-fps"></span><div id="render-summary"></div>
         </div>
         <div class="game-links" role="group" aria-labelledby="download-label">
@@ -162,7 +164,7 @@
           <p>单人游戏内菜单 · worldsmith by worldsmithh</p>
         </div></div>
         <div class="panel">
-          <label class="switch-row"><span><strong>下次启动启用修改器</strong><small>仅对下一次游戏启动生效。退出后自动恢复关闭。</small></span><input type="checkbox" role="switch" id="trainer-enabled"></label>
+          <label class="switch-row"><span><strong>启用单人修改器</strong><small>开启后每次启动游戏都会加载，直到手动关闭。</small></span><input type="checkbox" role="switch" id="trainer-enabled"></label>
           <div class="fields trainer-options">
             <div class="form-row"><label for="trainer-lang">菜单语言</label><select id="trainer-lang"><option value="keep">保留原设置</option><option value="follow">跟随启动器</option></select></div>
             <div class="form-row"><label for="trainer-corner">菜单位置</label><select id="trainer-corner"><option value="keep">保留原设置</option><option value="0">左上角</option><option value="1">右上角</option><option value="2">左下角</option><option value="3">右下角</option></select></div>
@@ -191,7 +193,7 @@
           <div class="fields">
             <div class="form-row"><label for="workers">绘制指令录制线程<small>建议按 CPU 自动分配，增加线程可能加重争用</small></label><select id="workers"><option value="auto">自动分配</option><option value="5">5 · 原始值</option><option value="6">6 线程</option><option value="7">7 线程</option><option value="8">8 线程</option></select></div>
             <div class="form-row"><label for="prefetch">管线编译策略<small id="prefetch-help">额外预取会增加后台编译开销</small></label><select id="prefetch"><option value="auto">智能编译 · 参考绘制历史</option><option value="off">完整编译 · 保留全部遮罩预测</option><option value="related">预取关联管线</option><option value="both">预取关联与转场管线</option><option value="lazy">按需编译 · 回放绘制历史</option></select></div>
-            <div class="form-row"><label for="overlay">游戏内帧率<small>F9 切换显示，括号内为帧生成输出</small></label><select id="overlay"><option value="mini">精简</option><option value="full">详细</option><option value="off">关闭</option></select></div>
+            <div class="form-row"><label for="overlay">游戏内帧率<small>F9 切换显示，括号内为帧生成输出</small></label><select id="overlay"><option value="off">关闭</option><option value="mini">精简</option><option value="full">详细</option></select></div>
             <div class="form-row" id="ghost-row"><label for="ghost">MVFG 拖影抑制<small>数值越高，对运动区域的检查越严格</small></label><select id="ghost"><option value="0">默认</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option></select></div>
             <div class="form-row" id="fsr-row"><label for="fsr-version">FSR 超分版本<small>运行库未提供指定版本时自动选择</small></label><select id="fsr-version"><option value="auto">自动选择</option><option value="3.1">FSR 3.1</option><option value="4.0">FSR 4.0</option></select></div>
           </div>

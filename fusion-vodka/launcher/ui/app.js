@@ -50,7 +50,7 @@ function node(tag,cl,text){const el=document.createElement(tag);if(cl)el.classNa
 function notify(text){(document.querySelector("dialog[open]")||document.body).append($("message"));$("message").textContent=text;$("message").hidden=false;clearTimeout(timer);timer=setTimeout(()=>$("message").hidden=true,5500);}
 if(native) native.addEventListener("message",e=>{const r=e.data;if(r.event==="exit"){refresh();if(page==="logs")readStats();return;}const p=pending.get(r.ticket);if(!p)return;clearTimeout(p.timeout);pending.delete(r.ticket);if(r.ok)p.resolve(r.data);else p.reject(new Error(r.error));});
 function renderOptions(){
- return {workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
+ return {consoleModel:$("console-model").value,workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
 }
 function call(op,extra={}) {
  return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog"].includes(op)?0x7fffffff:45000);
@@ -85,7 +85,7 @@ function home(){
  $("gpu-hint").firstChild.textContent=hint;
  $("setup-fsr").textContent=hint;
  $("check-path").textContent=(p.directory||"尚未指定")+(p.directoryOverridden?"（环境变量指定）":"");
- $("check-device").textContent=(gpu?.name||"未识别显卡")+" · "+friendly("upscaler",value("display.upscaler"));
+ $("check-device").textContent=(gpu?.name||"未识别显卡")+" · "+$("console-model").selectedOptions[0].textContent+" · "+friendly("upscaler",value("display.upscaler"));
  if(audit?.runtimeOk){
   const modes=[audit.reflectionSafe&&localText("反光兼容","Reflection fix"),audit.shoreSafe&&localText("海滩兼容","Shoreline fix"),audit.serialLighting&&localText("串行光照","Serial lighting")].filter(Boolean);
   if(modes.length)$("check-device").textContent+=" · "+modes.join(" / ");
@@ -94,7 +94,7 @@ function home(){
  $("trainer-dot").hidden=!$("trainer-enabled").checked;
  updateMachine();
  $("audit").classList.toggle("verified",!!audit?.ready&&!needsSetup);$("audit").classList.toggle("failed",audit?.ready===false);
- $("foot-note").textContent=state.busy?(state.activity||"进程运行中"):needsSetup?"启动前请先完成核验":$("trainer-enabled").checked?"下次启动 · WorldSmith 已开启":"游戏内   F9 性能显示   /   F10 设置";
+ $("foot-note").textContent=state.busy?(state.activity||"进程运行中"):needsSetup?"启动前请先完成核验":$("trainer-enabled").checked?"WorldSmith 已开启 · F4":"游戏内   F9 性能显示   /   F10 设置";
  updateActions();
 }
 function clearAudit(){
@@ -233,6 +233,7 @@ function updateActions(){
  $("launch").disabled=needsSetup||working||checking||dirty||!loaded||state.busy||heapPending||!generationValid();
  $("launch").lastChild.textContent=state.busy?"游戏运行中":"启动游戏";
  $("trainer-enabled").disabled=working;
+ $("console-model").disabled=working||!loaded||checking||!!graphicsWrite;
  $("setup-fsr").hidden=$("gpu-hint").hidden;
  $("trainer-keys").disabled=working;
  heapState();syncControls();syncWorkspace();
@@ -349,6 +350,10 @@ async function refresh(){
    state.lastExit!==next.lastExit||state.lastHadFg!==next.lastHadFg;
   state=next;
   if(!first&&!busyChanged&&!modified&&!activityChanged&&loaded)return;
+  if(first){
+   $("console-model").value=next.consoleModel==="series-x"?"series-x":"series-s";
+   $("trainer-enabled").checked=next.trainerEnabled===true;
+  }
   if(first||(!dirty&&modified))fillForm();
   loaded=true;
   if(first){
@@ -385,7 +390,7 @@ async function operate(op){
   else {
    state=await call(op,{trainerLanguage:$("trainer-lang").value==="follow"?language:"",trainerCorner:$("trainer-corner").value,trainerKeys:$("trainer-keys").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value});
    if(op==="launch"){
-    $("trainer-enabled").checked=false;$("trainer-keys").value="keep";clearAudit();
+    $("trainer-keys").value="keep";clearAudit();
     if($("collapse").checked)call("collapse").catch(()=>{});
    }
    notify("游戏进程已启动。");
@@ -408,7 +413,15 @@ for(const [id,key] of Object.entries(localOptions))$(id).onchange=()=>{
 };
 $("recommend").onclick=recommend;
 $("fit-apply").onclick=applyMemoryFit;
-$("trainer-enabled").onchange=home;
+async function rememberLaunch(){
+ home();
+ if(!native)return;
+ try{
+  await call("saveLaunch",{consoleModel:$("console-model").value,trainer:$("trainer-enabled").checked?"on":"off"});
+ }catch{notify("当前窗口无法记住本机设置。");}
+}
+$("trainer-enabled").onchange=rememberLaunch;
+$("console-model").onchange=()=>{clearAudit();return rememberLaunch();};
 $("validate").onclick=async()=>{
  if(working||checking||graphicsWrite)return;
  clearAudit();home();

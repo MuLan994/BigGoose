@@ -89,6 +89,31 @@ internal static class WebViewChecks {
                         || Launcher.LaunchCommand(trainer:true).EnvironmentVariables["BIGGOOSE_WORLDSMITH"]!="1")
                         throw new Exception("Trainer opt-in broken");
                     var shadow=Launcher.LaunchCommand();
+                    if(shadow.Arguments!="run --execute --console series-s"||shadow.EnvironmentVariables["LARP_PERF_OVERLAY"]!="off")
+                        throw new Exception("Default console or FPS overlay");
+                    foreach(string size in new[]{"mini","full","off","","unexpected"}){
+                        var choice=Launcher.LaunchCommand(model:"series-x",overlay:size);
+                        if(choice.Arguments!="run --execute --console series-x"||
+                           choice.EnvironmentVariables["LARP_PERF_OVERLAY"]!=(size=="mini"||size=="full"?size:"off"))
+                            throw new Exception("Explicit console or FPS overlay");
+                    }
+                    try{Launcher.LaunchCommand(model:"series-x --other");throw new Exception("Invalid model accepted");}
+                    catch(InvalidDataException){}
+                    var path=Path.Combine(root,"launch-choice-test.ini");
+                    var savedChoice=new Launcher.LaunchSettings(path);
+                    if(savedChoice.trainer||savedChoice.model!="series-s")throw new Exception("Unexpected first run preference");
+                    savedChoice.Save("series-x",true);
+                    for(int i=0;i<2;i++){
+                        var again=new Launcher.LaunchSettings(path);
+                        var repeated=Launcher.LaunchCommand(model:again.model,trainer:again.trainer);
+                        if(!repeated.Arguments.EndsWith("series-x")||repeated.EnvironmentVariables["BIGGOOSE_WORLDSMITH"]!="1")
+                            throw new Exception("Trainer or console preference lost");
+                    }
+                    savedChoice.Save("series-s",false);
+                    if(new Launcher.LaunchSettings(path).trainer)throw new Exception("Trainer toggle off lost");
+                    File.WriteAllText(path,"[launch]\nmodel=wrong\ntrainer=unknown\n");
+                    var invalid=new Launcher.LaunchSettings(path);
+                    if(invalid.trainer||invalid.model!="series-s")throw new Exception("Corrupt options");
                     var additions=new System.Collections.Generic.Dictionary<string,object>{{"shadowSync","serial"},{"motionGuard","off"}};
                     var payload=new System.Collections.Generic.Dictionary<string,object>{{"deviceOptions",additions}};
                     Launcher.ApplyDeviceOptions(shadow,payload);
@@ -205,6 +230,33 @@ internal static class WebViewChecks {
                       if(['quality','distance','generation','texture','stream','ghost','workers','base'].some(id=>!$(id+'-range'))||tracks.has($('generator'))||$('save')||$('save-keys')||$('heap-apply')||$('review'))throw Error('selector threshold');
                       if(state.adapter?.dlssMultiplier===0&&!$('generator').querySelector('[value=dlss]').disabled)throw Error('DLSS gating');
                       return 'remembered setup and selector threshold';");
+                    await check(@"const model=$('console-model'),selector=tracks.get(model);
+                      if(model.value!=='series-s'||!selector||selector.children.length!==2||$('overlay').value!=='off'||$('trainer-enabled').checked)throw Error('launch defaults');
+                      const base=graphicsFit(fitInputs()).estimate;
+                      selector.children[1].click();$('trainer-enabled').click();
+                      $('overlay').value='mini';$('overlay').onchange();
+                      const saved=await call('state');
+                      if(!saved.trainerEnabled||saved.consoleModel!=='series-x'||renderOptions().consoleModel!=='series-x'||!allowsNative())throw Error('model selection');
+                      if(graphicsFit(fitInputs()).estimate!==base+30||$('quality-note').textContent.includes('DLAA'))throw Error('Series X cost or FSR message');
+                      if(!commandList().some(x=>x.alias.includes('Series X')))throw Error('missing search');
+                      return 'Series X, budget and trainer saved';");
+                    await capture("series-x");
+                    await reload();
+                    await check(@"if(!$('trainer-enabled').checked||$('trainer-dot').hidden||$('console-model').value!=='series-x'||$('overlay').value!=='mini')throw Error('options not restored');
+                      const original=call,events=[];
+                      try{
+                        call=async(op,extra)=>{if(op==='launch'){events.push(extra.trainer);return state;}if(op!=='collapse')return original(op,extra);};
+                        $('trainer-keys').value='reset';await operate('launch');await operate('launch');
+                      }finally{call=original;}
+                      if(events.join(',')!=='on,on'||!$('trainer-enabled').checked||$('trainer-keys').value!=='keep')throw Error('trainer disabled after launch');
+                      $('trainer-enabled').click();tracks.get($('console-model')).children[0].click();
+                      $('overlay').value='off';$('overlay').onchange();
+                      const saved=await call('state');
+                      if(saved.trainerEnabled||saved.consoleModel!=='series-s'||allowsNative())throw Error('Series S restore');
+                      return 'two launches retain trainer, reset keys only once';");
+                    await reload();
+                    await check(@"if($('trainer-enabled').checked||$('console-model').value!=='series-s'||$('overlay').value!=='off')throw Error('saved off not restored');
+                      return 'explicit disable persists';");
                     await check(@"await loadAdvanced();
                       const saved=await call('advanced'),box=$('fullscreen'),old=saved.values.display_mode||'default';
                       const collapse=$('collapse').checked;

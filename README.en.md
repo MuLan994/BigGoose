@@ -8,7 +8,7 @@ The English guide is now the [repository homepage](README.md).
 
 ## Quick start
 
-[Download BigGoose 2.1 pre-release for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip) · [2.0 stable](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
+[Download BigGoose 2.1 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip) · [Release notes and SHA-256](docs/release-v2.1.md) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
 
 <a id="controls-and-settings"></a>
 

@@ -129,8 +129,13 @@ internal sealed partial class Launcher : Form {
         Controls.Add(panel);
         panel.Controls.Add(new Label {Text="Biggoose 2.1",AutoSize=true,Font=new Font(Font.FontFamily,20)});
         panel.Controls.Add(new Label {Text="简易启动台    ·    WebView2 初始化失败（0x"+failure.HResult.ToString("X8")+"）",AutoSize=true});
-        var trainer=new CheckBox {Text="单人游戏 · 启用 WorldSmith（F4） · worldsmith by worldsmithh",AutoSize=true};
+        var trainer=new CheckBox {Text="单人游戏 · 启用 WorldSmith（F4） · worldsmith by worldsmithh",AutoSize=true,Checked=launchSettings.trainer};
         panel.Controls.Add(trainer);
+        panel.Controls.Add(new Label {Text="主机档位",AutoSize=true});
+        var model=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=250,AccessibleName="主机档位"};
+        model.Items.AddRange(new[]{"Series S","Series X"});
+        model.SelectedIndex=launchSettings.model=="series-x"?1:0;
+        panel.Controls.Add(model);
         panel.Controls.Add(new Label {Text="基础帧率上限",AutoSize=true,Margin=new Padding(3,18,3,3)});
         var fps=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=250,AccessibleName="基础帧率上限"};
         panel.Controls.Add(fps);
@@ -138,6 +143,12 @@ internal sealed partial class Launcher : Form {
         panel.Controls.Add(actions);
         var status=new Label {AutoSize=true,MaximumSize=new Size(600,0)};
         panel.Controls.Add(status);
+        EventHandler remember=(s,e)=>{
+            try{launchSettings.Save(model.SelectedIndex==1?"series-x":"series-s",trainer.Checked);}
+            catch(Exception ex){status.Text="无法保存启动选项。"+ex.Message;}
+        };
+        model.SelectedIndexChanged+=remember;
+        trainer.CheckedChanged+=remember;
         string revision="";
         Action reload=()=>{
             try {
@@ -191,7 +202,7 @@ internal sealed partial class Launcher : Form {
             finally{if(!IsDisposed){actions.Enabled=true;fps.Enabled=true;}}
         };
         playButton.Click+=(sender,args)=>{
-            try{Launch("auto",trainer:trainer.Checked);trainer.Checked=false;status.Text=activity;}
+            try{Launch("auto",trainer:trainer.Checked,model:model.SelectedIndex==1?"series-x":"series-s");status.Text=activity;}
             catch(Exception ex){RecordIssue("launch",ex.Message);status.Text=ex.Message;}
         };
         reload();checkButton.PerformClick();
@@ -218,6 +229,36 @@ internal sealed partial class Launcher : Form {
         Visit(content,(key,m)=>{values[key]=m.Groups[3].Value.Trim();return m.Value;});
         return values;
     }
+    // Keep both launcher windows in sync without changing the game's configuration
+    // revision or including personal preferences in the distribution.
+    internal sealed class LaunchSettings {
+        readonly string path;
+        internal string model="series-s";
+        internal bool trainer;
+        internal LaunchSettings(string file){
+            path=file;
+            try{
+                if(!File.Exists(file)||new FileInfo(file).Length>1024)return;
+                var prefs=Values(File.ReadAllText(file));
+                string value;
+                if(prefs.TryGetValue("launch.model",out value)&&value=="series-x")model=value;
+                trainer=prefs.TryGetValue("launch.trainer",out value)&&value=="on";
+            }catch(IOException){}catch(UnauthorizedAccessException){}
+        }
+        internal void Save(string selected,bool enabled){
+            if(selected!="series-s"&&selected!="series-x")throw new InvalidDataException("Invalid console model.");
+            Directory.CreateDirectory(Path.GetDirectoryName(path));
+            var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            try{
+                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\n");
+                if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
+                model=selected;
+                trainer=enabled;
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+        }
+    }
+    readonly LaunchSettings launchSettings=new LaunchSettings(Path.Combine(Root,"launcher-data",
+        System.Security.Principal.WindowsIdentity.GetCurrent().User.Value,"launch.ini"));
     static string EffectiveDirectory() {
         string dir;
         Values(File.ReadAllText(ConfigPath)).TryGetValue("paths.game_dir",out dir);
@@ -298,6 +339,7 @@ internal sealed partial class Launcher : Form {
         RunTrace run;
         lock(recentIssues)run=latestRun==null?null:latestRun.Snapshot();
         return new {
+            consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
             busy=Busy(),activity=activity,components=Libraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
@@ -432,7 +474,8 @@ internal sealed partial class Launcher : Form {
             // Validate the same INI with the actual runtime. Config does not touch the game or last.log.
             Func<string,string> option=key=>options==null?"auto":Read(options,key);
             var config=LaunchCommand(input,option("workers"),option("fsr"),option("prefetch"),
-                resolvedGenerator:report.generator,extension:report.extension,gpu:adapter);
+                resolvedGenerator:report.generator,extension:report.extension,gpu:adapter,
+                model:options==null?launchSettings.model:Read(options,"consoleModel"));
             if(config.EnvironmentVariables["LARP_MFG_UNLOCKER"]!=null){
                 if(adapter==null||!adapter.mfgCompatible)throw new InvalidDataException("MFG 需要 RTX 20 / 30 / 40。");
                 VerifyOptional("mfg/",1);
@@ -576,10 +619,12 @@ internal sealed partial class Launcher : Form {
         }
         return false;
     }
-    internal static ProcessStartInfo LaunchCommand(string input="auto",string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,string ghost="0",string overlay="mini",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",string resolvedGenerator="",string extension="stock",Adapter gpu=null) {
+    internal static ProcessStartInfo LaunchCommand(string input="auto",string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,string ghost="0",string overlay="off",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",string resolvedGenerator="",string extension="stock",Adapter gpu=null,string model="series-s") {
         string config=ConfigPath;
         if(!File.Exists(config)) throw new FileNotFoundException("找不到 config/fusion.ini。",config);
-        var cmd=new ProcessStartInfo(Path.Combine(Root,"vodka.exe"),"run --execute --console series-s");
+        if(String.IsNullOrEmpty(model))model="series-s";
+        if(model!="series-s"&&model!="series-x")throw new InvalidDataException("Invalid console model.");
+        var cmd=new ProcessStartInfo(Path.Combine(Root,"vodka.exe"),"run --execute --console "+model);
         cmd.WorkingDirectory=Root;cmd.UseShellExecute=false;cmd.CreateNoWindow=true;
         cmd.EnvironmentVariables["BIGGOOSE_BACKGROUND"]="1";
         cmd.EnvironmentVariables["BIGGOOSE_LANGUAGE"]=language=="en"?"en":"zh-CN";
@@ -637,17 +682,17 @@ internal sealed partial class Launcher : Form {
             }
         }
         ApplyDlssExtension(cmd,extension,upscale,rate);
-        cmd.EnvironmentVariables["LARP_PERF_OVERLAY"]=overlay=="off"?"off":overlay=="full"?"full":"mini";
+        cmd.EnvironmentVariables["LARP_PERF_OVERLAY"]=overlay=="mini"||overlay=="full"?overlay:"off";
         cmd.EnvironmentVariables["LARP_MVFG_GHOST"]=Regex.IsMatch(ghost,"^(25|50|75|100)$")?ghost:"0";
         return cmd;
     }
-    void Launch(string input,string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,Report report=null,string ghost="0",string overlay="mini",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",Dictionary<string,object> req=null) {
+    void Launch(string input,string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,Report report=null,string ghost="0",string overlay="off",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",Dictionary<string,object> req=null,string model="series-s") {
         if(Busy()||changingHeap) throw new InvalidOperationException("游戏已在运行。");
         if(report==null)BeginLaunch(); // The WebView path starts tracking before its asynchronous check.
         if(approvedDirectory==null||approvedDirectory!=SetupKey())throw new InvalidOperationException("请先完成启动核验。");
         var check=report??CheckSetup(input);
         if(!check.ready) throw new InvalidDataException(check.problem);
-        var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter);
+        var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter,model);
         ApplyDeviceOptions(cmd,req);
         EnsureDefaultBindings();
         lock(recentIssues){
@@ -656,7 +701,7 @@ internal sealed partial class Launcher : Form {
         if(child!=null) child.Dispose();
         transfer.PauseScan();
         child=Process.Start(cmd); activity="游戏运行中";WatchSession(child);
-        RecordIssue("launch","Started | run="+latestRun.label+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer);
+        RecordIssue("launch","Started | run="+latestRun.label+" | console="+model+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer);
     }
     void Save(Dictionary<string,object> req,bool pickedDirectory=false) {
         string path=ConfigPath;
@@ -757,6 +802,9 @@ internal sealed partial class Launcher : Form {
                     data=State();break;
                 case "finishSetup":ConfirmSetup(Read(req,"revision"),Read(req,"input"));break;
                 case "state":data=State();break;
+                case "saveLaunch":
+                    launchSettings.Save(Read(req,"consoleModel"),Read(req,"trainer")=="on");
+                    break;
                 case "previousGraphics":data=PreviousGraphics();break;
                 case "collapse":
                     if(child!=null && !child.HasExited){autoMinimized=true;WindowState=FormWindowState.Minimized;}
@@ -774,7 +822,7 @@ internal sealed partial class Launcher : Form {
                         var report=await Task.Run(()=>CheckSetup(input,selectedExtension,req));
                         if(IsDisposed||Disposing)return;
                         if(revision!=Fingerprint(File.ReadAllBytes(ConfigPath))) throw new InvalidDataException("核验期间配置有变动，请重新启动。");
-                        Launch(input,Read(req,"workers"),Read(req,"fsr"),Read(req,"prefetch"),Read(req,"trainer")=="on",report,Read(req,"ghost"),Read(req,"overlay"),Read(req,"trainerLanguage"),Read(req,"trainerCorner"),Read(req,"trainerKeys")=="reset",Read(req,"language"),req);
+                        Launch(input,Read(req,"workers"),Read(req,"fsr"),Read(req,"prefetch"),Read(req,"trainer")=="on",report,Read(req,"ghost"),Read(req,"overlay"),Read(req,"trainerLanguage"),Read(req,"trainerCorner"),Read(req,"trainerKeys")=="reset",Read(req,"language"),req,Read(req,"consoleModel"));
                         data=State();
                     } finally {preparing=false;}
                     break;
