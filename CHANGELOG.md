@@ -6,6 +6,16 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.1 pre-release](https://github.com/MuLan994/BigGoose/releases/tag/v2.1) · 2026-12-16
+
+**Graphics compatibility, pipeline reuse and crash reports** · [Full release notes and checksum](docs/release-v2.1.md)
+
+- **Before launch**　Home and Graphics show estimated VRAM usage. Launch checks warn about low disk space and flag unsupported DLSS settings after a GPU change.
+- **Rendering**　Missing shader inputs can no longer inherit a previous object's constants on the corrected path. Added controls for lighting, reflection trails and shoreline flicker.
+- **Frame generation**　AMD FSR checks its initial inputs and can pause interpolation during rapid movement. XeSS clears stale history when processing resumes after an interruption.
+- **Pipelines**　Windows stores compiled driver data separately by GPU, driver and PIX mode. Keep the old cache. The first run may recompile pipelines.
+- **Diagnostics**　A short run ID connects the launch to the exported report. After a GPU error, Home offers steps for the next run.
+
 ## [2.0](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · 2026-12-15
 
 **Launch checks, data migration and in-game settings** · [Full release notes and checksum](docs/release-v2.0.md)

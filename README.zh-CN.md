@@ -4,10 +4,12 @@
 
 BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检查硬件和所需组件，查找已有存档与管线缓存。进入游戏后，按 **F9** 查看性能，按 **F10** 调整即时生效的设置。
 
-**[下载 BigGoose 2.0 完整包（337.0 MiB）](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.0.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+**[下载 BigGoose 2.1 预发布版（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.1.zh-CN.md) · [2.0 稳定版](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+
+**2.1 新增**　启动前可查看显存用量估算，按 **Ctrl + K** 搜索「物体闪烁」可直达光影设置。遇到闪退时，可导出对应那次运行的诊断信息。本版还新增反光、水面和 AMD 帧生成兼容选项。
 
 > [!IMPORTANT]
-> **从 1.5 升级请解压到新目录。** 2.0 更换了运行内核和文件布局。保留旧目录与存档备份，确认新版能正常读档后再清理。[查看迁移步骤](#migration)
+> **请将 2.1 解压到新目录试用。** 保留旧版并备份存档。首次启动时，驱动可能需要为当前显卡重建管线，耗时会增加。无需删除旧缓存。[查看迁移步骤](#migration)
 
 ## 快速启动
 
@@ -42,10 +44,12 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 
 <a id="migration"></a>
 
-## 从 1.5 迁移
+<a id="从-15-迁移"></a>
 
-1. 退出游戏。备份 `%LOCALAPPDATA%\FusionLarp\data` 和旧安装目录中的 `cache`。
-2. 在 2.0 的「数据迁移」中选择来源。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
+## 从 2.0 或 1.5 迁移
+
+1. 关闭游戏和启动器。使用 2.0 时，备份旧目录下的 `data` 和 `cache`。使用 1.5 时，备份 `%LOCALAPPDATA%\FusionLarp\data` 和旧安装目录下的 `cache`。
+2. 完整解压后，运行新目录 `BigGoose 2.1` 中的 `Biggoose.exe`。在「数据迁移」中核对来源和日期。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
 3. 分别选择要导入的存档和管线缓存。**导入存档会替换对应目录，两个进度无法合并。** 兼容的管线记录可以合并去重，部分管线仍需重新编译。
 
 新版的存档和设置保存在 `data`，管线缓存位于 `cache`，导入前的备份位于 `migration-backups`。画面配置和默认键位文件分别是 `config/fusion.ini` 和 `bindings.ini`。
@@ -56,15 +60,19 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 
 **为什么 Windows 显示“未知发布者”？**
 
-2.0 的启动器和内核尚未签名。可在 [2.0 更新说明](docs/release-v2.0.zh-CN.md) 核对完整包的 SHA-256。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
+启动器和内核尚未签名。请按下载版本核对完整包的 SHA-256，见 [2.1 预发布版](docs/release-v2.1.zh-CN.md#sha-256) 或 [2.0 稳定版](docs/release-v2.0.zh-CN.md#sha-256)。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
 
 **为什么导入缓存后还需要编译？**
 
-导入的是可复用记录。当前设备缺少编译结果时仍需编译。默认的智能编译会参考已有绘制记录。对比两次启动耗时时，请分别记录首次和再次启动的数据。
+智能编译会参考导入的绘制记录。2.1 在 Windows 上按显卡、驱动版本和 PIX 捕获模式分别保存驱动编译结果。升级或更换驱动后，重建管线可能额外占用磁盘空间。比较启动耗时时，请把首次和后续启动分开记录。
+
+**个别物体忽明忽暗怎么办？**
+
+先关闭「帧生成」，保留原超分设置。仍有闪烁时，按 **Ctrl + K** 搜索「物体闪烁」，选择「光影稳定性 → 串行」并重启游戏。串行可能降低帧率。重启后闪烁的物体可能改变，建议在同一场景多试几次。
 
 **怎样反馈闪烁、卡顿或启动失败？**
 
-下次启动游戏前，打开「运行日志」或「启动核验」，点击「导出运行日志」。检查 TXT 中的个人信息，再附上复现步骤、显卡和驱动、画面设置及缓存来源，提交到 [Issues](https://github.com/MuLan994/BigGoose/issues/new/choose)。启动器打不开时，提供错误原文或截图即可。请勿上传游戏文件、存档或缓存。
+**请保持启动器打开**，在下次运行游戏前，从「运行日志」或「启动核验」点击「导出运行日志」。若启动台提示显卡错误，可为下一次运行开启基础诊断，复现后再导出一份。检查 TXT 中的个人信息，再附上复现步骤、显卡和驱动、画面设置及缓存来源，提交到 [Issues](https://github.com/MuLan994/BigGoose/issues/new/choose)。启动器打不开时，提供错误原文或截图即可。请勿上传游戏文件、存档或缓存。
 
 <details>
 <summary>构建与校验（开发者）</summary>
@@ -72,7 +80,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 使用短路径，准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 和 Windows.winmd 的 Windows SDK、.NET Framework 和 Node.js。桌面编译需要完整包中的 WebView2 程序集、图形组件及界面资源。将 `$dist` 指向一份未运行过的解压副本。
 
 ```powershell
-$dist = 'C:\Build\BigGoose 2.0'
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.1').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist

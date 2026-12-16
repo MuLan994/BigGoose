@@ -29,7 +29,7 @@ body:
     attributes:
       label: BigGoose version / 版本
       description: For a custom build, include the commit ID. / 自行构建时请填写提交号。
-      placeholder: BigGoose 2.0
+      placeholder: BigGoose 2.1
     validations:
       required: true
 

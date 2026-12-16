@@ -4,10 +4,12 @@
 
 BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[Download BigGoose 2.0 for Windows x64 (337.0 MiB)](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip)** · [Release notes and SHA-256](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
+**[Download BigGoose 2.1 pre-release for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.1.md) · [2.0 stable](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [All releases](https://github.com/MuLan994/BigGoose/releases)
+
+**What's new in 2.1**　Check estimated VRAM use before launch, use **Ctrl + K** to find **Lighting stability** when objects flicker, and export a report tied to the run that failed. Reflections and AMD frame generation have new compatibility options.
 
 > [!IMPORTANT]
-> **Upgrading from 1.5? Extract 2.0 to a new folder.** The runtime and folder layout have changed. Keep the old installation and a backup until you can load your saves in 2.0. [Migration steps](#migration)
+> **Test 2.1 in a separate folder.** Keep the old installation and back up your saves. The first run can take longer while the driver rebuilds pipelines for your GPU. Leave the old cache in place. [Migration steps](#migration)
 
 <a id="快速启动"></a>
 
@@ -49,13 +51,15 @@ The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame gener
 <a id="migration"></a>
 <a id="从-15-迁移"></a>
 
-## Migrating from 1.5
+<a id="migrating-from-15"></a>
 
-1. Exit the game. Back up `%LOCALAPPDATA%\FusionLarp\data` and the `cache` folder in the old installation.
-2. In **Import data**, review the detected BigGoose, LARP, Fusion and Vodka folders. You can also choose a folder manually.
+## Migrating from 2.0 or 1.5
+
+1. Close the game and launcher. Back up `data` and `cache` from 2.0. For 1.5, back up `%LOCALAPPDATA%\FusionLarp\data` and the old installation's `cache` folder.
+2. Extract the whole ZIP and run `Biggoose.exe` in the new `BigGoose 2.1` folder. In **Import data**, check the source and date. BigGoose looks for BigGoose, LARP, Fusion and Vodka folders. You can also choose one manually.
 3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
 
-In 2.0, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
+In 2.1, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
 
 <a id="常见问题"></a>
 
@@ -63,15 +67,19 @@ In 2.0, `data` holds saves and settings, `cache` holds pipeline data and `migrat
 
 **Why does Windows show “Unknown publisher”?**
 
-The 2.0 launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the [published checksum](https://github.com/MuLan994/BigGoose/releases/tag/v2.0). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+The launcher and runtime are unsigned. Compare the ZIP's SHA-256 with the published checksum for [2.1 pre-release](docs/release-v2.1.md#sha-256) or [2.0 stable](docs/release-v2.0.md#sha-256). Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
 
 **Why are pipelines compiling after an import?**
 
-Imported records may lack compiled results for your device. Smart compilation uses draw history when available. When comparing startup times, record the first launch separately from later launches.
+Smart compilation uses imported draw history. On Windows, 2.1 separates compiled driver data by GPU, driver version and PIX capture mode. An upgrade or driver change can trigger a rebuild and use extra disk space. Compare first launches and repeat launches separately.
+
+**What if individual objects flicker?**
+
+Turn off **Frame generation** and leave upscaling unchanged. If flicker persists, press **Ctrl + K**, search for **flickering objects** and select **Lighting stability → Serial**. Restart the game. Serial can reduce FPS. Repeat the test in the same scene across several launches since the affected object may change.
 
 **How do I report a crash, stutter or rendering issue?**
 
-Before the next launch, select **Export log** in **Performance** or **Launch checks**. Check the TXT for personal information. Include reproduction steps, GPU, driver, graphics settings and cache source in your [report](https://github.com/MuLan994/BigGoose/issues/new/choose). If the launcher will not open, include the error text or a screenshot. Keep game files, saves and caches private.
+**Keep the launcher open** and select **Export log** in **Performance** or **Launch checks** before starting another run. If Home reports a GPU error, you can enable basic diagnostics for the next run and export a second report. Review the TXT for personal information. Include reproduction steps, GPU, driver, graphics settings and cache source in your [report](https://github.com/MuLan994/BigGoose/issues/new/choose). If the launcher will not open, include the error text or a screenshot. Keep game files, saves and caches private.
 
 <details>
 <summary>Building and verifying the launcher</summary>
@@ -79,7 +87,7 @@ Before the next launch, select **Export log** in **Performance** or **Launch che
 Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
 
 ```powershell
-$dist = 'C:\Build\BigGoose 2.0'
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.1').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist

@@ -194,7 +194,7 @@ jobs:
           $env:PSModulePath = "$env:WINDIR\System32\WindowsPowerShell\v1.0\Modules"
           cargo test --workspace --locked --no-fail-fast
 
-      - name: Check the 2.0 launcher and game settings
+      - name: Check the launcher and game settings
         run: |
           node fusion-vodka/launcher/tests/vodka-contract.cjs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }

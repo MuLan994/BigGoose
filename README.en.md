@@ -8,7 +8,7 @@ The English guide is now the [repository homepage](README.md).
 
 ## Quick start
 
-[Download BigGoose 2.0 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.0/BigGoose-v2.0-windows-x64.zip) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
+[Download BigGoose 2.1 pre-release for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.1/BigGoose-v2.1-windows-x64.zip) · [2.0 stable](https://github.com/MuLan994/BigGoose/releases/tag/v2.0) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
 
 <a id="controls-and-settings"></a>
 
@@ -16,9 +16,11 @@ The English guide is now the [repository homepage](README.md).
 
 <a id="migration"></a>
 
-## Migrating from 1.5
+<a id="migrating-from-15"></a>
 
-Extract 2.0 to a new folder. Keep your original installation and follow the [migration guide](README.md#migration).
+## Migrating from 2.0 or 1.5
+
+Extract 2.1 to a new folder. Keep your original installation and follow the [migration guide](README.md#migration).
 
 ## Troubleshooting
 
