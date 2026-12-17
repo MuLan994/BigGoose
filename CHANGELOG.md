@@ -6,6 +6,17 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.2) · 2026-12-17
+
+**In-app updates, graphics profiles and shader storage** · [Full release notes and checksum](docs/release-v2.2.md)
+
+- **Upgrade**　Users of the public 2.1 release need to download the full ZIP once. In 2.2, choose **Updates** to check for new versions, read localized notes and install a verified package after closing the game.
+- **Graphics**　Save up to 50 snapshots, restore defaults or preview a shared `.bgpreset` before applying it. **Smooth** and **Quality** leave frame generation unchanged.
+- **GooseFG**　Try the 2× preview with your choice of upscaler. The runtime checks for invalid motion and exposure inputs and releases unused frame generation textures.
+- **Performance**　The scheduler avoids repeatedly planning splits for similar batches that remain indivisible. Low RAM mode limits concurrent compilation and background prefetch. The launcher warns if recommended settings still exceed the estimated VRAM budget.
+- **Shader cache**　The runtime groups new translations into 32 indexed shards and can reuse compatible older files. Keep existing caches. Some pipelines may need to compile again.
+- **Diagnostics**　Press **Ctrl + F12** to mark a problem. In **Performance**, save a text report or add a screenshot and review the ZIP contents before sharing. GPU wait reports include the queue and fence values.
+
 ## [2.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.1) · 2026-12-16
 
 **Console selection, saved preferences and graphics compatibility** · [Full release notes and checksum](docs/release-v2.1.md)
