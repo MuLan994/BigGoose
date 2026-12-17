@@ -93,6 +93,35 @@ const DEVICES: usize = 2;
 const HISTORY: usize = 32;
 const POLL: Duration = Duration::from_millis(8);
 
+// The window thread only requests a fresh sample. Never queue key values:
+// a delayed window message must not replay a direction after its release.
+static KEY_WAKE: std::sync::OnceLock<std::sync::mpsc::SyncSender<()>> = std::sync::OnceLock::new();
+const MIN_POLL: Duration = Duration::from_millis(1);
+
+/// Only a keyboard-only session can take an early sample. The overlap
+/// detection for physical and remapped pads counts two full polls.
+fn next_poll_wait(elapsed: Duration, pad_connected: bool) -> (Duration, Duration) {
+    if pad_connected {
+        return (POLL, POLL);
+    }
+    // Charge the previous sample against the period. Do not spin to catch up
+    // when the input source or a title callback took longer than one period.
+    let wait = POLL.saturating_sub(elapsed).max(MIN_POLL);
+    (MIN_POLL, wait)
+}
+
+#[test]
+fn poll_budget_bounds_keyboard_bursts_and_preserves_remapper_cadence() {
+    let ms = Duration::from_millis;
+    assert_eq!(next_poll_wait(ms(0), false), (ms(1), POLL));
+    assert_eq!(next_poll_wait(ms(3), false), (ms(1), ms(5)));
+    assert_eq!(next_poll_wait(POLL, false), (ms(1), ms(1)));
+    assert_eq!(next_poll_wait(ms(2000), false), (ms(1), ms(1)));
+    for work in [ms(0), ms(3), POLL, ms(2000)] {
+        assert_eq!(next_poll_wait(work, true), (POLL, POLL));
+    }
+}
+
 /// The keyboard's stand-in gamepad (virtual key, button); README lists it.
 /// Sticks: W/A/S/D left, I/J/K/L right; triggers Z and C.
 const FALLBACK_BUTTONS: [(u8, u32); 14] = [
@@ -1835,13 +1864,42 @@ impl Hub {
         larp_gpu::queue::on_present(stats::presented);
         let mut auto = AutoHid::default();
         let mut reports = Vec::new();
-        hub.poll(&mut auto, &mut reports);
+        let mut pad_connected = hub.poll(&mut auto, &mut reports);
         std::thread::spawn(move || {
             larp_tracy::thread_name("gameinput: poll");
             super::placement::title_thread();
+            // Like mouselook under CPU pressure, but use the existing priority cap.
+            #[cfg(windows)]
+            {
+                use windows_sys::Win32::System::Threading::{
+                    GetCurrentThread, THREAD_PRIORITY_ABOVE_NORMAL,
+                };
+                // SAFETY: the pseudo-handle names this thread only.
+                let thread = unsafe { GetCurrentThread() };
+                if super::placement::SetThreadPriority(thread, THREAD_PRIORITY_ABOVE_NORMAL) == 0 {
+                    tracing::debug!("input: host declined poll thread priority");
+                }
+            }
+            let (wake, pending) = std::sync::mpsc::sync_channel(1);
+            let registered = KEY_WAKE.set(wake).is_ok();
+            let mut work = Duration::ZERO;
             loop {
-                std::thread::sleep(POLL);
-                hub.poll(&mut auto, &mut reports);
+                let (minimum, wait) = next_poll_wait(work, pad_connected);
+                if !registered || minimum == wait {
+                    std::thread::sleep(wait);
+                } else {
+                    let start = Instant::now();
+                    if pending.recv_timeout(wait).is_ok() {
+                        // Limit a flood of messages even when the channel is always full.
+                        let rest = minimum.saturating_sub(start.elapsed());
+                        if !rest.is_zero() {
+                            std::thread::sleep(rest);
+                        }
+                    }
+                }
+                let start = Instant::now();
+                pad_connected = hub.poll(&mut auto, &mut reports);
+                work = start.elapsed();
             }
         });
         std::thread::spawn(move || {
@@ -1884,8 +1942,9 @@ impl Hub {
     }
 
     /// Reads the host once; device callbacks run on the calling thread.
-    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) {
-        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay);
+    /// Returns whether any physical, virtual or scripted pad is connected.
+    fn poll(&self, auto: &mut AutoHid, reports: &mut Vec<(u64, PadState)>) -> bool {
+        self.poll_with_gameplay(auto, reports, crate::mouselook::pad_gameplay)
     }
 
     fn poll_with_gameplay(
@@ -1893,7 +1952,7 @@ impl Hub {
         auto: &mut AutoHid,
         reports: &mut Vec<(u64, PadState)>,
         gameplay: impl FnOnce() -> bool,
-    ) {
+    ) -> bool {
         stats::poll_begins();
         let mode = playstation::mode();
         let (mut pads, host_ids, ps_slots, keys, scripted, script_b) = {
@@ -1912,6 +1971,8 @@ impl Hub {
             (pads, host_ids, ps_slots, keys, scripted, script_b)
         };
         auto.sample_into(mode, &pads, &ps_slots, reports, playstation::pads_into);
+        let pad_connected =
+            pads.iter().any(Option::is_some) || scripted.is_some() || !reports.is_empty();
         {
             let mut targets = lock(&self.motor_targets);
             if mode == playstation::Mode::Native {
@@ -1959,9 +2020,15 @@ impl Hub {
             larp_gpu::framewarp::record_stick(pad.right_x, pad.right_y);
             pad
         });
-        let events = self.state().poll(&self.devices, pad, pad_pressed, keys);
-        stats::polled();
+        let events = {
+            let mut state = self.state();
+            let events = state.poll(&self.devices, pad, pad_pressed, keys);
+            // Publish the timestamp before the title can take the new state.
+            stats::polled();
+            events
+        };
         self.deliver(events);
+        pad_connected
     }
 
     /// Runs callbacks, never under our lock: they call back into us. One
@@ -2255,7 +2322,9 @@ extern "system" fn current_reading(
         sequence = found.map(|r| r.sequence),
         "input: current reading"
     );
-    counted(&state, hub.index(device), found, true);
+    if !out.is_null() {
+        counted(&state, hub.index(device), found, true);
+    }
     let seen = found.and_then(|reading| match reading.value {
         Value::Pad(pad) => Some(pad),
         Value::Keys(_) => None,

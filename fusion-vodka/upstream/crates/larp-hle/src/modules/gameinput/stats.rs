@@ -1,4 +1,4 @@
-//! Counts of input's way through the layer, two debug lines per report
+//! Input timing and two detailed debug lines per report
 //! (`larp_gpu::on_every_report`): the title's reading calls per
 //! device and frame, what the gamepad readings it got were (age, how far
 //! behind the newest), the poll thread's interval and its host calls, the
@@ -12,6 +12,11 @@
 //! staleness only while the pad moves. The time since the poll thread last
 //! finished (`since poll`) is how old the host state behind any current
 //! reading is.
+//!
+//! The timing line covers mapped pad changes (including keyboard and
+//! mouse). A later state can supersede a change before the title reads it.
+//! The next present marks host submission. Scanout, remote transport and
+//! the first visibly responsive frame are outside this measurement.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,16 +28,16 @@ use super::{DEVICES, PADS, PadState, now};
 
 /// Samples kept per measure and report (the rest are only counted).
 const CAP: usize = 1 << 14;
-/// Changes followed to their pickup and presents, per device not yet read
-/// by the title (a device the title does not read must not push out
-/// another's).
-const UNREAD: usize = 128;
+/// Changes followed to their pickup and presents, bounded per device.
+const FOLLOWED_PER_DEVICE: usize = 128;
 /// States kept per host slot for matching another slot's (`trails`).
 const KEPT: usize = 128;
 /// How far back another slot's state is matched (microseconds).
 const TRAIL_WINDOW_US: u64 = 10_000_000;
 /// Pad devices of the title's: the one (`super::PAD`).
 const PAD_DEVICES: usize = 1;
+/// Also report a quiet window if polling lost almost a full 30 Hz frame.
+const POLL_GAP_US: u64 = 32_000;
 
 /// Values (microseconds or counts) since the last report.
 #[derive(Default)]
@@ -126,7 +131,7 @@ impl Calls {
 }
 
 /// A change of a pad's state the poll thread read, followed to the title's
-/// first read of it (or of a newer one) and to the presents after.
+/// first read of that exact state and to the presents after.
 struct Change {
     device: usize,
     sequence: u64,
@@ -134,7 +139,7 @@ struct Change {
     frame: u64,
     /// Presents since the change.
     presents: u32,
-    /// When the title first read it (or a newer reading): time, frame, and
+    /// When the title first read it: time, frame, and
     /// the presents since.
     picked: Option<(u64, u64, u32)>,
 }
@@ -167,14 +172,14 @@ struct Stats {
     /// present (time, frames begun), from the first read to the first and
     /// second present after it.
     followed: VecDeque<Change>,
+    superseded: u64,
     to_pickup: Samples,
     to_pickup_frames: Samples,
     to_present: Samples,
     to_present_frames: Samples,
     pickup_to_first: Samples,
     pickup_to_second: Samples,
-    /// Pad readings made per pad device, and those no longer followed
-    /// because `UNREAD` newer ones of the device were not read yet.
+    /// Pad readings made per pad device, and those evicted at the history limit.
     made: [u64; PAD_DEVICES],
     dropped: [u64; PAD_DEVICES],
     /// Per host slot: its state at the last poll; its recent active states
@@ -239,13 +244,26 @@ pub(super) fn pad_reading(device: usize, sequence: u64, timestamp: u64, newest: 
     if s.threads.len() < 16 && !s.threads.contains(&me) {
         s.threads.push(me);
     }
-    let s = &mut *s;
-    for c in s.followed.iter_mut() {
-        if c.device == device && c.sequence <= sequence && c.picked.is_none() {
+    s.pick_up(device, sequence, at, frame);
+}
+
+impl Stats {
+    fn pick_up(&mut self, device: usize, sequence: u64, at: u64, frame: u64) {
+        // A newer reading may have replaced several changes in one frame.
+        // Counting all of them as pickups would skew both timing intervals.
+        self.followed.retain_mut(|c| {
+            if c.device != device || c.picked.is_some() || c.sequence > sequence {
+                return true;
+            }
+            if c.sequence < sequence {
+                self.superseded += 1;
+                return false;
+            }
             c.picked = Some((at, frame, 0));
-            s.to_pickup.add(at.saturating_sub(c.at));
-            s.to_pickup_frames.add(frame.saturating_sub(c.frame));
-        }
+            self.to_pickup.add(at.saturating_sub(c.at));
+            self.to_pickup_frames.add(frame.saturating_sub(c.frame));
+            true
+        });
     }
 }
 
@@ -346,23 +364,32 @@ pub(super) fn changed(device: usize, sequence: u64, at: u64) {
         return;
     }
     let frame = frame();
-    let mut s = stats();
-    s.made[device] += 1;
-    let mut unread = s.followed.iter().filter(|c| c.device == device && c.picked.is_none());
-    if unread.clone().count() >= UNREAD
-        && let Some(oldest) = unread.next().map(|c| c.sequence)
-    {
-        s.followed.retain(|c| !(c.device == device && c.sequence == oldest));
-        s.dropped[device] += 1;
+    stats().track(device, sequence, at, frame);
+}
+
+impl Stats {
+    fn track(&mut self, device: usize, sequence: u64, at: u64, frame: u64) {
+        self.made[device] += 1;
+        // Reads can continue while presentation stalls. Bound both unread
+        // and already-read changes, even if no present callback arrives.
+        if self.followed.len() >= FOLLOWED_PER_DEVICE
+            && let Some(index) = self.followed.iter().position(|c| c.device == device)
+            && (PAD_DEVICES == 1
+                || self.followed.iter().filter(|c| c.device == device).count()
+                    >= FOLLOWED_PER_DEVICE)
+        {
+            self.followed.remove(index);
+            self.dropped[device] += 1;
+        }
+        self.followed.push_back(Change {
+            device,
+            sequence,
+            at,
+            frame,
+            presents: 0,
+            picked: None,
+        });
     }
-    s.followed.push_back(Change {
-        device,
-        sequence,
-        at,
-        frame,
-        presents: 0,
-        picked: None,
-    });
 }
 
 /// After each present (`larp_gpu::queue::on_present`).
@@ -391,7 +418,42 @@ pub(super) fn presented() {
         .retain(|c| !matches!(c.picked, Some((_, _, n)) if n >= 2));
 }
 
-/// The report's line (`larp_gpu::on_every_report`).
+impl Stats {
+    /// Rotate even when debug logging is off. Keep only the state needed to
+    /// follow changes and match devices across the window boundary.
+    fn take_window(&mut self, frame: u64) -> (Self, [usize; PAD_DEVICES]) {
+        let mut unread = [0; PAD_DEVICES];
+        for c in &self.followed {
+            if c.picked.is_none() {
+                unread[c.device] += 1;
+            }
+        }
+        let next = Self {
+            calls: self.calls.map(|c| Calls {
+                frame: c.frame,
+                ..Calls::default()
+            }),
+            followed: std::mem::take(&mut self.followed),
+            recent: std::mem::take(&mut self.recent),
+            last: self.last,
+            last_poll_start: self.last_poll_start,
+            last_frame: frame,
+            ..Self::default()
+        };
+        (std::mem::replace(self, next), unread)
+    }
+
+    fn has_timing(&self) -> bool {
+        self.made.iter().any(|&n| n != 0)
+            || self.superseded != 0
+            || self.to_pickup.count != 0
+            || self.pickup_to_first.count != 0
+            || self.interval.worst >= POLL_GAP_US
+            || self.since_poll.worst >= POLL_GAP_US
+    }
+}
+
+/// The report's lines (`larp_gpu::on_every_report`).
 pub(super) fn report() {
     let packets: Vec<u64> =
         super::HOST_PACKETS.iter().map(|n| n.swap(0, std::sync::atomic::Ordering::Relaxed)).collect();
@@ -404,12 +466,46 @@ pub(super) fn report() {
         super::HOST_PAD_USED.load(std::sync::atomic::Ordering::Relaxed),
     );
     let frame = frame();
-    let mut s = stats();
-    let s = &mut *s;
+    // Release the input lock before selecting medians, formatting or logging.
+    let (mut s, unread) = stats().take_window(frame);
     let frames = frame.saturating_sub(s.last_frame).max(1);
-    s.last_frame = frame;
+    let timing = s.has_timing();
+    let debug = tracing::enabled!(tracing::Level::DEBUG);
+    if !timing && !debug {
+        return;
+    }
+    // Each ms field is median/worst, or "-" when there was no sample.
+    let reads = s.since_poll.count;
+    let pickups = s.to_pickup.count;
+    let presents = s.pickup_to_first.count;
+    let poll_ms = s.interval.ms();
+    let wait_ms = s.poll_wait.ms();
+    let keys_ms = s.keys.ms();
+    let since_poll_ms = s.since_poll.ms();
+    let to_pickup_ms = s.to_pickup.ms();
+    let pickup_to_first_ms = s.pickup_to_first.ms();
+    if timing {
+        tracing::info!(
+            frames,
+            changes = s.made.iter().sum::<u64>(),
+            reads,
+            pickups,
+            superseded = s.superseded,
+            presents,
+            %poll_ms,
+            %wait_ms,
+            %keys_ms,
+            %since_poll_ms,
+            %to_pickup_ms,
+            %pickup_to_first_ms,
+            "input timing:"
+        );
+    }
+    if !debug {
+        return;
+    }
     let mut devices = String::new();
-    for (i, c) in s.calls.iter_mut().enumerate() {
+    for (i, c) in s.calls.iter().enumerate() {
         if c.total.iter().all(|&n| n == 0) && c.not_found == 0 && c.too_old == 0 {
             continue;
         }
@@ -435,18 +531,12 @@ pub(super) fn report() {
             c.not_found,
             c.too_old
         ));
-        let frame = c.frame;
-        *c = Calls {
-            frame,
-            ..Calls::default()
-        };
     }
-    let threads = std::mem::take(&mut s.threads).len();
+    let threads = s.threads.len();
     let mut made = Vec::new();
-    for i in 0..PAD_DEVICES {
-        let (n, dropped) = (std::mem::take(&mut s.made[i]), std::mem::take(&mut s.dropped[i]));
+    for (i, unread) in unread.into_iter().enumerate() {
+        let (n, dropped) = (s.made[i], s.dropped[i]);
         if n != 0 || dropped != 0 {
-            let unread = s.followed.iter().filter(|c| c.device == i && c.picked.is_none()).count();
             made.push(format!(
                 "device {i} {n} ({unread} not read by the title yet, {dropped} no longer followed)"
             ));
@@ -472,26 +562,131 @@ pub(super) fn report() {
          begun), to the next present {} ms ({} frames begun), the first read to the first present after it {} ms, \
          to the second {} ms",
         if devices.is_empty() { ": none" } else { "" },
-        std::mem::take(&mut s.timestamps),
+        s.timestamps,
         s.age.ms(),
         s.behind.plain(),
-        s.since_poll.ms(),
-        s.interval.ms(),
-        s.poll_wait.ms(),
-        s.keys.ms(),
+        since_poll_ms,
+        poll_ms,
+        wait_ms,
+        keys_ms,
         s.get_state.ms(),
         s.get_state_empty.ms(),
         empty_calls,
-        std::mem::take(&mut s.rumbles) as f64 / frames as f64,
+        s.rumbles as f64 / frames as f64,
         s.set_state.ms(),
         s.rumble_wait.ms(),
-        if made.is_empty() { "none".into() } else { made.join(", ") },
-        if trails.is_empty() { "none".into() } else { trails.join(", ") },
-        s.to_pickup.ms(),
+        if made.is_empty() {
+            "none".into()
+        } else {
+            made.join(", ")
+        },
+        if trails.is_empty() {
+            "none".into()
+        } else {
+            trails.join(", ")
+        },
+        to_pickup_ms,
         s.to_pickup_frames.plain(),
         s.to_present.ms(),
         s.to_present_frames.plain(),
-        s.pickup_to_first.ms(),
+        pickup_to_first_ms,
         s.pickup_to_second.ms(),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_exact_current_reading_counts_as_a_pickup() {
+        let mut s = Stats::default();
+        for seq in 1..=4 {
+            s.track(0, seq, seq * 1000, 1);
+        }
+        s.pick_up(0, 3, 4_500, 2);
+        s.pick_up(0, 3, 4_750, 2);
+        assert_eq!(s.superseded, 2);
+        assert_eq!(s.to_pickup.count, 1);
+        assert_eq!(s.to_pickup.worst, 1_500);
+        assert_eq!(s.followed.len(), 2);
+        assert_eq!(s.followed[0].picked, Some((4_500, 2, 0)));
+        assert_eq!(s.followed[1].picked, None);
+        assert_eq!(s.take_window(2).1, [1]);
+        assert_eq!(s.superseded, 0);
+        s.pick_up(0, 4, 6_000, 3);
+        assert_eq!(s.to_pickup.count, 1);
+        assert_eq!(s.superseded, 0);
+        assert_eq!(s.followed.len(), 2);
+    }
+
+    #[test]
+    fn a_stall_cannot_grow_history_without_bound() {
+        for pickup in [false, true] {
+            let mut s = Stats::default();
+            for seq in 1..=FOLLOWED_PER_DEVICE as u64 * 2 {
+                s.track(0, seq, seq, 1);
+                if pickup {
+                    s.pick_up(0, seq, seq, 1);
+                }
+            }
+            assert_eq!(s.followed.len(), FOLLOWED_PER_DEVICE);
+            assert_eq!(s.followed[0].sequence, FOLLOWED_PER_DEVICE as u64 + 1);
+            assert_eq!(s.dropped[0], FOLLOWED_PER_DEVICE as u64);
+        }
+    }
+
+    #[test]
+    fn timing_windows_reset_samples_and_keep_unread_changes() {
+        let mut s = Stats {
+            last_frame: 7,
+            last_poll_start: 8_000,
+            ..Stats::default()
+        };
+        s.made[0] = 1;
+        s.followed.push_back(Change {
+            device: 0,
+            sequence: 2,
+            at: 8_000,
+            frame: 7,
+            presents: 0,
+            picked: None,
+        });
+        s.last[0] = Some(PadState::default());
+        s.recent[0].push_back((PadState::default(), 8_000));
+        for delay in [7_000, 15_000, 8_000] {
+            s.interval.add(delay);
+        }
+        s.keys.add(0);
+        let (mut old, unread) = s.take_window(9);
+        assert!(old.has_timing());
+        assert_eq!(old.last_frame, 7);
+        assert_eq!(old.interval.ms(), "8.0/15.0");
+        assert_eq!(old.keys.ms(), "0.0/0.0");
+        assert_eq!(old.to_pickup.ms(), "-");
+        assert_eq!(unread[0], 1);
+        assert_eq!(s.followed[0].sequence, 2);
+        assert!(s.last[0].is_some());
+        assert_eq!(s.recent[0].len(), 1);
+        assert_eq!((s.last_frame, s.last_poll_start), (9, 8_000));
+        assert_eq!(s.interval.count, 0);
+        assert!(!s.has_timing());
+    }
+
+    #[test]
+    fn quiet_windows_only_report_a_poll_gap_or_late_input_milestone() {
+        let mut s = Stats::default();
+        s.since_poll.add(1_000);
+        s.interval.add(POLL_GAP_US - 1);
+        assert!(!s.has_timing());
+        s.interval.add(POLL_GAP_US);
+        assert!(s.take_window(1).0.has_timing());
+        s.since_poll.add(POLL_GAP_US);
+        assert!(s.take_window(2).0.has_timing());
+        s.to_pickup.add(0);
+        assert!(s.take_window(3).0.has_timing());
+        s.pickup_to_first.add(500);
+        assert!(s.take_window(4).0.has_timing());
+        assert!(!s.has_timing());
+    }
 }

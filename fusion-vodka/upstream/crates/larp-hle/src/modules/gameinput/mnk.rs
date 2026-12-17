@@ -2882,6 +2882,14 @@ pub(super) fn update_pad_cursor(pad: bool, keyboard: bool) {
     }
 }
 
+fn keyboard_edge(message: u32, lparam: isize) -> bool {
+    match message {
+        wm::WM_KEYDOWN | wm::WM_SYSKEYDOWN => lparam & (1 << 30) == 0,
+        wm::WM_KEYUP | wm::WM_SYSKEYUP | wm::WM_KILLFOCUS => true,
+        _ => false,
+    }
+}
+
 /// The windows' message handler (`larp_gpu::on_window_input`): mouse
 /// buttons and the wheel noted, the buttons forgotten with the focus, and
 /// the cursor hidden over the client area while the look holds it. Every
@@ -2890,6 +2898,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
     if message == wm::WM_KILLFOCUS {
         PAD_CURSOR_HIDDEN.store(false, Relaxed);
         super::menumouse::cancel();
+        LATCHED.lose_focus();
     } else if message == wm::WM_SETCURSOR && PAD_CURSOR_HIDDEN.load(Relaxed) {
         // Mouse-generated WM_SETCURSOR has a mouse message in the high word.
         if lparam == wm::HTCLIENT as isize
@@ -2903,6 +2912,13 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             return Some(1);
         }
         PAD_CURSOR_HIDDEN.store(false, Relaxed);
+    }
+    // Wake the regular reader, including for remapped keys. Do not turn
+    // auto-repeat into extra polls or wait on a full notification channel.
+    if keyboard_edge(message, lparam)
+        && let Some(wake) = super::KEY_WAKE.get()
+    {
+        let _ = wake.try_send(());
     }
     if !enabled() {
         return None;
@@ -2936,7 +2952,7 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
                 unsafe { wm::SetCursor(wm::LoadCursorW(std::ptr::null_mut(), wm::IDC_ARROW)) };
                 return Some(1);
             }
-            wm::WM_KILLFOCUS => LATCHED.lose_focus(),
+            wm::WM_KILLFOCUS => {}
             _ => {
                 super::menumouse::window_message(ui, hwnd, message, wparam, lparam);
             }
@@ -2981,7 +2997,6 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
             wheel_scroll(hwnd, i32::from((wparam >> 16) as u16 as i16));
         }
         wm::WM_KILLFOCUS => {
-            LATCHED.lose_focus();
             crate::mouselook::clear_motion();
             crate::native_actions::clear_wheel();
         }
@@ -3000,6 +3015,20 @@ pub(crate) fn window_message(hwnd: *mut std::ffi::c_void, message: u32, wparam: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn keyboard_wakes_on_edges_and_focus_loss_but_not_auto_repeat() {
+        for msg in [wm::WM_KEYDOWN, wm::WM_SYSKEYDOWN] {
+            assert!(keyboard_edge(msg, 1));
+            assert!(!keyboard_edge(msg, (1 << 30) | 1));
+        }
+        for msg in [wm::WM_KEYUP, wm::WM_SYSKEYUP, wm::WM_KILLFOCUS] {
+            assert!(keyboard_edge(msg, (1 << 30) | 1));
+        }
+        for msg in [wm::WM_MOUSEMOVE, wm::WM_INPUT, wm::WM_CHAR] {
+            assert!(!keyboard_edge(msg, 0));
+        }
+    }
 
     // GetAsyncKeyState is physical, window messages are logical: with the
     // buttons swapped, only the Mouse1/Mouse2 bits trade places.
@@ -4663,6 +4692,43 @@ mod tests {
             assert_eq!(press(&shared, Seat::Passenger, cinematic, false, &e).buttons, RIGHT);
             let nav = press(&shared, Seat::Driver, cinematic, false, &[ks(b'E'), ks(40)]);
             assert_eq!(nav.buttons, DOWN | RIGHT);
+        }
+    }
+
+    #[test]
+    fn releasing_movement_during_a_slow_frame_keeps_only_current_axes() {
+        let b = stock_bindings();
+        for seat in [Seat::None, Seat::Driver] {
+            let mut taps = Taps::default();
+            let mut sample = |keys: &[KeyState], now| {
+                let pad = eval_pad(
+                    &b,
+                    |vk| key_held(keys, vk),
+                    keys,
+                    seat,
+                    false,
+                    false,
+                    UiMode::None,
+                    PadState::default(),
+                    0,
+                    [0.0; 2],
+                    GameplayControls::default(),
+                );
+                taps.poll(pad, seat == Seat::None, now)
+            };
+            let left = sample(&[ks(b'W'), ks(b'A')], 0);
+            assert!(left.left_x < 0.0);
+            let forward = sample(&[ks(b'W')], 8_000);
+            assert_eq!(forward.left_x, 0.0);
+            assert!(forward.left_y > 0.0 || forward.right_trigger > 0.0);
+            let right = sample(&[ks(b'D')], 16_000);
+            assert_eq!(
+                (right.left_x, right.left_y, right.right_trigger),
+                (1.0, 0.0, 0.0)
+            );
+            let released = sample(&[], 24_000);
+            assert_eq!(released, PadState::default());
+            assert_eq!(sample(&[], 160_000), PadState::default());
         }
     }
 
