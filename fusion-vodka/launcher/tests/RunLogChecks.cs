@@ -213,6 +213,34 @@ internal sealed partial class Launcher {
         File.WriteAllText(file,mark(ended,3210)+crash.Replace("no GPU diagnostics requested.","DRED page fault; recently freed allocations it lay in: none;")+"\n");
         report=BuildRuntimeLog(true);
         VerifyLog(report.Contains("DRED recorded a GPU page fault")&&!report.Contains("DRED also lists"),"minimal fault path without freed allocations");
+        string fault=mark(ended,3210)+"larp: host GPU failure: a host command list did not reset; device removed: GPU (0x887A0006)";
+        File.WriteAllText(file,fault+"; no page fault recorded; list 2 stopped at command 9 of 9 (op 8 CopyTextureRegion)"+
+            "; a list stopped at command 8 of 65537 (op 5 ExecuteIndirect); HiddenPath stopped at command 2 of 8 (op 6 Dispatch)"+
+            "; another list stopped at command 2 of 8 (op 6 Dispatch); list 72 stopped at command 0 of 65536 (op 42 DispatchMesh)"+
+            "; a list stopped at command 3 of 8 (op 15 ResourceBarrier); list 3 stopped at command 4 of 65536 (op 4 DrawIndexedInstanced)"+
+            "; list 4 stopped at command 5 of 999 (op 3 DrawInstanced)\n");
+        report=BuildRuntimeLog(true);
+        VerifyLog(report.Split('\n').Count(line=>line.Contains("DRED incomplete list"))==3&&
+            report.Contains("done=2 | count=8 | D3D12_AUTO_BREADCRUMB_OP=6")&&report.Contains("zero completed commands (at least) | 1")&&
+            report.Contains("done=3 | count=8")&&!report.Contains("HiddenPath")&&report.Contains("done=4 | count=65536")&&!report.Contains("done=5 | count=999"),
+            "three distinct bounded operations, no debug labels, complete or wrapped histories");
+        File.WriteAllText(file,fault+"; lists with zero completed commands: 64; Hidden history wrapped, operation unknown\n");
+        report=BuildRuntimeLog(true);
+        VerifyLog(report.Contains("zero completed commands (at least) | 64")&&report.Contains("DRED history wrapped")&&
+            !report.Contains("Hidden")&&!report.Contains("D3D12_AUTO_BREADCRUMB_OP"),"queued list count and unknown operations");
+        File.WriteAllText(file,fault+"; lists with zero completed commands: 65\n");
+        VerifyLog(!BuildRuntimeLog(true).Contains("zero completed commands"),"bounded device removal scan");
+        File.WriteAllText(file,fault+"; no page-fault data (Hidden); no breadcrumbs (Hidden)\n");
+        report=BuildRuntimeLog(true);
+        VerifyLog(report.Contains("DRED page fault data unavailable")&&report.Contains("DRED command history unavailable")&&
+            !report.Contains("Hidden")&&!report.Contains("recorded no page fault"),"missing DRED data is not a negative result");
+        File.WriteAllText(file,fault+"; no page fault recorded; DRED returned no command lists. The failing operation is unknown.\n");
+        report=BuildRuntimeLog(false);
+        VerifyLog(report.Contains("DRED 未记录页面错误")&&report.Contains("DRED 未返回命令列表"),"empty command report");
+        File.WriteAllText(file,fault+"; every reported command list had finished. The failing operation is unknown.\n");
+        VerifyLog(BuildRuntimeLog(true).Contains("All reported DRED command lists finished"),"completed command histories");
+        File.WriteAllText(file,fault+"; no device-removed data from this D3D12\n");
+        VerifyLog(BuildRuntimeLog(true).Contains("DRED data unavailable on this device"),"unsupported report");
         const string timeout="larp: host GPU failure: card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S after 30 s, submissions started 205471, finished 205457; HiddenRaw";
         File.WriteAllText(file,mark(ended,3210)+timeout.Replace("; HiddenRaw"," queue=compute target=210 graphics_done=70 compute_done=209 outstanding=14 entries=15 lists=230; HiddenRaw")+"\n");
         report=BuildRuntimeLog(true);
@@ -239,6 +267,34 @@ internal sealed partial class Launcher {
         foreach(string line in lines)sample.Observe(line);
         var output=new StringBuilder();sample.Append(output,en);
         return output.ToString();
+    }
+    const string InputSample="INFO larp_hle::modules::gameinput::stats: input timing: frames=130 changes=26 reads=130 pickups=24 superseded=2 presents=24 "+
+        "poll_ms=8.8/16.4 wait_ms=0.0/1.0 keys_ms=0.1/0.2 since_poll_ms=3.3/7.2 to_pickup_ms=16.0/38.1 pickup_to_first_ms=8.4/25.0";
+    static void CheckInputTiming(){
+        const string stamp="2026-12-17T11:46:18.827197Z  ";
+        var window=new RuntimeWindow(new DateTimeOffset(2026,12,17,11,47,0,TimeSpan.Zero).ToUnixTimeMilliseconds());
+        foreach(int count in new[]{1,2,3,4})window.Observe(stamp+InputSample.Replace("superseded=2","superseded="+count));
+        window.Observe(stamp.Replace("11:46","11:45")+InputSample);
+        window.Observe(stamp.Replace("11:46","11:47")+InputSample);
+        window.Observe(InputSample);
+        var output=new StringBuilder();window.Append(output,true);
+        string text=output.ToString();
+        VerifyLog(text.Contains("mapped input → game read → next present")&&text.Contains("11:46:18.827Z")&&
+            text.Contains("superseded=2 ")&&text.Contains("superseded=4 ")&&!text.Contains("superseded=1 ")&&
+            !text.Contains("No matching performance samples")&&text.Split('\n').Count(l=>l.Contains("to_pickup_ms=16.0/38.1"))==3,
+            "only the last three complete input windows within the matched minute");
+        string quiet=InputSample.Replace("changes=26 reads=130 pickups=24 superseded=2 presents=24","changes=0 reads=0 pickups=0 superseded=0 presents=0")
+            .Replace("8.8/16.4","8.8/49.9").Replace("3.3/7.2","-").Replace("16.0/38.1","-").Replace("8.4/25.0","-");
+        string zh=PerformanceSample(false,quiet);
+        VerifyLog(zh.Contains("映射输入 → 游戏读取 → 下次呈现")&&zh.Contains("poll_ms=8.8/49.9")&&zh.Contains("pickup_to_first_ms=-"),
+            "poll gap without reads or presents");
+        VerifyLog(PerformanceSample(true,InputSample.Replace(" superseded=2","")).Contains("pickups=24 presents=24"),
+            "earlier timing samples without superseded count");
+        foreach(var bad in new[]{"INFO user: "+InputSample,InputSample+" owner=Hidden",InputSample.Replace("frames=130","frames=0"),
+            InputSample.Replace("superseded=2","superseded=-1"),InputSample.Replace("superseded=2","superseded=２"),
+            InputSample.Replace("8.8/16.4","18.8/16.4"),InputSample.Replace("8.4/25.0","-"),InputSample.Replace("keys_ms","raw_key"),
+            InputSample.Replace("gameinput","game"),InputSample.Replace("0.1/0.2","NaN/0.2"),quiet.Replace("since_poll_ms=-","since_poll_ms=0.1/0.2")})
+            VerifyLog(PerformanceSample(true,bad).Length==0,"reject malformed or unrelated input timing");
     }
     static void CheckPerformanceAdvice(){
         var audioRequest=new System.Collections.Generic.Dictionary<string,object>();
@@ -366,6 +422,7 @@ internal sealed partial class Launcher {
         })VerifyLog(!PerformanceSample(true,pressure,newer).Contains("Checks to try"),"avoid stale, weak or inconsistent budget advice");
     }
     internal static void RunLogChecks() {
+        CheckInputTiming();
         CheckPerformanceAdvice();
         var disks=new Report();
         int queries=0;
@@ -416,7 +473,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.2")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.3")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
@@ -459,12 +516,18 @@ internal sealed partial class Launcher {
                 "WARN jwt eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.HiddenZ\n";
             string tail="INFO Biggoose timing v1 batch=1 part=1/1 startup=1 us=[HiddenX]\n"+
                 "INFO larp_gpu::samples: Biggoose pacing v1 ms=5012 startup=1 mvfg=0\n"+
+                InputSample+"\n"+InputSample+" key=HiddenKey\n"+InputSample+" ERROR HiddenTiming\n"+
+                "larp: host GPU failure: selected hardware adapter HiddenDredLabel; device removed: HiddenReason\n"+
                 "INFO larp_gpu::host: 30.0 fps, 33.3 ms/frame, 1 draws/frame; dropped 0 without a host pipeline (85741 being made)\n"+
                 "WARN larp_gpu::host: hitch: frame interval dt_ms=120.1\n"+
                 "INFO larp_gpu::pipeline: startup queue drained\nERROR DXGI_ERROR_DEVICE_REMOVED 0x887A0005\n";
             File.WriteAllText(path,start+tail);
+            VerifyLog(!new LiveTail().Poll(path,null,new string[0],"").rows.Any(row=>row.text.Contains("input timing:")),
+                "periodic input telemetry stays out of live rows");
             using(var writer=new FileStream(path,FileMode.Append,FileAccess.Write,FileShare.ReadWrite|FileShare.Delete)){
                 string shared=launcher.BuildRuntimeLog(true);
+                VerifyLog(shared.Contains("to_pickup_ms=16.0/38.1")&&shared.Contains("superseded=2")&&!shared.Contains("gameinput::stats: input timing:"),
+                    "export contains only the validated input summary");
                 VerifyLog(!shared.Contains("Hidden")&&!shared.Contains("192.168.")&&!shared.Contains("old-check")&&!shared.Contains("issue-1!")&&!shared.Contains("jwt ey"),"privacy and bounds");
                 foreach(string expected in new[]{"Runtime Biggoose-2.0-vodka-0.7.3","Example GPU","display.upscaler=dlss","display.resolution=1920x1080",
                     "LARP_FRAME_GENERATOR=goosefg","LARP_FRAME_GENERATION=2x","Resolution mismatch | saved 1920x1080 | logged launch 2560x1440",

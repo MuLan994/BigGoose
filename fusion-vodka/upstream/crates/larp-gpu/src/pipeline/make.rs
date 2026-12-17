@@ -2770,7 +2770,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>, stage: Loading
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "\u{e000} Biggoose  2.2".into(), tone: Tone::Rgb([218, 234, 255]) },
+                    Span { column: 0, text: "\u{e000} Biggoose  2.3".into(), tone: Tone::Rgb([218, 234, 255]) },
                     Span { column: COLUMNS - percent.len() as u16, text: percent, tone: Tone::Rgb(MINT) },
                 ],
             },

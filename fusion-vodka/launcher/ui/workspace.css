@@ -1,4 +1,4 @@
-/* Biggoose 2.2 desktop */
+/* Biggoose 2.3 desktop */
 :root{--bg:#10121c;--rail:#141724;--line:#2c3246;--surface:#1b2030;--ink:#f7f6fa;--muted:#a9b1c8;--accent:#a4cfff;--sun:#ffb28c;--mint:#79e8c6;font-family:"Segoe UI Variable","Microsoft YaHei UI","Segoe UI",sans-serif}
 body{border-color:#32374a}
 .rail{background:linear-gradient(165deg,#1e2235 0%,#141724 35%,#131622 90%);padding-top:24px}

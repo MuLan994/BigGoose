@@ -1761,7 +1761,30 @@ fn present_ahead(flown: u64, air: u64, call: std::time::Duration) {
     p.presents += 1;
     p.air = (p.air.0 + air, p.air.1.max(air));
     p.call = (p.call.0 + us, p.call.1.max(us));
-    p.flying.push_back((flown, std::time::Instant::now()));
+    // Present can block long enough for the landing thread to finish this
+    // very submission. Recheck under the same lock as presents_landed.
+    record_present_return(p, flown, FINISHED.load(Ordering::Acquire));
+}
+
+fn record_present_return(p: &mut PresentsAhead, flown: u64, finished: u64) {
+    if flown <= finished {
+        p.land.0 += 1; // No GPU wait left after Present returned.
+    } else {
+        p.flying.push_back((flown, std::time::Instant::now()));
+    }
+}
+
+#[test]
+fn already_landed_present_never_waits_for_the_next_submission() {
+    let mut p = PresentsAhead::default();
+    record_present_return(&mut p, 6, 6);
+    record_present_return(&mut p, 7, 9);
+    assert!(p.flying.is_empty());
+    assert_eq!(p.land, (2, 0, 0));
+    record_present_return(&mut p, 10, 9);
+    assert_eq!(p.flying.len(), 1);
+    assert_eq!(p.flying.front().unwrap().0, 10);
+    assert_eq!(p.land, (2, 0, 0));
 }
 
 /// Submissions up to `last` have landed: the presents among them.
@@ -13952,13 +13975,18 @@ impl Host {
             if let Ok(output) = dred.GetAutoBreadcrumbsOutput() {
                 let mut node = output.pHeadAutoBreadcrumbNode;
                 let mut reported = 0;
+                let mut unstarted = 0;
                 for _ in 0..64 {
                     let Some(entry) = node.as_ref() else { break };
                     node = entry.pNext;
                     let Some(&done) = entry.pLastBreadcrumbValue.as_ref() else { continue };
-                    if done == 0 || !complete_breadcrumb_history(done, entry.BreadcrumbCount)
-                        || entry.pCommandHistory.is_null()
-                    {
+                    if done == 0 && entry.BreadcrumbCount > 0 {
+                        // Queued lists are not evidence that their first command failed.
+                        // Keep the three detailed slots for lists that made progress.
+                        unstarted += 1;
+                        continue;
+                    }
+                    if !complete_breadcrumb_history(done, entry.BreadcrumbCount) || entry.pCommandHistory.is_null() {
                         continue;
                     }
                     let next = *entry.pCommandHistory.add(done as usize);
@@ -13968,6 +13996,9 @@ impl Host {
                     ));
                     reported += 1;
                     if reported == 3 { break; }
+                }
+                if unstarted != 0 {
+                    text.push_str(&format!("; lists with zero completed commands: {unstarted}"));
                 }
             }
             text
@@ -19465,9 +19496,11 @@ mod removal_tests {
         unsafe { append_breadcrumbs(&mut text, std::ptr::null(), &[], None) };
         assert!(text.contains("no command lists"));
         let history = [D3D12_AUTO_BREADCRUMB_OP_DISPATCH];
+        let zero = 0;
         let mut node = D3D12_AUTO_BREADCRUMB_NODE {
             pCommandListDebugNameW: w!("  dlss\r\nnr "),
             pCommandListDebugNameA: c"fallback".as_ptr().cast(),
+            pLastBreadcrumbValue: &zero,
             pCommandHistory: history.as_ptr(),
             BreadcrumbCount: 1,
             ..Default::default()
@@ -19478,6 +19511,20 @@ mod removal_tests {
             append_breadcrumbs(&mut report, &node, &[], None);
             assert!(report.contains("dlss nr 0/1"));
             assert!(report.contains("dlss nr stopped at command 0"));
+            report.clear();
+            node.pLastBreadcrumbValue = std::ptr::null();
+            append_breadcrumbs(&mut report, &node, &[], None);
+            assert!(report.contains("dlss nr ?/1"));
+            assert!(!report.contains("stopped at command") && !report.contains("had finished"));
+            report.clear();
+            let ring = vec![D3D12_AUTO_BREADCRUMB_OP_DISPATCH; 65_536];
+            node.pCommandHistory = ring.as_ptr();
+            node.pLastBreadcrumbValue = &zero;
+            node.BreadcrumbCount = 65_537;
+            append_breadcrumbs(&mut report, &node, &[], None);
+            assert!(report.contains("0/65537") && report.contains("history wrapped"));
+            assert!(!report.contains("stopped at command"));
+            node.BreadcrumbCount = 1;
             assert_eq!(breadcrumb_label(&node, Some(2)), "list 2");
             node.pCommandListDebugNameW = w!("\t");
             assert_eq!(breadcrumb_label(&node, None), "fallback");
@@ -19549,16 +19596,27 @@ unsafe fn append_breadcrumbs(
     while let Some(p) = unsafe { node.as_ref() } {
         node = p.pNext;
         // SAFETY: the counter and names are part of this node's output.
-        let done = unsafe { p.pLastBreadcrumbValue.as_ref() }.copied().unwrap_or(0);
+        let counter = unsafe { p.pLastBreadcrumbValue.as_ref() }.copied();
         let ptr = p.pCommandList.as_ref().map(|l| l.as_raw());
         let index = runs.iter().position(|r| Some(r.list.as_raw()) == ptr);
         // SAFETY: the node belongs to this DRED output.
         let list = unsafe { breadcrumb_label(p, index) };
+        let Some(done) = counter else {
+            progress.push(format!("{list} ?/{}", p.BreadcrumbCount));
+            unfinished = true;
+            continue;
+        };
         progress.push(format!("{list} {done}/{}", p.BreadcrumbCount));
         if done >= p.BreadcrumbCount {
             continue;
         }
         unfinished = true;
+        // The DRED counter keeps growing after the fixed-size history wraps.
+        // Do not construct a slice past the ring or match stale markers to notes.
+        if !complete_breadcrumb_history(done, p.BreadcrumbCount) {
+            stopped.push_str(&format!("; {list} history wrapped, operation unknown"));
+            continue;
+        }
         if p.pCommandHistory.is_null() {
             continue;
         }

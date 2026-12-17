@@ -159,7 +159,14 @@ internal sealed partial class Launcher {
         static readonly Regex ExceptionCode=new Regex(@"^(?:larp: )?unhandled exception (0x[0-9a-fA-F]{8}) at ");
         static readonly Regex QueueDepth=new Regex(@"^larp: host GPU failure: host GPU device removed after ([0-9]{1,8}) submissions sent ahead of ([0-9]{1,8}) lists\b");
         bool gpu,reset,prelude,hung,removed,driver,deviceReset,noDred,pageFault,freed,noPageFault,panic;
-        string exception,queue,lastOp;
+        string exception,queue;
+        // Reset failures use "a list". Full DRED records may include a list
+        // index or an arbitrary debug label. Keep only validated counters.
+        static readonly Regex StoppedList=new Regex(@"; [^;\r\n]{1,256} stopped at command ([0-9]{1,5}) of ([0-9]{1,5}) \(op ([0-9]{1,4}) (?:[a-zA-Z0-9]{1,72}|video or other)\)");
+        readonly List<string> incomplete=new List<string>(3);
+        static readonly Regex Unstarted=new Regex(@"; lists with zero completed commands: ([1-9][0-9]?)(?=;|$)");
+        bool missingDred,noLists,finishedLists,noBreadcrumbs,noFaultData,wrapped;
+        int unstarted;
         static readonly Regex Relay=new Regex(@"^larp: host GPU failure: card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S after ([1-9][0-9]{0,5}) s, submissions started ([0-9]{1,19}), finished ([0-9]{1,19})(?:;|,|\s|$)",RegexOptions.CultureInvariant);
         string relay;
         static readonly Regex Fence=new Regex(@"\bqueue=(graphics|compute) target=([0-9]{1,20}) graphics_done=([0-9]{1,20}) compute_done=([0-9]{1,20}) outstanding=([0-9]{1,20})(?: entries=([0-9]{1,10}) lists=([0-9]{1,10})| line=busy)(?:[; \r\n]|$)",RegexOptions.CultureInvariant);
@@ -200,8 +207,30 @@ internal sealed partial class Launcher {
             }
             noDred|=body.Contains("; no GPU diagnostics requested.");
             noPageFault|=body.Contains("; no page fault recorded");
-            var op=Regex.Match(body,@"; a list stopped at command ([0-9]{1,5}) of ([0-9]{1,5}) \(op ([0-9]{1,3}) ");
-            if(op.Success)lastOp="done="+op.Groups[1].Value+" | count="+op.Groups[2].Value+" | D3D12_AUTO_BREADCRUMB_OP="+op.Groups[3].Value;
+            missingDred|=body.Contains("; no device-removed data from this D3D12");
+            noFaultData|=body.Contains("; no page-fault data");
+            noLists|=body.Contains("; DRED returned no command lists.");
+            finishedLists|=body.Contains("; every reported command list had finished.");
+            noBreadcrumbs|=body.Contains("; no breadcrumbs (");
+            wrapped|=body.Contains(" history wrapped, operation unknown");
+            var zero=Unstarted.Match(body);
+            if(zero.Success){
+                int lists=Int32.Parse(zero.Groups[1].Value,CultureInfo.InvariantCulture);
+                if(lists<=64)unstarted=Math.Max(unstarted,lists);
+            }
+            foreach(Match op in StoppedList.Matches(body)){
+                if(incomplete.Count==3)break;
+                int done=Int32.Parse(op.Groups[1].Value,CultureInfo.InvariantCulture);
+                int count=Int32.Parse(op.Groups[2].Value,CultureInfo.InvariantCulture);
+                // DRED retains at most 65536 commands. Never attribute a
+                // wrapped history, or a completed list, to an operation.
+                if(done>=count||count>65536)continue;
+                // No completed commands can also mean a list was queued.
+                // Do not report the first command as a possible failure.
+                if(done==0){unstarted=Math.Max(unstarted,1);continue;}
+                string item="done="+done+" | count="+count+" | D3D12_AUTO_BREADCRUMB_OP="+op.Groups[3].Value;
+                if(!incomplete.Contains(item))incomplete.Add(item);
+            }
             if(body.Contains("; page fault at GPU address ")||body.Contains("; DRED page fault;")){
                 pageFault=true;
                 freed|=Regex.IsMatch(body,@"; recently freed allocations it lay in: (?!none(?:;|$))[^;\s]");
@@ -244,14 +273,24 @@ internal sealed partial class Launcher {
             if(reset)output.AppendLine(en?"Command list reset failed.":"命令列表重置失败。");
             if(prelude)output.AppendLine(en?"Submission prelude list unavailable.":"提交前置命令列表不可用。");
             if(queue!=null)output.AppendLine((en?"In flight | ":"在途提交 | ")+queue);
-            if(lastOp!=null)output.AppendLine((en?"DRED incomplete list | ":"DRED 未完成命令列表 | ")+lastOp);
+            foreach(string item in incomplete)output.AppendLine((en?"DRED incomplete list | ":"DRED 未完成命令列表 | ")+item);
+            if(unstarted>0)output.AppendLine((en?"DRED lists with zero completed commands (at least) | ":"DRED 零完成命令列表（至少） | ")+unstarted);
+            if(wrapped)output.AppendLine(en?"DRED history wrapped. Operation unknown.":"DRED 历史已循环覆盖，无法判断对应操作。");
+            if(incomplete.Count==0&&unstarted==0&&!wrapped){
+                if(finishedLists)output.AppendLine(en?"All reported DRED command lists finished.":"DRED 报告的命令列表均已完成。");
+                else if(noLists)output.AppendLine(en?"DRED returned no command lists.":"DRED 未返回命令列表。");
+                else if(noBreadcrumbs)output.AppendLine(en?"DRED command history unavailable.":"无法获取 DRED 命令历史。");
+                else if(missingDred&&!noPageFault&&!pageFault)output.AppendLine(en?"DRED data unavailable on this device.":"当前设备无法提供 DRED 数据。");
+            }
             if(pageFault)output.AppendLine(en?"DRED recorded a GPU page fault.":"DRED 记录到 GPU 页面错误。");
             if(freed)output.AppendLine(en?"DRED also lists recently freed allocations at that address. Cause unconfirmed.":"DRED 同时列出该地址近期释放的分配，原因待查。");
             if(noPageFault&&!pageFault)output.AppendLine(en?"DRED recorded no page fault.":"DRED 未记录页面错误。");
+            if(noFaultData&&!noPageFault&&!pageFault)output.AppendLine(en?"DRED page fault data unavailable.":"无法获取 DRED 页面错误数据。");
             if(noDred&&!pageFault&&!noPageFault)output.AppendLine(en?"DRED was off. Try GPU crash details → Basic.":"未启用 DRED。复测时可选「显卡崩溃诊断 → 基础」。");
         }
     }
 
+    const string InputTimingSource="larp_hle::modules::gameinput::stats: input timing:";
     // A bounded sample of the newest block only. Wait counters can overlap.
     // Keep their original units and never infer a cause by adding them up.
     sealed class RuntimeWindow {
@@ -267,6 +306,38 @@ internal sealed partial class Launcher {
         static readonly Regex Counter=new Regex(@"(?:^|\s)(dt_ms|gpu_wait_ms|thin_wait_ms|frame_wait_ms|pso_wait_ms|reflex_ms|present_ms|dlssfg_ms|prep_ms|card_mb|budget_mb|budget_samples|at_budget_samples|min_headroom_mb|window_refused|pc_ram_free_mb|pc_commit_free_mb|committed_mb)=(-?[0-9]{1,10}(?:\.[0-9]{1,3})?)(?=\s|$)");
         public readonly RenderEvidence render=new RenderEvidence();
         const string InfoStamp=@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+";
+        // Allow only the numeric counters written by gameinput::stats. No key
+        // names, device identifiers or arbitrary suffixes go in a shared log.
+        const string InputPair=@"(?<ms>-|[0-9]{1,13}\.[0-9]/[0-9]{1,13}\.[0-9])";
+        static readonly Regex InputTiming=new Regex(InfoStamp+InputTimingSource+
+            @" (?<sample>frames=[1-9][0-9]{0,9} changes=[0-9]{1,10} reads=(?<count>[0-9]{1,10}) pickups=(?<count>[0-9]{1,10})"+
+            @"(?: superseded=[0-9]{1,10})? presents=(?<count>[0-9]{1,10})"+
+            " poll_ms="+InputPair+" wait_ms="+InputPair+" keys_ms="+InputPair+
+            " since_poll_ms="+InputPair+" to_pickup_ms="+InputPair+" pickup_to_first_ms="+InputPair+@")\z");
+        readonly Queue<string> inputWindows=new Queue<string>();
+        void ObserveInput(string line){
+            long timestamp;
+            bool stamped=ReadStamp(line,out timestamp);
+            if(!stamped&&!line.StartsWith("INFO ",StringComparison.Ordinal))return;
+            if(endMs>0&&(!stamped||timestamp<endMs-60000||timestamp>endMs))return;
+            var m=InputTiming.Match(line);
+            if(!m.Success)return;
+            // The events may span windows. Check only the readings, pickups
+            // and presents against their own timing pairs (the last three).
+            var counts=m.Groups["count"].Captures;
+            var pairs=m.Groups["ms"].Captures;
+            int offset=pairs.Count-counts.Count;
+            for(int i=0;i<pairs.Count;i++){
+                string pair=pairs[i].Value;
+                if(i>=offset&&(Int64.Parse(counts[i-offset].Value,CultureInfo.InvariantCulture)==0)!=(pair=="-"))return;
+                if(pair=="-")continue;
+                string[] ms=pair.Split('/');
+                if(Decimal.Parse(ms[0],CultureInfo.InvariantCulture)>Decimal.Parse(ms[1],CultureInfo.InvariantCulture))return;
+            }
+            string time=stamped?DateTimeOffset.FromUnixTimeMilliseconds(timestamp).ToString("HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture)+" | ":"";
+            if(inputWindows.Count==3)inputWindows.Dequeue();
+            inputWindows.Enqueue(time+m.Groups["sample"].Value);
+        }
         static readonly Regex Lows=new Regex(InfoStamp+@"larp_gpu::host: frame lows: samples=([0-9]{3,5}) span_us=([0-9]{1,8}) low1_mfps=([0-9]{1,10}) low01_mfps=([0-9]{1,10})$");
         static readonly Regex Audio=new Regex(InfoStamp+@"larp_hle::modules::apu::workers: audio: worker timing since last report pool=""?(apu|dsp)""? worker=[0-9]{1,3} window_ms=[0-9]{1,13} jobs=([0-9]{1,10}) max_queue_us=([0-9]{1,13}) max_work_us=([0-9]{1,13}) max_total_us=[0-9]{1,13} queue_ge_5ms=([0-9]{1,10}) work_ge_5ms=([0-9]{1,10})$");
         static readonly Regex TimerReset=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?WARN\s+larp_gpu::streamline: Streamline: .{0,300}dlfgPresent\.cpp:\d{1,6}\[presentCommon\] Frame rate over 100\.00ms, rese[t]{1,2}ing frame timer\b");
@@ -477,6 +548,7 @@ internal sealed partial class Launcher {
         }
         public void Observe(string line){
             long timestamp;
+            if(line.Contains(InputTimingSource)){ObserveInput(line);return;}
             if(line.EndsWith("Biggoose: user marker",StringComparison.Ordinal)){
                 if(Marker.IsMatch(line)&&ReadStamp(line,out timestamp)&&timestamp>markerMs&&(endMs<=0||timestamp<=endMs)){
                     markerMs=timestamp;
@@ -607,12 +679,17 @@ internal sealed partial class Launcher {
             if(endMs>0)output.AppendLine(en?"[Timestamped samples from the final 60 s before exit]":"[退出前 60 秒内带时间戳的采样]");
             if(cardWait>0)output.AppendLine((en?"Longest completed GPU wait | ":"已结束的最长 GPU 等待 | ")+cardWait+" ms");
             if(submission!=null)output.AppendLine((en?"Slowest sampled list submission (µs) | ":"采样中最慢的一次命令列表提交（微秒） | ")+submission);
-            if(hitches==0&&vram==null&&drawReports==0&&!lastMeshWarning.HasValue&&orderSkips+lockSkips==0&&lows==null&&!apu.HasData&&!dsp.HasData&&timerResets==0&&minFree==Int64.MaxValue&&producerCalls==0){
+            if(inputWindows.Count==0&&hitches==0&&vram==null&&drawReports==0&&!lastMeshWarning.HasValue&&orderSkips+lockSkips==0&&lows==null&&!apu.HasData&&!dsp.HasData&&timerResets==0&&minFree==Int64.MaxValue&&producerCalls==0){
                 if(endMs>0&&cardWait==0&&submission==null)output.AppendLine(en?"No matching performance samples.":"未找到匹配的性能采样。");
                 return;
             }
             if(endMs<=0)output.AppendLine(en?"[Performance in recent log sample]":"[近期日志片段的性能摘要]");
             if(lows!=null)output.AppendLine((en?"Latest base-frame window | ":"最新基础帧窗口 | ")+lows);
+            if(inputWindows.Count>0){
+                output.AppendLine(en?"Input timing (median/max ms, - unavailable) | mapped input → game read → next present | local stages only":
+                    "输入耗时（中位数/最大值，毫秒，- 表示无样本） | 映射输入 → 游戏读取 → 下次呈现 | 仅含本机阶段");
+                foreach(string sample in inputWindows)output.AppendLine(sample);
+            }
             apu.Append(output,en,"APU");dsp.Append(output,en,"DSP");
             if(producerCalls>0)output.AppendLine((en?"Audio producer sleep samples":"音频任务提交线程休眠采样")+
                 " | calls="+producerCalls+" | late_ge_1ms="+producerLate+" | elapsed_ge_block="+producerBlocks+" | worst_excess_us="+producerWorst);
@@ -757,7 +834,7 @@ internal sealed partial class Launcher {
             bool warning=flag=="WARN"||flag=="WARNING"||body.StartsWith("larp: first-chance exception ",StringComparison.Ordinal);
             bool error=flag=="ERROR"||flag=="FATAL"||Failure.IsMatch(body);
             if(!fromLauncher){
-                if(!error&&!warning&&Sampling.IsMatch(body))return null;
+                if(!error&&!warning&&(body.StartsWith(InputTimingSource,StringComparison.Ordinal)||Sampling.IsMatch(body)))return null;
                 if(!error&&!warning&&EnvironmentLine.IsMatch(body)&&!RunOption.IsMatch(body))return null;
             }
             bool launcher=fromLauncher||LauncherLine.IsMatch(body);

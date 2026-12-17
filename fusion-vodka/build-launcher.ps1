@@ -57,7 +57,7 @@ if ($UseBuiltRuntime) {
     $delta = @(Compare-Object $packaged $built -CaseSensitive)
     if (!$built.Count -or ($delta.Count -and ($delta.Count -ne 1 -or
         $delta[0].SideIndicator -ne '=>' -or $delta[0].InputObject -cne $water))) {
-        throw 'The shader set does not match the 2.2 distribution.'
+        throw 'The shader set does not match the 2.3 distribution.'
     }
     if ((Get-FileHash -LiteralPath (Join-Path $shaders $water) -Algorithm SHA256).Hash -ne
         'd13c5620d3c2fcf21b903e8f0fff7253c2f7dfd8bf0160bf2c9c369579517bc7') {
@@ -68,11 +68,25 @@ $sources = 'Integration.cs','Launcher.cs','Desktop.cs','Transfers.cs','Advanced.
     ForEach-Object { Join-Path $src $_ }
 $csc = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
 $uriReferences = & (Join-Path $src 'uri-references.ps1')
+# The managed fallback is executable code. Pin the actual redistributables,
+# not just their version strings, before embedding them in the launcher.
+$sdkHashes = @{
+    Core = '43319ABB99F77A74CC7E05C987E8E3DC9029BFD95BB2BBB9EEF61C4976998313'
+    WinForms = 'AD7FA76950F997368C17E8CC83CBAA2E75F8F9B4E66AD793CED7DB82CB66CAEC'
+}
+$browserResources = foreach ($component in 'Core','WinForms') {
+    $name = "Microsoft.Web.WebView2.$component.dll"
+    $file = Join-Path $ui $name
+    if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $sdkHashes[$component]) {
+        throw "Unexpected WebView2 SDK component: $name"
+    }
+    "/resource:$file,$name"
+}
 $updates = & (Join-Path $src 'update-references.ps1') -BuildWorker -SignBinary $signBinary
 & $csc /nologo /optimize+ /target:winexe /platform:x64 "/win32icon:$src/Biggoose.ico" "/out:$exe" `
     "/reference:$ui/Microsoft.Web.WebView2.Core.dll" "/reference:$ui/Microsoft.Web.WebView2.WinForms.dll" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    /reference:System.Xml.Linq.dll @uriReferences $sources @updates
+    /reference:System.Xml.Linq.dll @uriReferences @browserResources $sources @updates
 if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
 Copy-Item -LiteralPath (Join-Path $src 'Biggoose.exe.config') -Destination $dist -Force
 Get-ChildItem -LiteralPath (Join-Path $src 'ui') -File | Copy-Item -Destination $ui -Force

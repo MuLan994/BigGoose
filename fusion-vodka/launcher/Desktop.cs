@@ -272,15 +272,17 @@ internal sealed partial class Launcher {
                             continue;
                         }
                         if(Regex.IsMatch(line,@"^[A-Z_0-9]+="))continue;
+                        // Never copy a malformed timing sample through the free-text error or metric tail.
+                        if(line.Contains(InputTimingSource)){if(!split||part==1)window.Observe(line);continue;}
                         if(line.Contains("Biggoose: slow stage")){window.render.Observe(line);continue;}
                         if(line.Contains("Biggoose white probe:")){window.SceneSample(line);continue;}
-                        if(part==0 && start.Count<44 && RunStart.IsMatch(line))start.Add(ShareLine(line));
                         bool error=RunError.IsMatch(line)||RunFailure.IsMatch(line),pso=!line.Contains("draws/frame")&&RunPipeline.IsMatch(line);
                         signals.Observe(line,error);
                         // DRED can include raw addresses and arbitrary resource
                         // labels. Share only the structured crash fields.
                         if(line.Contains("larp: host GPU failure:")||line.Contains("; device removed:")||
                             line.Contains("page fault at GPU address ")||line.Contains("recently freed allocations it lay in:"))continue;
+                        if(part==0 && start.Count<44 && RunStart.IsMatch(line))start.Add(ShareLine(line));
                         window.ObserveDetails(line,!split||part==1);
                         if(!split||part==1)window.Observe(line);
                         if(error || pso || RunMetric.IsMatch(line)) {

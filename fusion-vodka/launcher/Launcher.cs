@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.IO;
 using System.Linq;
+using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Threading.Tasks;
@@ -15,9 +16,46 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.2.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.2.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.2")]
+[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.3")]
+
+// Install the resolver before the CLR compiles any code that touches the browser.
+// Normal installations use launcher/ via the EXE config. A renamed executable
+// can lose that probing path even when all the files are present.
+internal static class LauncherEntry {
+    [STAThread]
+    static void Main() {
+        InstallBrowserFallback();
+        Launcher.RunDesktop();
+    }
+
+    internal static void InstallBrowserFallback() {
+        AppDomain.CurrentDomain.AssemblyResolve += ResolveBrowser;
+    }
+
+    static readonly Lazy<Assembly> Forms = new Lazy<Assembly>(()=>Embedded("Microsoft.Web.WebView2.WinForms"));
+    static readonly Lazy<Assembly> Core = new Lazy<Assembly>(()=>Embedded("Microsoft.Web.WebView2.Core"));
+    static Assembly Embedded(string name) {
+        using(var source=typeof(LauncherEntry).Assembly.GetManifestResourceStream(name+".dll")){
+            if(source==null)return null;
+            using(var stream=new MemoryStream()){
+                source.CopyTo(stream);
+                return Assembly.Load(stream.ToArray());
+            }
+        }
+    }
+    internal static Assembly ResolveBrowser(object sender,ResolveEventArgs args) {
+        // Exact build references only. Do not probe the current directory or
+        // substitute a browser assembly for another version or signing token.
+        foreach(var reference in typeof(LauncherEntry).Assembly.GetReferencedAssemblies()){
+            if(!String.Equals(reference.FullName,args.Name,StringComparison.OrdinalIgnoreCase))continue;
+            if(reference.Name=="Microsoft.Web.WebView2.WinForms")return Forms.Value;
+            if(reference.Name=="Microsoft.Web.WebView2.Core")return Core.Value;
+        }
+        return null;
+    }
+}
 
 internal sealed partial class Launcher : Form {
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
@@ -49,8 +87,8 @@ internal sealed partial class Launcher : Form {
     string activity = "";
     bool preparing;
 
-    [STAThread]
-    static void Main() {
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    internal static void RunDesktop() {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
@@ -58,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.2");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.2";
+        Text = "Biggoose 2.3";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -72,7 +110,6 @@ internal sealed partial class Launcher : Form {
         ClientSize=new Size(Math.Min(1200,area.Width-30),Math.Min(798,area.Height-28));
         FormClosing+=(s,e)=>{ ++cacheRequest; if(copying){ e.Cancel=true; MessageBox.Show(this,"正在写入数据，完成后可关闭。","Biggoose"); } };
         Shown += Init;
-        Resize += WindowActivity;
         if(probeId!=null)Enabled=false;
         FormClosed+=(s,e)=>{
             if(checkUpdate!=null)checkUpdate.Cancel();
@@ -87,6 +124,21 @@ internal sealed partial class Launcher : Form {
         await view.EnsureCoreWebView2Async(env);
     }
     async void Init(object sender, EventArgs e) {
+        // Keep this event handler free of WebView types. Dependency binding can
+        // fail while compiling an async state machine, before its first try.
+        try {
+            foreach(string file in new[]{"WebView2Loader.dll","launcher/index.html","launcher/app.js"}){
+                var info=new FileInfo(Path.Combine(Root,file));
+                if(!info.Exists||info.Length==0)throw new FileNotFoundException("Missing or empty launcher file: "+file,file);
+            }
+            await InitBrowser();
+        } catch(Exception ex) {
+            if(IsDisposed || Disposing) return;
+            if(probeId!=null){Close();return;}
+            ShowBasicLauncher(ex);
+        }
+    }
+    async Task InitBrowser() {
         try {
             string data=Environment.GetEnvironmentVariable("WEBVIEW2_USER_DATA_FOLDER");
             bool custom=!String.IsNullOrEmpty(data), retried=false, alternate=false;
@@ -123,11 +175,10 @@ internal sealed partial class Launcher : Form {
             core.NewWindowRequested += (s,a) => a.Handled = true;
             core.WebMessageReceived += Receive;
             view.Source = Home;
-        } catch (Exception ex) {
-            if(IsDisposed || Disposing) return;
+            Resize += WindowActivity;
+        } catch {
             if(view!=null) { view.Dispose(); view=null; }
-            if(probeId!=null){Close();return;}
-            ShowBasicLauncher(ex);
+            throw;
         }
     }
     NativeDesk basic;
@@ -141,7 +192,7 @@ internal sealed partial class Launcher : Form {
             ClientSize=new Size(Math.Min(bounds.Width-24,(int)(810*scale)),Math.Min(bounds.Height-64,(int)(460*scale)));
         }
         CenterToScreen();
-        basic=new NativeDesk(this,failure.HResult);
+        basic=new NativeDesk(this,failure);
         Controls.Add(basic);
         basic.BeginChecks();
     }
@@ -186,17 +237,23 @@ internal sealed partial class Launcher : Form {
             int width=Math.Max(160,ClientSize.Width-Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
             foreach(Control row in Controls)row.MaximumSize=new Size(width,0);
         }
-        internal NativeDesk(Launcher owner,int error){
+        internal NativeDesk(Launcher owner,Exception failure){
             host=owner;
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.2",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.3",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
-            string code=" · WebView2  0x"+error.ToString("X8");
-            Bind(cause,"Basic mode · Web interface unavailable"+code,"简易模式 · 网页界面未能加载"+code);
+            string code=" · WebView2  0x"+failure.HResult.ToString("X8");
+            if(failure.GetType().Name=="WebView2RuntimeNotFoundException")
+                Bind(cause,"Basic mode · Install or repair Microsoft Edge WebView2 Runtime."+code,
+                     "简易模式 · 请安装或修复 Microsoft Edge WebView2 运行时。"+code);
+            else if(failure is FileNotFoundException || failure is DllNotFoundException)
+                Bind(cause,"Basic mode · Missing UI files. Extract the full package and keep the launcher folder."+code,
+                     "简易模式 · 界面组件缺失，请完整解压安装包，保留 launcher 子目录。"+code);
+            else Bind(cause,"Basic mode · Web interface unavailable"+code,"简易模式 · 网页界面未能加载"+code);
             Controls.Add(cause);
             var folder=Row();
             browse=ActionButton(folder,"directory","Choose game folder","选择游戏目录");
@@ -499,7 +556,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0, 2.1 and 2.2.
+        // The completed setup schema is shared by 2.0 through 2.3.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -685,7 +742,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.2-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
@@ -781,19 +838,28 @@ internal sealed partial class Launcher : Form {
                     if(autoMinimized && WindowState==FormWindowState.Minimized)
                         WindowState=FormWindowState.Normal;
                     autoMinimized=false;
-                    if(view!=null && view.CoreWebView2!=null)
-                        view.CoreWebView2.PostWebMessageAsJson(new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(
-                            new {@event="exit",exitCode=run.exitCode,lastRun=run.label,lastHadFg=run.hadFg}));
+                    if(basic==null)PostBrowserMessage(new {@event="exit",exitCode=run.exitCode,lastRun=run.label,lastHadFg=run.hadFg});
                 }));
             } catch(InvalidOperationException) {}
         };
         game.EnableRaisingEvents=true;
     }
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    void PostBrowserMessage(object payload) {
+        if(IsDisposed||Disposing||view==null||view.IsDisposed)return;
+        string message=json.Serialize(payload);
+        try {
+            var core=view.CoreWebView2;
+            if(core!=null)core.PostWebMessageAsJson(message);
+        } catch(InvalidOperationException ex) { RecordIssue("WebView2",ex.Message); }
+          catch(System.Runtime.InteropServices.COMException ex) { RecordIssue("WebView2",ex.Message); }
+    }
     async void WindowActivity(object sender,EventArgs args) {
         var browser=view;
-        if(browser==null||browser.CoreWebView2==null||Disposing)return;
-        var core=browser.CoreWebView2;
+        if(browser==null||browser.IsDisposed||IsDisposed||Disposing)return;
         try {
+            var core=browser.CoreWebView2;
+            if(core==null)return;
             if(WindowState==FormWindowState.Minimized){
                 if(child==null||child.HasExited)return;
                 browser.Visible=false;
@@ -1165,10 +1231,10 @@ internal sealed partial class Launcher : Form {
                 case "edit":OpenConfig();break;
                 default:throw new InvalidOperationException("未知操作。");
             }
-            if(!IsDisposed && !Disposing) view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {ticket=ticket,ok=true,data=data}));
+            PostBrowserMessage(new {ticket=ticket,ok=true,data=data});
         } catch(Exception ex) {
             RecordIssue(op,ex.Message);
-            if(!IsDisposed && !Disposing) view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {ticket=ticket,ok=false,error=ex.Message}));
+            PostBrowserMessage(new {ticket=ticket,ok=false,error=ex.Message});
         }
     }
 }
