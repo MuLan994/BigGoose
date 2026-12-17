@@ -50,7 +50,7 @@ async function check(page,fixtures,lang){
   }
   const warnings=[];
   for(const {gpu,projected,auto} of f.cases){
-   const limited=gpu.gib<=8;
+   const limited=gpu.gib<=8,small=gpu.gib<=6;
    select(gpu,projected,f.all,true);
    compare(values(["upscaler","quality","generator","generation"]),["fsr","quality","default","off"],"copied profile");
    verify(Object.keys(changes()).length===0&&window.writes.length===0,"no implicit fallback write");
@@ -80,13 +80,19 @@ async function check(page,fixtures,lang){
     await recommend();
     const expected=limited&&["2560x1440","3840x2160"].includes(size)?"1920x1080":size;
     compare(values(["resolution","quality","base","upscaler","texture","stream","generator","generation"]),
-     [expected,limited?"balanced":"quality","30","fsr",limited?"1 level down":"full",
-      limited?"40":"50","mvfg","off"],"recommend "+size);
+     [expected,limited?"balanced":"quality","30","fsr",small?"2 levels down":limited?"1 level down":"full",
+      small?"35":limited?"40":"50","mvfg","off"],"recommend "+size);
     const fit=graphicsFit(fitInputs());
+    if(small)verify(fit.risk==="over"&&$("message").textContent.includes("F9"),"retain low VRAM warning");
     if(fit?.risk==="over")warnings.push({memory:gpu.gib,input:size,output:expected,estimate:fit.estimate,budget:fit.budget});
     verify(window.writes.length===1&&window.writes[0]["frame.generation"]==="off","one atomic save");
     await recommend();
     verify(window.writes.length===1,"repeated recommendation");
+   }
+   if(limited){
+    select(gpu,{"memory.stream_percent":"30","memory.texture_detail":"2 levels down"});
+    await recommend();
+    compare(values(["texture","stream"]),["2 levels down","30"],"keep lower streaming cap");
    }
   }
   for(const [i,gpu] of f.controls.entries()){

@@ -111,10 +111,9 @@ internal sealed partial class Launcher {
         if(candidate==null||download!=null||updateChecking||readyUpdate!=null)return new {status="failed"};
         download=new CancellationTokenSource();
         try{
-            var notify=new Progress<int>(value=>{
-                if(!IsDisposed&&!Disposing&&view!=null&&view.CoreWebView2!=null)
-                    view.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {@event="updateProgress",percent=value}));
-            }) as IProgress<int>;
+            // Progress may already be queued when the window starts closing.
+            var notify=new Progress<int>(value=>
+                PostBrowserMessage(new {@event="updateProgress",percent=value})) as IProgress<int>;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(download.Token)){
                 deadline.CancelAfter(TimeSpan.FromMinutes(30));
                 await Task.Run(()=>{

@@ -186,8 +186,13 @@ function recommend(){
    const [w,h]=$("resolution").value.split("x").map(Number);
    if(w>1920&&w*9===h*16)$("resolution").value="1920x1080";
    $("quality").value="balanced";
-   if($("texture").value==="full")$("texture").value="1 level down";
-   if(Number($("stream").value)>40)$("stream").value="40";
+   // The 6 GiB tier is already above the conservative estimate at 1080p.
+   // Leave lower user caps alone. Texture savings vary with the scene.
+   const small=gpu.gib<=6;
+   if(small)$("texture").value="2 levels down";
+   else if($("texture").value==="full")$("texture").value="1 level down";
+   const cap=small?35:40;
+   if(Number($("stream").value)>cap)$("stream").value=String(cap);
   }
   if(!maxGeneration($("generator").value))$("generator").value="default";
   setRates("off");
@@ -196,7 +201,10 @@ function recommend(){
  }
  return persistGraphics().then(saved=>{
   if(saved&&gpu.amd&&graphicsFit(fitInputs())?.risk==="over"){
-   notify(localText("推荐后显存预估仍超预算。建议用 Series S、降低输出分辨率并保持帧生成关闭。",
+   if(limitedRadeon(gpu)&&gpu.gib<=6)notify(localText(
+    "已降低纹理并限制流式加载。预估仍超预算，实际占用请按 F9 查看。",
+    "Reduced textures and capped streaming. Estimated VRAM still exceeds budget. Press F9 to check actual use."));
+   else notify(localText("推荐后显存预估仍超预算。建议用 Series S、降低输出分辨率并保持帧生成关闭。",
     "Estimated VRAM still exceeds budget. Try Series S, lower the output resolution and keep frame generation off."));
   }
   return saved;

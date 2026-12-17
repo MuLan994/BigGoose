@@ -110,6 +110,32 @@ fn next_poll_wait(elapsed: Duration, pad_connected: bool) -> (Duration, Duration
     (MIN_POLL, wait)
 }
 
+// An early key event must not postpone the normal tick. The fallback
+// mouse path needs a full 8 ms between cursor recenter operations.
+fn poll_anchor(previous: Instant, sample: Instant, pad_connected: bool) -> Instant {
+    if pad_connected || sample.duration_since(previous) >= POLL {
+        sample
+    } else {
+        previous
+    }
+}
+
+#[test]
+fn early_keys_keep_the_periodic_mouse_deadline() {
+    let start = Instant::now();
+    let mut anchor = start;
+    for n in [1, 4, 7] {
+        let sample = start + Duration::from_millis(n);
+        anchor = poll_anchor(anchor, sample, false);
+        let (_, wait) = next_poll_wait(sample.duration_since(anchor), false);
+        assert_eq!(sample + wait, start + POLL);
+    }
+    assert_eq!(poll_anchor(start, start + POLL, false), start + POLL);
+    let late = start + Duration::from_secs(1);
+    assert_eq!(poll_anchor(start, late, false), late);
+    assert_eq!(poll_anchor(start, start + MIN_POLL, true), start + MIN_POLL);
+}
+
 #[test]
 fn poll_budget_bounds_keyboard_bursts_and_preserves_remapper_cadence() {
     let ms = Duration::from_millis;
@@ -1882,9 +1908,9 @@ impl Hub {
             }
             let (wake, pending) = std::sync::mpsc::sync_channel(1);
             let registered = KEY_WAKE.set(wake).is_ok();
-            let mut work = Duration::ZERO;
+            let mut anchor = Instant::now();
             loop {
-                let (minimum, wait) = next_poll_wait(work, pad_connected);
+                let (minimum, wait) = next_poll_wait(anchor.elapsed(), pad_connected);
                 if !registered || minimum == wait {
                     std::thread::sleep(wait);
                 } else {
@@ -1897,9 +1923,8 @@ impl Hub {
                         }
                     }
                 }
-                let start = Instant::now();
+                anchor = poll_anchor(anchor, Instant::now(), pad_connected);
                 pad_connected = hub.poll(&mut auto, &mut reports);
-                work = start.elapsed();
             }
         });
         std::thread::spawn(move || {

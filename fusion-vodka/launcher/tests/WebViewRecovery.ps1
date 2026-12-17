@@ -79,6 +79,12 @@ class Probe {
                     if(form.Controls.Find("play",true).Single().Enabled)throw new Exception("Unsafe launch without setup");
                 }
                 form.Close();
+                if(render) {
+                    // A Progress<int> callback can be delivered after Form.Close().
+                    form.Dispose();
+                    launcher.GetMethod("PostBrowserMessage",BindingFlags.NonPublic|BindingFlags.Instance)
+                        .Invoke(form,new object[]{new {@event="updateProgress",percent=100}});
+                }
             }
             Console.WriteLine("PASS: resize and WebView2 recovery, " + args[0]);
             return 0;

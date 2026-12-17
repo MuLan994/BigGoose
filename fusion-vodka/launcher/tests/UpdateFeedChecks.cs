@@ -22,6 +22,11 @@ internal static class UpdateFeedChecks {
         var legacy=UpdateFeed.Parse(Current,Release("v2.1",false),noDownload,0);
         Check(legacy.status=="current"&&legacy.notes==null,"legacy release text leaked");
         Check(UpdateFeed.Parse(Current,Release("v2.0",false),noDownload,0).status=="current","older stable");
+        var previous=new Version("2.2.0.0");
+        var installed=new Version("2.3.0.0");
+        Check(UpdateFeed.Parse(previous,Release("v2.3",false),noDownload,0).status=="manual","2.2 must see the stable upgrade");
+        Check(UpdateFeed.Parse(installed,Release("v2.3",false),noDownload,0).status=="current","2.3 must not reinstall itself");
+        Check(UpdateFeed.Parse(installed,Release("v2.2",false),noDownload,0).status=="current","2.3 must reject a downgrade");
         var manual=UpdateFeed.Parse(Current,Release("v2.10",false),noDownload,0);
         Check(manual.status=="manual"&&manual.notes==null,"manual release text leaked");
         Reject(()=>UpdateFeed.Parse(Current,Release("v2.2",true),noDownload,0),"prerelease accepted");

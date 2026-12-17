@@ -100,6 +100,7 @@ try {
     [IO.Directory]::Delete($fixture)
 }
 & (Join-Path $root 'launcher/tests/RunLogChecks.ps1') -WebViewDirectory (Join-Path $dist 'launcher')
+& (Join-Path $root 'launcher/tests/WebViewRecovery.ps1') -Distribution $dist
 & (Join-Path $root 'launcher/tests/UpdateChecks.ps1') -Distribution $dist
 foreach($removed in 'performance.js','performance.css','metrics.js'){
     if(Test-Path -LiteralPath (Join-Path $dist ('launcher/'+$removed))){throw ('Obsolete launcher asset '+$removed)}
