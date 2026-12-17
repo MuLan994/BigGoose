@@ -6,6 +6,15 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3](https://github.com/MuLan994/BigGoose/releases/tag/v2.3) · 2026-12-17
+
+[Installation and verification](docs/release-v2.3.md)
+
+- **Keyboard input.** Key presses, releases and focus changes wake the sampler in keyboard-only sessions. Repeated keydown messages do not queue directions. Periodic mouse sampling and controller polling retain their own timing.
+- **Startup and updates.** The launcher can recover missing managed WebView2 libraries from embedded copies. Window resizing during startup and late download notifications after closing are guarded.
+- **Small Radeon cards.** Applying recommendations on cards with up to 6 GiB reduces texture detail by two levels and limits streaming to 35%. Existing lower limits stay in place. A warning remains if the estimate still exceeds budget.
+- **Reports.** Log exports separate input polling, game reads and the next presentation. A newer input replacing an unread one is counted separately. GPU diagnostics distinguish missing counters, zero progress and overwritten command history. They omit resource names and addresses from the summary.
+
 ## [2.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.2) · 2026-12-17
 
 **In-app updates, graphics profiles and shader storage** · [Full release notes and checksum](docs/release-v2.2.md)

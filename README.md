@@ -4,12 +4,12 @@
 
 BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[Download BigGoose 2.2 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.2/BigGoose-v2.2-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.2.md) · [All releases](https://github.com/MuLan994/BigGoose/releases)
+**[Download BigGoose 2.3 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.3/BigGoose-v2.3-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.3.md) · [All releases](https://github.com/MuLan994/BigGoose/releases)
 
-**New in 2.2**　Save a graphics profile before you experiment, try GooseFG 2× in preview, and press **Ctrl + F12** to mark a problem in the log. The runtime groups shader translations into indexed files and adapts CPU scheduling to recurring workloads.
+**New in 2.3**　Keyboard-only sessions wake input sampling on key transitions. The launcher can recover missing WebView2 libraries, offers a lighter preset for 6 GiB Radeon cards and reports input timing alongside GPU failures.
 
 > [!IMPORTANT]
-> **Upgrading from the public 2.1 release?** Download the full ZIP manually this time. Extract it to a new folder and keep your previous installation until you verify your saves. For later releases, choose **Updates** in the launcher. [Migration steps](#migration)
+> **On 2.2?** Choose **Updates**, download the package, close the game and select **Install and restart**. From 2.1 or earlier, download the full ZIP and follow the [migration steps](#migration).
 
 <a id="快速启动"></a>
 
@@ -62,10 +62,10 @@ The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame gener
 ## Migrating from an earlier release
 
 1. Close the game and launcher. Back up `data` and `cache` from 2.1 or 2.0. For 1.5, back up `%LOCALAPPDATA%\FusionLarp\data` and the old installation's `cache` folder.
-2. Extract the whole ZIP and run `Biggoose.exe` in the new `BigGoose 2.2` folder. In **Import data**, check the source and date. BigGoose looks for BigGoose, LARP, Fusion and Vodka folders. You can also choose one manually.
+2. Extract the whole ZIP and run `Biggoose.exe` in the new `BigGoose 2.3` folder. In **Import data**, check the source and date. BigGoose looks for BigGoose, LARP, Fusion and Vodka folders. You can also choose one manually.
 3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
 
-In 2.2, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
+In 2.3, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
 
 <a id="常见问题"></a>
 
@@ -73,11 +73,11 @@ In 2.2, `data` holds saves and settings, `cache` holds pipeline data and `migrat
 
 **Why does Windows show “Unknown publisher”?**
 
-The launcher and runtime lack a Windows publisher signature. Compare the ZIP's SHA-256 with the [2.2 checksum](docs/release-v2.2.md#sha-256). In-app updates verify a separate signature on the update manifest. Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+The launcher and runtime lack a Windows publisher signature. Compare the ZIP's SHA-256 with the [2.3 checksum](docs/release-v2.3.md#sha-256). In-app updates verify a separate signature on the update manifest. Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
 
 **Why are pipelines compiling after an import?**
 
-Smart compilation uses imported draw history. Windows driver data stays separate for each GPU, driver version and PIX capture mode. BigGoose 2.2 can read compatible older shader translations and writes new ones into indexed files. Keep your cache. An upgrade or driver change may still trigger a rebuild.
+Smart compilation uses imported draw history. Windows driver data stays separate for each GPU, driver version and PIX capture mode. BigGoose 2.3 can read compatible older shader translations and writes new ones into indexed files. Keep your cache. An upgrade or driver change may still trigger a rebuild.
 
 **What if individual objects flicker?**
 
@@ -95,7 +95,7 @@ If Home reports a GPU error, enable basic diagnostics for the next run and expor
 Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
 
 ```powershell
-$dist = (Resolve-Path -LiteralPath '../BigGoose 2.2').Path
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.3').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist
