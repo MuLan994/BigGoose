@@ -41,7 +41,25 @@ pub fn display_width(text: &str) -> usize {
     text.chars().map(char_width).sum()
 }
 
+/// Fit a cell on the shared display grid without splitting CJK characters.
+pub fn fit_cell(text: &mut String, room: usize) {
+    if display_width(text) <= room { return; }
+    let mut used = 0;
+    let limit = room.saturating_sub(3);
+    let end = text.char_indices().find_map(|(i, c)| {
+        used += char_width(c);
+        (used > limit).then_some(i)
+    }).unwrap_or(text.len());
+    text.truncate(end);
+    text.push_str(&"..."[..room.min(3)]);
+}
+
 fn performance(text: &str) -> Option<String> {
+    if let Some(generator) = text.strip_prefix("FG ") {
+        if generator != "off" {
+            return Some(format!("插帧 {generator}"));
+        }
+    }
     if let Some(rest) = text.strip_prefix("used ") {
         return Some(format!("已用 {}", rest.replace("  target ", "  目标 ")));
     }
@@ -56,10 +74,16 @@ fn performance(text: &str) -> Option<String> {
     }
     Some(
         match text {
-            "BASE" => "基础",
+            "Base FPS" => "基础帧率",
+            "Limiter" => "性能提示",
+            "Over 50 ms" => "超过 50 ms",
+            "Output" => "输出帧率",
+            "Est. output" => "预估输出",
+            "FG off" => "帧生成关闭",
             "Render" => "渲染",
+            "Res" => "渲染",
             "1% low" => "1% 低帧",
-            "0.1% low" => "0.1%低帧",
+            "0.1% low" => "0.1% 低帧",
             "longest" => "最长帧",
             "busiest thread" => "最忙线程",
             "RAM" => "内存",
@@ -84,10 +108,15 @@ fn performance(text: &str) -> Option<String> {
             "alias pool, shared" => "别名池与共享",
             "heaps' free space" => "堆空闲空间",
             "named by no pool" => "未归属显存",
-            "the smaller ones" => "其他小内存池",
+            "the smaller ones" => "其他内存池",
             "frame warp" => "帧重投影",
             "no latewarp DLL" => "缺少 latewarp DLL",
-            "calibrating" => "校准中",
+            "calibrating mouse" => "鼠标校准中",
+            "NGX failed" => "NGX 异常",
+            "off with FG (env)" => "帧生成时关闭",
+            "FG unsupported" => "不支持帧生成",
+            "field refused" => "视场参数被拒绝",
+            "off: stretched" => "画面拉伸时关闭",
             "Reflex 2 ready" => "Reflex 2 就绪",
             "input age" => "输入时延",
             "warp gpu" => "重投影 GPU",
@@ -121,7 +150,7 @@ pub(super) fn translate(panel: &mut Panel, place: Place) {
     for row in &mut panel.rows {
         for span in &mut row.spans {
             let text = match place {
-                Place::Middle => return, // F10 translates before wrapping its help text.
+                Place::Middle | Place::Marker | Place::Alert => return, // Localized before layout.
                 Place::Corner => performance(&span.text),
                 Place::Loading => banner(&span.text),
             };

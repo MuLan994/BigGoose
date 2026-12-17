@@ -15,12 +15,15 @@
 //! on the recording threads. The performance panel is rasterized and
 //! uploaded by its own worker, so a present only records the copy.
 
+pub mod advisor;
 mod font;
 pub mod locale;
+mod moment;
 pub mod perf;
 
 use std::sync::{Mutex, OnceLock};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 /// The colour of a span of text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,17 +97,19 @@ pub struct Panel {
     pub rows: Vec<Row>,
 }
 
-/// A place a panel is drawn at, each with a panel of its own: the middle
-/// of the output (the menu's, [`show`]), its top left corner
-/// ([`show_in_corner`]) and the bottom loading strip ([`show_loading`]).
+/// Each overlay owns an independent slot. Ctrl+F12 must not change F9's
+/// visibility, reset the sampler, or overwrite a loading or settings panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
     Middle = 0,
     Corner = 1,
     Loading = 2,
+    Marker = 3,
+    Alert = 4,
 }
 
-const PLACES: [Place; 3] = [Place::Middle, Place::Corner, Place::Loading];
+// Fit F9 beside the menu or above the loading banner. Draw feedback last.
+const PLACES: [Place; 5] = [Place::Middle, Place::Loading, Place::Corner, Place::Marker, Place::Alert];
 
 /// A place's panel: whether it shows, and the panel with its number (one
 /// more at each show, over all places).
@@ -113,7 +118,7 @@ struct Slot {
     panel: Mutex<Option<(u64, Panel)>>,
 }
 
-static SLOTS: [Slot; 3] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; 3];
+static SLOTS: [Slot; PLACES.len()] = [const { Slot { shown: AtomicBool::new(false), panel: Mutex::new(None) } }; PLACES.len()];
 /// Whether any panel shows: the one thing the present reads while none does.
 static SHOWN: AtomicBool = AtomicBool::new(false);
 /// Held while a place's flag and [`SHOWN`] change together, so that one
@@ -122,7 +127,8 @@ static CHANGING: Mutex<()> = Mutex::new(());
 static NUMBER: AtomicU64 = AtomicU64::new(0);
 
 fn put(place: Place, mut panel: Panel) {
-    if locale::chinese() {
+    // F9 localizes in the sampler, F10 before wrapping its help.
+    if place == Place::Loading && locale::chinese() {
         locale::translate(&mut panel, place);
     }
     let slot = &SLOTS[place as usize];
@@ -166,6 +172,61 @@ pub(crate) fn hide_corner() {
     take_away(Place::Corner);
 }
 
+pub(crate) fn menu_shown() -> bool {
+    SLOTS[Place::Middle as usize].shown.load(Ordering::Acquire)
+}
+
+pub(crate) fn show_alert(panel: Panel) {
+    put(Place::Alert, panel);
+}
+
+pub(crate) fn hide_alert() {
+    take_away(Place::Alert);
+}
+
+const MARKER_INTERVAL: Duration = Duration::from_secs(3);
+const MARKER_VISIBLE: Duration = Duration::from_millis(1800);
+static LAST_MARKER: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn accept_marker(last: &mut Option<Instant>, now: Instant) -> bool {
+    if last.is_some_and(|then| now.saturating_duration_since(then) < MARKER_INTERVAL) {
+        return false;
+    }
+    *last = Some(now);
+    true
+}
+
+/// No screenshots, filenames or keyboard data are collected.
+pub fn mark_moment() -> bool {
+    let mut last = LAST_MARKER.lock().unwrap_or_else(|e| e.into_inner());
+    if !accept_marker(&mut last, Instant::now()) {
+        return false;
+    }
+    drop(last);
+    moment::log();
+    let text = if locale::chinese() { "已标记现场" } else { "Moment marked" };
+    put(Place::Marker, Panel {
+        columns: 4 + locale::display_width(text) as u16,
+        rows: vec![Row { band: Band::Plain, spans: vec![
+            Span { column: 0, text: "\u{e000}".into(), tone: Tone::Value },
+            Span { column: 3, text: text.into(), tone: Tone::Now },
+        ] }],
+    });
+    true
+}
+
+fn marker_visible() -> bool {
+    if !SLOTS[Place::Marker as usize].shown.load(Ordering::Acquire) {
+        return false;
+    }
+    let last = LAST_MARKER.lock().unwrap_or_else(|e| e.into_inner());
+    if last.is_some_and(|then| then.elapsed() < MARKER_VISIBLE) {
+        return true;
+    }
+    take_away(Place::Marker);
+    false
+}
+
 /// F9 size relative to the monitor's text scale. At 96 DPI, 50% of the
 /// normal 0.75 scale would be below the renderer's 0.5 glyph scale floor.
 static PANEL_PERCENT: AtomicU32 = AtomicU32::new(100);
@@ -200,7 +261,7 @@ const CELL_W: u32 = 12;
 const GLYPH_H: u32 = 18;
 /// Rows' heights before scaling, and the panel's margin.
 const ROW_H: u32 = 26;
-const TITLE_H: u32 = 34;
+const TITLE_H: u32 = 38;
 const RULE_H: u32 = 12;
 const MARGIN: u32 = 20;
 
@@ -236,9 +297,8 @@ impl Look {
 }
 
 /// Theme palette for all in-game overlays (F9 performance HUD, F10 settings
-/// menu, and pipeline compilation banner). Mirrors the VODKA launcher's CSS
-/// design tokens (`launcher/src/theme.css`), defaulting to **Ember** (dark
-/// volcanic charcoal & orange) and overridable via `LARP_OVERLAY_THEME`.
+/// menu, and pipeline compilation banner). The launcher supplies its
+/// own palette via `LARP_OVERLAY_THEME`; previews use the same fallback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct OverlayPalette {
     bg: [u8; 3],
@@ -272,6 +332,12 @@ fn parse_hex_rgb(value: &str) -> Option<[u8; 3]> {
 }
 
 impl OverlayPalette {
+    const BIGGOOSE: Self = Self {
+        bg: [16,18,28], bg_elevated: [20,23,36], surface: [27,32,48],
+        surface_hover: [40,51,74], border: [44,50,70], border_strong: [75,89,117],
+        fg: [247,246,250], fg_muted: [169,177,200], fg_subtle: [137,148,175],
+        accent: [164,207,255], ok: [121,232,198], warn: [255,178,140], danger: [255,153,145],
+    };
     const EMBER: Self = Self {
         bg: [0x0c, 0x0b, 0x0a],
         bg_elevated: [0x14, 0x12, 0x10],
@@ -430,12 +496,20 @@ fn palette() -> &'static OverlayPalette {
             .ok()
             .filter(|s| !s.trim().is_empty())
             .map(|s| OverlayPalette::parse(&s))
-            .unwrap_or(OverlayPalette::EMBER)
+            .unwrap_or(OverlayPalette::BIGGOOSE)
     })
 }
 
 pub(crate) fn ok_rgb() -> [u8; 3] {
     palette().ok
+}
+
+pub(crate) fn danger_rgb() -> [u8; 3] {
+    palette().danger
+}
+
+pub(crate) fn warn_rgb() -> [u8; 3] {
+    palette().warn
 }
 
 pub(crate) fn free_rgb() -> [u8; 3] {
@@ -450,8 +524,7 @@ pub(crate) fn unnamed_rgb() -> [u8; 3] {
     palette().surface_hover
 }
 
-fn tone(t: Tone) -> [u8; 3] {
-    let p = palette();
+fn tone(p: &OverlayPalette, t: Tone) -> [u8; 3] {
     match t {
         Tone::Heading => p.fg,
         Tone::Text => p.text(),
@@ -492,7 +565,7 @@ fn size(panel: &Panel, look: &Look) -> (u32, u32) {
 fn menu_look(panel: &Panel, width: u32, height: u32) -> Option<Look> {
     let mut look = Look::menu(1);
     let (w, h) = size(panel, &look);
-    let preferred = (height as f32 / 1080.0).max(1.0);
+    let preferred = (height as f32 / 960.0).max(1.0);
     look.scale = preferred.min(width as f32 * 0.94 / w as f32).min(height as f32 * 0.94 / h as f32);
     (look.scale >= 0.5).then_some(look)
 }
@@ -550,6 +623,23 @@ fn raster(panel: &Panel, look: Look) -> Picture {
     raster_with_palette(panel, look, palette())
 }
 
+/// Flat interior and clipped corners. All coordinates are in output pixels.
+fn rounded(
+    fill: &mut impl FnMut(u32, u32, u32, u32, [u8; 3]),
+    [x0, y0, x1, y1]: [u32; 4],
+    radius: u32,
+    colour: [u8; 3],
+) {
+    let r = radius.min(x1.saturating_sub(x0) / 2).min(y1.saturating_sub(y0) / 2);
+    fill(x0, y0 + r, x1, y1 - r, colour);
+    for i in 0..r {
+        let d = r - 1 - i;
+        let inset = r - (r * r - d * d).isqrt();
+        fill(x0 + inset, y0 + i, x1 - inset, y0 + i + 1, colour);
+        fill(x0 + inset, y1 - i - 1, x1 - inset, y1 - i, colour);
+    }
+}
+
 fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture {
     let (w, h) = size(panel, &look);
     let px = |v: u32| look.px(v);
@@ -599,10 +689,54 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
     for (index, row) in panel.rows.iter().enumerate() {
         let rh = row_height(&row.band, &look);
         let (y0, y1) = (px(y), px(y + rh));
-        if nav.is_some_and(|(active, ..)| usize::from(active) == index) {
-            let left = px(10);
-            fill(left, y0, content.saturating_sub(left), y1, p.selected_band());
-            fill(left, y0, left + px(3).max(1), y1, p.accent);
+        if let Some((active, _, shown, _)) = nav {
+            if usize::from(active) == index {
+                let left = px(10);
+                rounded(&mut fill, [left, px(y.saturating_sub(4)), content.saturating_sub(left), px(y + rh + 4)], px(8), p.selected_band());
+                rounded(&mut fill, [left, px(y + 4), left + px(4), px(y + rh - 4)], px(2), p.accent);
+            }
+            // Page glyphs occupy the reserved gutter. Avoid depending on a
+            // particular Windows icon font, including at fractional scales.
+            if matches!(index, 3 | 5 | 7) && row.spans.iter().any(|s| s.column == 2) {
+                let ink = if usize::from(active) == index { p.accent } else { p.fg_muted };
+                let (x, mid) = (look.margin + 1, y + rh / 2 - 8);
+                let mut stroke = |u: u32, v: u32, dx: u32, dy: u32| {
+                    fill(px(x+u), px(mid+v), px(x+u+dx).max(px(x+u)+1), px(mid+v+dy).max(px(mid+v)+1), ink);
+                };
+                match index {
+                    3 => {
+                        stroke(0, 1, 16, 2); stroke(0, 10, 16, 2);
+                        stroke(0, 3, 2, 7); stroke(14, 3, 2, 7);
+                        stroke(7, 12, 2, 2); stroke(4, 14, 8, 2);
+                    }
+                    5 => {
+                        for (u, v) in [(4, 2), (10, 7), (6, 12)] {
+                            stroke(0, v, 16, 1); stroke(u, v-1, 3, 3);
+                        }
+                    }
+                    _ => {
+                        for v in [3, 7] {
+                            for u in [0, 4, 8, 12] { stroke(u, v, 3, 2); }
+                        }
+                        stroke(2, 11, 11, 2);
+                    }
+                }
+            }
+            if (3..3 + usize::from(shown)).contains(&index) && index % 2 == 1 {
+                fill(content + one, y0, width.saturating_sub(px(12)), y1, blend(p.bg, p.surface, 0.42));
+            }
+            if index + 1 == panel.rows.len() {
+                fill(one, y0, width - one, height - one, p.bg_elevated);
+            } else if index > 2 && index + 1 < panel.rows.len() && row.band == Band::Rule {
+                fill(content + one, y1, width - one, height - one, p.bg_elevated);
+                fill(px(look.margin), px(y + rh / 2), content.saturating_sub(px(look.margin)), px(y + rh / 2) + one, p.border);
+            }
+        } else if row.band == Band::Plain && row.spans.first().is_some_and(|s| s.column == 1)
+            && let Some(Band::Meter { parts, thick: 2, .. }) = panel.rows.get(index + 1).map(|r| &r.band)
+            && let Some(&(_, colour)) = parts.first()
+        {
+            let x = px(look.margin);
+            rounded(&mut fill, [x, px(y + rh / 2 - 3), x + px(7), px(y + rh / 2 + 4)], px(2), colour);
         }
         match &row.band {
             Band::Navigation { .. } => {
@@ -614,10 +748,10 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
                 fill(one, y1.saturating_sub(one), width - one, y1, p.border);
             }
             Band::Selected | Band::Slider { selected: true, .. } => {
-                let left = px(rail + look.margin / 2) + if rail > 0 { one } else { 0 };
-                let right = width.saturating_sub(px(look.margin / 2));
-                fill(left, y0, right, y1, p.selected_band());
-                fill(left, y0, left + px(3).max(1), y1, p.accent);
+                let left = px(rail + look.margin);
+                let right = width.saturating_sub(px(look.margin));
+                rounded(&mut fill, [left, y0, right, y1], px(6), p.selected_band());
+                rounded(&mut fill, [left, px(y + 3), left + px(4), px(y + rh - 3)], px(2), p.accent);
             }
             Band::Rule => {
                 let line = px(y + rh / 2);
@@ -628,12 +762,16 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
                 // (two of bar, one of gap) before scaling.
                 let (left, right) = (look.margin, w - look.margin);
                 let base = y + rh - 1;
+                for guide in [1, 2] {
+                    let line = px(y + rh * guide / 3);
+                    fill(px(left), line, px(right), line + one, p.surface);
+                }
                 fill(px(left), px(base), px(right), y1, p.border);
                 let shown = bars.len().min(((right - left) / 3) as usize);
                 let mut x = right - shown as u32 * 3;
                 for &(tall, tone_of) in &bars[bars.len() - shown..] {
                     let bar = (u32::from(tall) * (rh - 2) / 255).max(u32::from(tall > 0));
-                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(tone_of));
+                    fill(px(x), px(base - bar), px(x + 2), px(base), tone(p, tone_of));
                     x += 3;
                 }
                 y += rh;
@@ -667,7 +805,8 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
             fill(left, px(mid - 2), right, px(mid + 2), p.border_strong);
             let x = left + (u64::from(right.saturating_sub(left)) * u64::from(mark) / u64::from(u16::MAX)) as u32;
             fill(left, px(mid - 2), x, px(mid + 2), p.accent);
-            fill(x.saturating_sub(px(3)), px(mid - 8), x + px(3), px(mid + 8), p.fg);
+            rounded(&mut fill, [x.saturating_sub(px(8)), px(mid - 8), x + px(8), px(mid + 8)], px(8), p.accent);
+            rounded(&mut fill, [x.saturating_sub(px(5)), px(mid - 5), x + px(5), px(mid + 5)], px(5), p.fg);
         }
         // Glyphs sit in the middle of their row. In a head row the first
         // span's are twice the size and the others stand on its baseline (a
@@ -680,13 +819,23 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
                 (true, _) => (1, first + 14),
                 (false, _) => (1, first),
             };
-            texts.push((u32::from(span.column), at, big, span.text.as_str(), tone(span.tone)));
+            let colour = tone(p, span.tone);
+            if (matches!(row.band, Band::Title | Band::Navigation { .. }) && matches!(span.tone, Tone::Now | Tone::Dim | Tone::Value))
+                || (nav.is_some() && span.tone == Tone::Now && span.column >= 76 && !span.text.is_empty()) {
+                let left = look.margin + u32::from(span.column) * CELL_W;
+                let right = left + locale::display_width(&span.text) as u32 * CELL_W;
+                let pad = if rh == TITLE_H { 7 } else { 2 };
+                rounded(&mut fill, [px(left.saturating_sub(8)), px(y + pad), px(right + 8).min(width - one), px(y + rh - pad)],
+                    px(9), blend(p.surface, colour, 0.12));
+            }
+            texts.push((u32::from(span.column), at, big, span.text.as_str(), colour));
         }
         y += rh;
     }
     if look.border {
         let stripe = px(2).max(1);
-        fill(one, one, width.saturating_sub(one), (one + stripe).min(height), p.accent);
+        let end = if rail == 0 { px(look.margin + 5 * CELL_W) } else { content };
+        fill(one, one, end.min(width.saturating_sub(one)), (one + stripe).min(height), p.accent);
     }
     for (column, top, big, text, colour) in texts {
         let mut next = column;
@@ -737,7 +886,9 @@ fn raster_with_palette(panel: &Panel, look: Look, p: &OverlayPalette) -> Picture
                 }
                 continue;
             }
-            if !c.is_ascii() {
+            // Native monospace glyphs at readable sizes. The pixel font
+            // remains available for very small outputs and non-Windows hosts.
+            if !c.is_ascii() || (look.border && look.scale * big as f32 >= 0.75) {
                 let left = look.margin + column * CELL_W;
                 let (x0, y0) = (px(left), px(top));
                 let cell_w_px = px(cells * CELL_W).max(1);
@@ -956,7 +1107,7 @@ mod copy {
         ((dpi as f32 / 96.0 * AT_96_DPI * stretch * asked * steps).round() / steps).clamp(0.5, 4.0)
     }
 
-    static DRAWN: [Mutex<Option<Drawn>>; 3] = [const { Mutex::new(None) }; 3];
+    static DRAWN: [Mutex<Option<Drawn>>; PLACES.len()] = [const { Mutex::new(None) }; PLACES.len()];
 
     fn texel(format: DXGI_FORMAT) -> Option<Texel> {
         Some(match format {
@@ -1076,21 +1227,28 @@ mod copy {
         height: u32,
     ) -> Option<Vec<ID3D12Resource>> {
         let texel = texel(format)?;
-        let menu = SLOTS[Place::Middle as usize].shown.load(std::sync::atomic::Ordering::Acquire);
+        let menu = super::menu_shown();
+        let marker = super::marker_visible();
         let mut available = height;
-        // The menu takes precedence. Otherwise fit F9 above the exact
-        // footprint of the loading strip, even at small output sizes.
+        let mut beside = width;
+        let mut clear_left = 0;
         let buffers: Vec<ID3D12Resource> = PLACES
-            .iter().rev()
+            .iter()
             .filter(|&&place| match place {
                 Place::Middle => menu,
                 Place::Loading if menu => false,
+                Place::Marker => marker,
+                Place::Alert if menu || marker => false,
                 _ => SLOTS[place as usize].shown.load(std::sync::atomic::Ordering::Acquire),
             })
             .filter_map(|&place| {
-                let (buffer, used) = record_one(host, list, back, format, texel, width, available, place)?;
-                if place == Place::Loading {
-                    available = available.saturating_sub(used);
+                let limit = if place == Place::Corner { beside } else { width };
+                let (buffer, [w, h]) = record_one(host, list, back, format, texel, limit, available, place, clear_left)?;
+                match place {
+                    Place::Middle => beside = width.saturating_sub(w) / 2,
+                    Place::Loading => available = available.saturating_sub(h),
+                    Place::Corner => clear_left = w + CORNER_INSET * 3,
+                    _ => {}
                 }
                 Some(buffer)
             })
@@ -1109,8 +1267,12 @@ mod copy {
         width: u32,
         height: u32,
         place: Place,
-    ) -> Option<(ID3D12Resource, u32)> {
-        let output = Output::new(place, width, height, format);
+        clear_left: u32,
+    ) -> Option<(ID3D12Resource, [u32; 2])> {
+        // The alert is anchored at the right above the loading strip.
+        // Restrict fitting to space F9 leaves, but retain the true right edge.
+        let fit_width = if place == Place::Alert { width.saturating_sub(clear_left) } else { width };
+        let output = Output::new(place, fit_width, height, format);
         if place == Place::Corner && perf::off_present() {
             let ready = perf::drawn(output)?;
             return record_prepared(list, back, width, height, place, &ready);
@@ -1127,7 +1289,11 @@ mod copy {
             let (picture, inset) = match place {
                 Place::Middle => (raster(&panel, menu_look(&panel, width, height)?), 0),
                 Place::Loading => (loading_strip(panel, width, height)?, 0),
-                Place::Corner => {
+                Place::Alert => {
+                    let look = corner_look(&panel, Output { panel_percent: Some(100), ..output })?;
+                    (raster(&panel, look), look.px(CORNER_INSET))
+                }
+                Place::Corner | Place::Marker => {
                     let look = corner_look(&panel, output)?;
                     (raster(&panel, look), look.px(CORNER_INSET))
                 }
@@ -1145,7 +1311,7 @@ mod copy {
         height: u32,
         place: Place,
         panel: &Prepared,
-    ) -> Option<(ID3D12Resource, u32)> {
+    ) -> Option<(ID3D12Resource, [u32; 2])> {
         let Prepared { buffer, footprint, inset } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
@@ -1155,6 +1321,8 @@ mod copy {
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
             Place::Corner => (inset, inset),
+            Place::Marker => (width - f.Width - inset, inset),
+            Place::Alert => (width - f.Width - inset, height - f.Height - inset),
             Place::Loading => (0, height - f.Height),
         };
         let from = D3D12_TEXTURE_COPY_LOCATION {
@@ -1173,7 +1341,7 @@ mod copy {
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
         unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
-        Some((buffer.clone(), f.Height))
+        Some((buffer.clone(), [f.Width, f.Height]))
     }
 
     #[cfg(test)]
@@ -1223,11 +1391,13 @@ mod copy {
             assert_eq!(panel_scale(), 100);
             for (asked, kept) in [(50, 75), (75, 75), (125, 125), (200, 200), (900, 200), (100, 100)] {
                 ask_panel_scale(asked);
-                let [menu, corner, banner] = PLACES.map(output);
+                let [menu, banner, corner, marker, alert] = PLACES.map(output);
                 assert_eq!(corner.panel_percent, Some(kept));
-                assert_eq!(corner == original[1], kept == 100);
+                assert_eq!(corner == original[2], kept == 100);
                 assert_eq!(menu, original[0]);
-                assert_eq!(banner, original[2]);
+                assert_eq!(banner, original[1]);
+                assert_eq!(marker, original[3]);
+                assert_eq!(alert, original[4]);
             }
         }
 
@@ -1262,8 +1432,21 @@ mod copy {
 }
 
 #[cfg(test)]
+mod preview;
+
+#[cfg(test)]
 mod theme_tests {
     use super::*;
+
+    #[test]
+    fn user_markers_are_rate_limited_even_after_the_notice_disappears() {
+        let mut last = None;
+        let now = Instant::now();
+        assert!(accept_marker(&mut last, now));
+        assert!(!accept_marker(&mut last, now));
+        assert!(!accept_marker(&mut last, now + MARKER_VISIBLE));
+        assert!(accept_marker(&mut last, now + MARKER_INTERVAL));
+    }
 
     #[test]
     fn biggoose_logo_has_body_and_beak_at_game_scale() {

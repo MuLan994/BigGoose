@@ -412,8 +412,18 @@ fn upscale_fits(
 
 /// ffxDispatchDescUpscale::upscaleSize may be omitted by the title. Apply
 /// the SDK default for the bounds check and for the subsequent motion copy.
-fn output_extent(requested: [u32; 2], max_upscale: [u32; 2]) -> [u32; 2] {
+pub(crate) fn output_extent(requested: [u32; 2], max_upscale: [u32; 2]) -> [u32; 2] {
     if requested == [0, 0] { max_upscale } else { requested }
+}
+
+#[test]
+fn omitted_ffx_target_uses_the_context_but_partial_extents_stay_invalid() {
+    let max = [2560, 1440];
+    assert_eq!(output_extent([0, 0], max), max);
+    for invalid in [[0, 1440], [1920, 0]] {
+        assert_eq!(output_extent(invalid, max), invalid);
+    }
+    assert_eq!(output_extent([1920, 1080], max), [1920, 1080]);
 }
 
 #[test]
@@ -457,10 +467,16 @@ pub(crate) fn dispatch(
     max_upscale: [u32; 2],
     desc: *const u8,
     title_list: This,
+    scalars: crate::dlss::DispatchScalars,
 ) -> u32 {
     let _zone = larp_tracy::zone!("upscaler: FSR dispatch");
     // SAFETY: the title's description of this type.
-    let title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
+    let mut title = unsafe { desc.cast::<DispatchUpscale>().read_unaligned() };
+    title.jitter = scalars.jitter;
+    title.vectors_scale = scalars.scale;
+    title.frame_ms = scalars.frame_ms;
+    title.pre_exposure = scalars.pre_exposure;
+    title.reset = u8::from(scalars.reset);
     let mut code = ffx::ERROR;
     let mut ran = false;
     crate::list::with_state(title_list, |list, state| {
@@ -489,10 +505,11 @@ pub(crate) fn dispatch(
         // the runtime's use; else moved for the dispatch (module comment).
         let needs = |i: usize| if i == OUTPUT { ffx::STATE_UNORDERED_ACCESS } else { ffx::STATE_COMPUTE_READ };
         let mut result = None;
-        let mut upscale = title.upscale;
+        let upscale = output_extent(title.upscale, max_upscale);
         if REQUIRED.into_iter().chain([OUTPUT]).all(|i| host[i].is_some()) {
             let mut moved = [false; 7];
             let mut d = title;
+            d.upscale = upscale;
             d.header.next = std::ptr::null_mut();
             d.command_list = list.list.as_raw();
             for (i, resource) in d.resources.iter_mut().enumerate() {
@@ -503,8 +520,7 @@ pub(crate) fn dispatch(
             }
             // Validate the resolved host copies before recording transitions or
             // asking the AMD runtime to use a stale target across a size change.
-            if crate::host::host().is_some_and(|h| h.is_amd()) {
-                upscale = output_extent(title.upscale, max_upscale);
+            if crate::vendor::policy().fsr_motion_guard {
                 let sizes = [0, 1, 2, OUTPUT].map(|i| {
                     let desc = d.resources[i].description;
                     [desc.width, desc.height]
@@ -588,6 +604,7 @@ pub(crate) fn dispatch(
                 upscale,
                 vectors_scale: title.vectors_scale,
                 jitter: title.jitter,
+                frame_ms: title.frame_ms,
                 reset,
                 planes: title.planes,
                 fov: title.fov,

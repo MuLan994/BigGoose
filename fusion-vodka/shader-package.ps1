@@ -23,6 +23,6 @@ $paths = @(foreach ($entry in Get-ChildItem -LiteralPath $folder.FullName -Recur
     $relative
 })
 if (($BuildOutput -and $paths.Count -ne 183) -or $paths -cnotcontains 'nvidia-od/191ecaed66eea3b1.compute.dxil') {
-    throw 'Expected the 2.1 shader set including the NVIDIA variant.'
+    throw 'Expected the 2.2 shader set including the NVIDIA variant.'
 }
 $paths

@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 
 use larp_game::settings::{Page, Target, When};
 use larp_gpu::overlay::{self, Band, Panel, Row, Span, Tone};
+use larp_gpu::overlay::locale::fit_cell;
 
 use crate::modules::gameinput::mnk;
 use crate::vehicle::AutoCenterMode;
@@ -117,6 +118,11 @@ fn control_rows() -> Vec<ControlRow> {
     rows
 }
 
+#[cfg(test)]
+pub(crate) fn first_binding_row() -> usize {
+    control_rows().iter().position(|r| matches!(r, ControlRow::Bind(0))).unwrap()
+}
+
 fn nearest_idx(steps: &[f32], cur: f32) -> usize {
     steps
         .iter()
@@ -176,6 +182,10 @@ pub(super) struct Menu {
     swallow: Option<CloseHold>,
     /// A line for the next panel (status / feedback note).
     note: Option<String>,
+    /// Refresh a live status change at most twice a second, never mid-edit.
+    status_at: Option<Instant>,
+    status_generation: u64,
+    active_fg: Option<(&'static str, u32)>,
 }
 
 /// Return indices into the original options. Never filter the settings file:
@@ -194,7 +204,7 @@ pub(super) fn on_page(s: &State, page: usize) -> Vec<usize> {
     let xess = larp_gpu::xefg::on() || s.opts.iter().any(|o| {
         o.def.target == Target::FrameGenerator && o.written() == Some(3.0)
     });
-    s.opts.iter().enumerate().filter_map(|(i, opt)| {
+    let mut ids: Vec<_> = s.opts.iter().enumerate().filter_map(|(i, opt)| {
         let d = opt.def;
         if d.page != group || d.at_launch() || d.ini_only() || opt.env.is_some()
             || !matches!(opt.when(s.live), When::Now | When::Reset)
@@ -202,6 +212,8 @@ pub(super) fn on_page(s: &State, page: usize) -> Vec<usize> {
             return None;
         }
         let usable = match d.target {
+            Target::StickSensitivity(_) | Target::StickCurve(_) => crate::mouselook::pad_screens_supported(),
+            _ if d.key.starts_with("hdr_") => larp_gpu::hdr::hdr_active(),
             Target::UpscalerScale => backend != dlss::OWN,
             Target::FrameGenerator | Target::FrameGeneration => backend != dlss::OWN && !xess,
             Target::Sharpening => matches!(backend, dlss::DLSS | dlss::FSR),
@@ -212,7 +224,17 @@ pub(super) fn on_page(s: &State, page: usize) -> Vec<usize> {
             _ => true,
         };
         usable.then_some(i)
-    }).collect()
+    }).collect();
+    // Keep live quality and performance controls together at the top,
+    // without cloning options or changing their ids in the settings file.
+    if group == Page::Picture {
+        ids.sort_by_key(|&i| match s.opts[i].def.key {
+            "frame_rate" => 0, "upscaler" => 1, "upscaler_mode" => 2,
+            "frame_generator" => 3, "frame_generation" => 4, "texture_detail" => 5,
+            "panel_scale" => 6, "perf_alerts" => 7, _ => 8,
+        });
+    }
+    ids
 }
 
 fn available(s: &State, page: usize) -> bool {
@@ -246,6 +268,19 @@ fn index(pick: Pick) -> usize {
 
 fn pick(index: usize) -> Pick {
     index.checked_sub(1)
+}
+
+/// A live switch from a multi-frame generator can leave 3x–6x saved.
+/// Display and edit the applied midpoint rate without silently overwriting
+/// the user's preferred rate for the previous generator.
+fn shown_pick(s: &State, opt: &super::Opt) -> Pick {
+    if opt.def.target == Target::FrameGeneration
+        && opt.wanted.is_some_and(|i| opt.def.choices[i].value > 1.0)
+        && s.opts.iter().any(|o| o.def.target == Target::FrameGenerator && o.written() == Some(5.0))
+    {
+        return opt.def.choices.iter().position(|c| c.value == 1.0);
+    }
+    opt.wanted
 }
 
 /// Hide Native when the active profile, output or backend cannot use it.
@@ -430,6 +465,13 @@ fn poll(s: &mut State, held: u32, anything: bool, raw_vks: &[u8]) -> bool {
         }
     } else if fov::mouse(s) {
         show(s);
+    } else if s.menu.edit.is_none() && s.menu.status_at.is_none_or(|at| now >= at) {
+        s.menu.status_at = Some(now + overlay::advisor::TICK);
+        if s.menu.status_generation != overlay::advisor::generation()
+            || s.menu.active_fg != overlay::perf::active_generation()
+        {
+            show(s);
+        }
     }
     true
 }
@@ -733,7 +775,7 @@ fn act_on(s: &mut State, act: u32) {
         navigate(s, true);
     } else if act & CONFIRM != 0 {
         let opt = &s.opts[o];
-        let current = index(opt.wanted);
+        let current = index(shown_pick(s, opt));
         // Saved Native can come from a different device or output size.
         s.menu.edit = Some(if hidden(opt.def, current) {
             index(opt.def.choices.iter().position(|c| c.text == "quality"))
@@ -838,23 +880,20 @@ fn when_text(when: When) -> (&'static str, Tone) {
 
 const NAV: [&str; PAGE_COUNT] = ["Picture", "Experimental", "Controls"];
 
-fn title_bar(page: usize) -> Row {
-    row(Band::Title, vec![span(1, NAV[page], Tone::Heading), span(60, "Live settings", Tone::Now)])
-}
-
-// Fit each value to its cell using display columns, not Unicode byte lengths.
-// This keeps long bindings and device messages out of the next column.
-fn fit_cell(text: &mut String, room: usize) {
-    use overlay::locale::{char_width, display_width};
-    if display_width(text) <= room { return; }
-    let mut used = 0;
-    let limit = room.saturating_sub(3);
-    let end = text.char_indices().find_map(|(i, c)| {
-        used += char_width(c);
-        (used > limit).then_some(i)
-    }).unwrap_or(text.len());
-    text.truncate(end);
-    text.push_str(&"..."[..room.min(3)]);
+fn title_bar(page: usize, at: usize, total: usize) -> Row {
+    let position = format!("{} / {total}", (at + 1).min(total));
+    let fg = overlay::perf::active_generation().map_or_else(
+        || "FG off".to_owned(), |(name, n)| format!("{name}  {n}x")
+    );
+    let mut spans = vec![
+        span(LABEL_AT, NAV[page], Tone::Heading),
+        span(23, fg, Tone::Value),
+    ];
+    if let Some(d) = overlay::advisor::latest() {
+        spans.push(span(39, d.hint(overlay::locale::chinese()), d.tone()));
+    }
+    spans.push(span(WHEN_AT + 6, position, Tone::Now));
+    row(Band::Title, spans)
 }
 
 fn layout(s: &State, mut rows: Vec<Row>, top: usize, count: usize) -> Panel {
@@ -863,6 +902,11 @@ fn layout(s: &State, mut rows: Vec<Row>, top: usize, count: usize) -> Panel {
     for row in &mut rows {
         let mut edge = COLUMNS;
         for cell in row.spans.iter_mut().rev() {
+            if let Band::Slider { start, .. } = row.band
+                && cell.column < start
+            {
+                edge = edge.min(start);
+            }
             fit_cell(&mut cell.text, usize::from(edge.saturating_sub(cell.column + 1)));
             edge = cell.column;
             cell.column += RAIL;
@@ -876,14 +920,22 @@ fn layout(s: &State, mut rows: Vec<Row>, top: usize, count: usize) -> Panel {
         rail: RAIL, active: nav_row(page) as u16, first: top as u16,
         shown: VISIBLE.min(count) as u16, total: count as u16,
     };
-    rows[0].spans.push(span(0, "\u{e000} Biggoose", Tone::Heading));
-    rows[1].spans.push(span(1, "2.0   /   F10", Tone::Dim));
+    rows[0].spans.push(span(1, "\u{e000} Biggoose", Tone::Heading));
+    rows[1].spans.push(span(1, "F10  Menu", Tone::Dim));
     for (i, name) in NAV.iter().enumerate() {
         if i == page || available(s, i) {
-            rows[nav_row(i)].spans.push(span(1, *name, if i == page { Tone::Value } else { Tone::Dim }));
+            rows[nav_row(i)].spans.push(span(2, *name, if i == page { Tone::Value } else { Tone::Dim }));
         }
     }
-    rows.last_mut().unwrap().spans.push(span(1, "Esc / B", Tone::Dim));
+    let help = rows.len() - (ABOUT_ROWS + if page == CONTROLS_PAGE { EFFECT_ROWS } else { 0 } + 3);
+    for (i, label, tone) in [
+        (0, "F9  FPS", Tone::Value),
+        (1, "Ctrl + F12", Tone::Value),
+        (2, "Mark moment", Tone::Dim),
+    ] {
+        rows[help + i].spans.push(span(1, label, tone));
+    }
+    rows.last_mut().unwrap().spans.push(span(1, "Esc / B", Tone::Text));
     Panel { columns: COLUMNS + RAIL, rows }
 }
 
@@ -967,17 +1019,16 @@ fn control_row_view(r: ControlRow) -> (&'static str, String, &'static str, &'sta
     }
 }
 
-fn show_controls(s: &State) {
+fn controls_panel(s: &State) -> Panel {
     let list = control_rows();
     let at = s.menu.cursor[CONTROLS_PAGE].min(list.len().saturating_sub(1));
     let top = s.menu.top[CONTROLS_PAGE];
     let mut rows = Vec::new();
-    rows.push(title_bar(CONTROLS_PAGE));
+    rows.push(title_bar(CONTROLS_PAGE, at, list.len()));
     rows.push(row(
         Band::Plain,
         vec![
-            span(1, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", at + 1, list.len()), Tone::Dim),
+            span(LABEL_AT, "Live Mouse & Keyboard (set in-game Controls preset to Classic).", Tone::Dim),
         ],
     ));
     rows.push(rule());
@@ -1042,24 +1093,11 @@ fn show_controls(s: &State) {
     }
 
     let status = s.menu.note.clone().unwrap_or_else(|| match mnk::bindings_path() {
-        Some(p) => format!("File: {}", p.display()),
+        Some(p) => format!("File: {}", p.file_name().unwrap_or_default().to_string_lossy()),
         None => "Inactive: Mouse & Keyboard disabled (LARP_MNK=0, Enabled=0, or invalid bindings.ini).".to_owned(),
     });
-    let max_status = (COLUMNS - 2) as usize;
-    let status = if status.chars().count() > max_status {
-        let tail: String = status
-            .chars()
-            .rev()
-            .take(max_status - 3)
-            .collect::<Vec<_>>()
-            .into_iter()
-            .rev()
-            .collect();
-        format!("...{tail}")
-    } else {
-        status
-    };
-    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
+    let tone = if s.menu.note.is_some() { Tone::Later } else { Tone::Dim };
+    rows.push(row(Band::Plain, vec![span(1, status, tone)]));
     rows.push(rule());
     let hints = if s.menu.rebind.is_some() {
         "Press key or Mouse1-5   Esc cancel   Delete clear"
@@ -1069,11 +1107,18 @@ fn show_controls(s: &State) {
         "Up/Down move  Left/Right tab  Enter edit/rebind  Esc close  F10 hide"
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(layout(s, rows, top, list.len()));
+    layout(s, rows, top, list.len())
 }
 
 /// The panel for the menu as it stands, shown from the next present.
 fn show(s: &mut State) {
+    s.menu.status_generation = overlay::advisor::generation();
+    s.menu.active_fg = overlay::perf::active_generation();
+    s.menu.status_at = Some(Instant::now() + overlay::advisor::TICK);
+    overlay::show(settings_panel(s));
+}
+
+fn settings_panel(s: &mut State) -> Panel {
     if !available(s, s.menu.page) && s.menu.rebind.is_none() {
         fov::cancel(s);
         s.menu.edit = None;
@@ -1084,28 +1129,27 @@ fn show(s: &mut State) {
     let mut previous = s.menu.slider.take();
     if page == CONTROLS_PAGE {
         focus(&mut s.menu, control_rows().len());
-        show_controls(s);
-        return;
+        return controls_panel(s);
     }
     let list = on_page(s, page);
     let (at, top) = focus(&mut s.menu, list.len());
     s.menu.displayed = list.get(at).map(|&o| (page, o));
     let mut rows = Vec::new();
-    rows.push(title_bar(page));
-    let about_page = match PAGES[page] {
-        _ if list.is_empty() => "No live options for this session. Press Esc to close.",
-        Page::Picture => "Change settings while playing. Changes are saved on confirm.",
-        Page::Untested => "Experimental options. Their effect may vary by system.",
-    };
-    rows.push(row(
-        Band::Plain,
-        vec![
-            span(1, about_page, Tone::Dim),
-            span(WHEN_AT + 6, format!("{}/{}", (at + 1).min(list.len()), list.len()), Tone::Dim),
+    rows.push(title_bar(page, at, list.len()));
+    let captions = match PAGES[page] {
+        _ if list.is_empty() => vec![span(LABEL_AT, "No live options for this session. Press Esc to close.", Tone::Dim)],
+        Page::Picture => vec![
+            span(LABEL_AT, "Setting", Tone::Dim),
+            span(VALUE_AT, "Value", Tone::Dim),
+            span(WHEN_AT, "Applies", Tone::Dim),
         ],
-    ));
+        Page::Untested => vec![span(LABEL_AT, "Experimental options. Their effect may vary by system.", Tone::Dim)],
+    };
+    rows.push(row(Band::Plain, captions));
     rows.push(rule());
-    for slot in 0..VISIBLE {
+    // Avoid an empty table on short pages. Leave at least six rows for the
+    // three navigation items, independent of which hooks are available.
+    for slot in 0..list.len().clamp(6, VISIBLE) {
         let Some(&o) = list.get(top + slot) else {
             rows.push(row(Band::Plain, Vec::new()));
             continue;
@@ -1126,7 +1170,7 @@ fn show(s: &mut State) {
         let value = if let Some(e) = s.menu.edit.filter(|_| selected) {
             format!("< {} >", locale::text(opt.text(pick(e))))
         } else {
-            opt.text(opt.wanted)
+            opt.text(shown_pick(s, opt))
         };
         spans.push(span(VALUE_AT, value, Tone::Value));
         if selected || opt.when(s.live) == When::Reset {
@@ -1145,23 +1189,19 @@ fn show(s: &mut State) {
     rows.push(rule());
     let selected = list.get(at).map(|&o| &s.opts[o]);
     let mut about = selected.map_or_else(Vec::new, |o| wrap(if o.def.target == Target::FrameGenerator && !overlay::locale::chinese() {
-        "Choose DLSS, FSR or MVFG. Supported rates depend on the GPU and driver."
+        "Choose DLSS, FSR, MVFG or GooseFG. FSR and GooseFG support 2x. Other rates depend on the GPU and driver."
     } else { locale::help(o.def) }, (COLUMNS - 2) as usize));
     about.resize(ABOUT_ROWS, String::new());
     for line in about.into_iter().take(ABOUT_ROWS) {
         rows.push(row(Band::Plain, vec![span(1, line, Tone::Text)]));
     }
-    let (effect, effect_tone, state_line) = selected.map_or_else(
-        || (String::new(), Tone::Dim, String::new()),
-        |o| (file::when(o.when(s.live)), Tone::Now, super::ours_status(o.def.target)),
-    );
-    let mut effect = wrap(&effect, (COLUMNS - 2) as usize);
-    effect.resize(EFFECT_ROWS, String::new());
-    for line in effect.into_iter().take(EFFECT_ROWS) {
-        rows.push(row(Band::Plain, vec![span(1, line, effect_tone)]));
-    }
-    let line = s.menu.note.clone().unwrap_or(state_line);
-    rows.push(row(Band::Plain, vec![span(1, line, Tone::Later)]));
+    // Keep a stable three-row help area. The selected row already explains
+    // when changes apply, so reserve this last line for state and warnings.
+    let status = s.menu.note.clone().unwrap_or_else(|| selected.map_or_else(String::new, |o| {
+        let current = super::ours_status(o.def);
+        if current.is_empty() && o.when(s.live) == When::Reset { file::when(When::Reset) } else { current }
+    }));
+    rows.push(row(Band::Plain, vec![span(1, status, Tone::Later)]));
     rows.push(rule());
     let hints = if s.menu.edit.is_some() && selected.is_some_and(|o| o.def.target == Target::FirstPersonFov) {
         "Left/Right adjust   Down reset   A/Enter save   B/Esc cancel"
@@ -1171,7 +1211,7 @@ fn show(s: &mut State) {
         "Up/Down move   Left/Right page   A/Enter change   B/Esc close   F10 hide"
     };
     rows.push(row(Band::Plain, vec![span(1, hints, Tone::Dim)]));
-    overlay::show(layout(s, rows, top, list.len()));
+    layout(s, rows, top, list.len())
 }
 
 #[cfg(test)]
@@ -1188,6 +1228,65 @@ mod tests {
             live: false,
             applied: false,
         }
+    }
+
+    #[test]
+    fn quick_picture_controls_stay_together_and_keep_their_original_ids() {
+        let mut s = open_menu();
+        s.opts = crate::settings::options(&s.path, &s.file);
+        s.live = true;
+        s.menu.test_picture = Some((larp_gpu::dlss::FSR, 0.0, false));
+        for opt in &mut s.opts { opt.env = None; }
+        let names = on_page(&s, 0).iter().map(|&id| s.opts[id].def.key).collect::<Vec<_>>();
+        let at = |key: &str| names.iter().position(|&name| name == key).unwrap();
+        assert!(at("panel_scale") < VISIBLE);
+        assert_eq!(at("perf_alerts"), at("panel_scale") + 1);
+        if names.contains(&"frame_generator") {
+            assert_eq!(at("frame_generation"), at("frame_generator") + 1);
+        }
+    }
+
+    #[test]
+    fn menu_navigation_hints_and_values_do_not_overlap() {
+        let mut s = open_menu();
+        s.opts = crate::settings::options(&s.path, &s.file);
+        s.live = true;
+        for opt in &mut s.opts { opt.env = None; }
+        for page in 0..PAGE_COUNT {
+            s.menu.page = page;
+            let panel = settings_panel(&mut s);
+            assert!(panel.rows.iter().flat_map(|row| &row.spans).any(|s| s.text == "Ctrl + F12"));
+            for row in panel.rows {
+                let mut cells: Vec<_> = row.spans.iter().filter(|s| !s.text.is_empty()).map(|cell| {
+                    let x = cell.column as usize;
+                    (x, x + overlay::locale::display_width(&cell.text))
+                }).collect();
+                if let Band::Slider { start, end, .. } = row.band {
+                    cells.push((start as usize, end as usize));
+                }
+                cells.sort_unstable();
+                assert!(cells.iter().all(|&(_, end)| end <= panel.columns as usize), "{row:?}");
+                assert!(cells.windows(2).all(|p| p[0].1 < p[1].0), "{row:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn goosefg_shows_the_applied_rate_when_switching_from_mvfg() {
+        let mut s = open_menu();
+        s.file = file::File::parse("[picture]\nframe_generator = goosefg\nframe_generation = 6x\n");
+        s.opts = crate::settings::options(&s.path, &s.file);
+        for opt in &mut s.opts { opt.env = None; }
+        let generator = s.opts.iter().position(|o| o.def.target == Target::FrameGenerator).unwrap();
+        let generation = s.opts.iter().position(|o| o.def.target == Target::FrameGeneration).unwrap();
+        let rate = |s: &State| s.opts[generation].text(shown_pick(s, &s.opts[generation]));
+        assert_eq!(s.opts[generator].written(), Some(5.0));
+        assert_eq!(rate(&s), "2x");
+        s.opts[generator].running = crate::settings::parse(s.opts[generator].def, "mvfg").unwrap();
+        assert_eq!(rate(&s), "6x");
+        s.opts[generator].running = s.opts[generator].wanted;
+        s.opts[generation].wanted = crate::settings::parse(s.opts[generation].def, "off").unwrap();
+        assert_eq!(rate(&s), "off");
     }
 
     #[test]
@@ -1223,6 +1322,8 @@ mod tests {
         }
         assert!(on_page(&s, 1).contains(&index_of(&s, "mirror_quality")));
         let generator = &s.opts[index_of(&s, "frame_generator")];
+        let goose = index(generator.def.choices.iter().position(|c| c.text == "goosefg" && c.value == 5.0));
+        assert!(goose > 0 && !hidden(generator.def, goose));
         let xess = index(generator.def.choices.iter().position(|c| c.text == "xess"));
         assert!(hidden(generator.def, xess));
         assert_ne!(step_choice(generator.def, xess - 1, 1, generator.def.choices.len()+1), xess);

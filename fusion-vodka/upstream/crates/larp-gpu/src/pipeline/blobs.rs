@@ -1,7 +1,7 @@
 //! Compiled host pipelines kept on disk, one cached blob each.
 //!
-//! Each host pipeline's own cache, `GetCachedBlob`, is kept in a file of
-//! its own, named by a hash of all that its host description holds
+//! Each host pipeline's own cache, `GetCachedBlob`, is kept in the scope's
+//! append-only pack, named by a hash of all that its host description holds
 //! ([`name`]: kind, root signature, the translated shaders' code, which
 //! changes when a translation does, and the graphics state), and handed
 //! back at creation as `D3D12_CACHED_PIPELINE_STATE`. A pipeline is
@@ -16,14 +16,14 @@
 //! - Native Windows scopes driver binaries by display adapter, driver
 //!   version and PIX. Creation history stays shared. The legacy unscoped
 //!   native directory is never used as a fallback.
-//!   An entry is `<scope>/<first two hex digits>/<the rest>` beside the
+//!   Legacy/fallback entries are `<scope>/<first two hex digits>/<the rest>` beside the
 //!   library's file: a header of ours (a tag, the blob's length and a hash
 //!   of it), then the host's blob. A file that is short, of another tag or
 //!   whose hash does not match is counted as damaged and taken as absent.
 //! - Entries are written by sharded workers (at the compiling workers'
 //!   priority while the title is held for its pipelines, below normal in
-//!   play), to a temporary name and renamed when complete: a
-//!   file under an entry's name is always whole. The locks shared with
+//!   play). Packed entries publish a checksummed index row last. Loose entries
+//!   use temporary files and atomic rename. The locks shared with
 //!   creation are the map of blobs still queued, held for a lookup, an
 //!   insert or a removal and never over a disk call, and the count of
 //!   bytes queued ([`ByteGate`]), which a pipeline worker waits on, before
@@ -58,6 +58,8 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock, RwLock};
 use std::time::{Duration, Instant};
 
 use windows::Win32::Graphics::Direct3D12::*;
+
+mod packed;
 
 /// The cache's folder for pipelines: the entries in `blobs/` under it, the
 /// lists of the title's creations (`super::created`) beside them.
@@ -103,23 +105,25 @@ fn entries() -> Option<&'static Path> {
         return dir.as_deref();
     }
     let dir = DIR.get()?;
-    if crate::host::on_wine() {
-        return ENTRIES.get_or_init(|| Some(if crate::pix::capturing() {
-            dir.join("blobs-pix")
-        } else if let Some(host) = vkd3d_host() {
-            dir.join(format!("blobs-{host}"))
-        } else {
-            dir.join("blobs")
-        })).as_deref();
+    // One platform decision for both scopes, including pre-device probes
+    // where the selected adapter's policy may not exist yet.
+    if !crate::host::on_wine() {
+        let identity = *WINDOWS_IDENTITY.get()?;
+        return ENTRIES.get_or_init(|| {
+            let scoped = windows_entries(dir, identity);
+            let scope = if scoped.is_none() { "memory" }
+                else if identity.is_some_and(|i| i.pix) { "windows-pix" } else { "windows" };
+            tracing::info!(scope, "pipeline blobs: cache scope");
+            scoped
+        }).as_deref();
     }
-    let identity = *WINDOWS_IDENTITY.get()?;
-    ENTRIES.get_or_init(|| {
-        let scoped = windows_entries(dir, identity);
-        let scope = if scoped.is_none() { "memory" }
-            else if identity.is_some_and(|i| i.pix) { "windows-pix" } else { "windows" };
-        tracing::info!(scope, "pipeline blobs: cache scope");
-        scoped
-    }).as_deref()
+    ENTRIES.get_or_init(|| Some(if crate::pix::capturing() {
+        dir.join("blobs-pix")
+    } else if let Some(host) = vkd3d_host() {
+        dir.join(format!("blobs-{host}"))
+    } else {
+        dir.join("blobs")
+    })).as_deref()
 }
 
 /// Under vkd3d-proton, what it takes a cached blob by, as 16 hex digits:
@@ -127,9 +131,8 @@ fn entries() -> Option<&'static Path> {
 /// shader interface key and the driver's cache UUID
 /// (`struct vkd3d_pipeline_blob`, `d3d12_cached_pipeline_state_validate`:
 /// a blob that differs in one of them is refused), read from the blob of
-/// a pipeline of our own (`crate::indirect::own_pipeline`). `None` on
-/// Windows, where a blob's layout is the driver's own, and if that
-/// pipeline or its blob is not to be had.
+/// a pipeline of our own (`crate::indirect::own_pipeline`). Called only by
+/// the Wine branch of `entries`. `None` if that pipeline or its blob is absent.
 ///
 /// The entries of each such host are in a folder of their own, so a run
 /// of one neither is refused the other's nor writes its own over them:
@@ -142,9 +145,6 @@ fn entries() -> Option<&'static Path> {
 fn vkd3d_host() -> Option<&'static str> {
     static HOST: OnceLock<Option<String>> = OnceLock::new();
     HOST.get_or_init(|| {
-        if !crate::host::on_wine() {
-            return None;
-        }
         let Some(pso) = crate::indirect::own_pipeline() else {
             tracing::warn!("pipeline blobs: no pipeline of ours to read the host from, the entries are in `blobs`");
             return None;
@@ -245,6 +245,8 @@ pub(crate) fn prepare_host() {
 /// Host pipelines made, and created from their blobs, since the start.
 pub(crate) static MADE: AtomicU64 = AtomicU64::new(0);
 pub(crate) static LOADED: AtomicU64 = AtomicU64::new(0);
+/// The subset of successful loads that read a validated blob from disk.
+pub(super) static DISK_LOADED: AtomicU64 = AtomicU64::new(0);
 
 /// The pipeline creations running now: thread, what (load, make), the
 /// pipeline, and since when (`crate::host::now_us`).
@@ -296,8 +298,7 @@ impl Drop for Call {
 /// For the report when the host device is removed: the pipeline creations
 /// running at that moment.
 pub(crate) fn removal_note() -> String {
-    let calls = CALLS.lock().unwrap_or_else(|e| e.into_inner());
-    describe_calls(&calls, 0)
+    stall_snapshot(&CALLS)
 }
 
 /// The progress thread must not wait on a worker or format under its lock.
@@ -483,8 +484,30 @@ fn disk_index(dir: &Path) -> &'static DiskIndex {
     DISK_INDEX.get_or_init(|| DiskIndex::scan(dir))
 }
 
+// All callers obtain dir from entries(). In particular, an incomplete
+// Windows identity must never create a shared, unscoped pack.
+fn pack(dir: &Path) -> Option<&'static packed::Pack> {
+    static PACK: OnceLock<Option<packed::Pack>> = OnceLock::new();
+    PACK.get_or_init(|| {
+        if std::env::var("BIGGOOSE_PSO_PACK").as_deref() == Ok("0") {
+            return None;
+        }
+        match packed::Pack::open(dir) {
+            Ok(pack) => Some(pack),
+            Err(error) => {
+                COUNTS.packed_failures.fetch_add(1, Relaxed);
+                tracing::debug!(%error, "pipeline blobs: pack unavailable, using individual files");
+                None
+            }
+        }
+    }).as_ref()
+}
+
 fn invalidate_indexed(name: &str) {
     if let (Some(dir), Some(key)) = (entries(), parse_hex(name)) {
+        if let Some(pack) = pack(dir) {
+            pack.invalidate(&key);
+        }
         disk_index(dir).remove(&key);
     } else if memory_only() {
         RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).remove(name);
@@ -555,15 +578,30 @@ pub(crate) fn on_disk(name: &str) -> bool {
         return memory_only() && RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).blobs.contains_key(name);
     };
     if let Some(key) = parse_hex(name) {
-        return disk_index(dir).contains(&key);
+        return pack(dir).is_some_and(|p| p.has(&key)) || disk_index(dir).contains(&key);
     }
     std::fs::metadata(path_of(dir, name)).is_ok_and(|m| m.is_file() && m.len() > HEADER as u64)
+}
+
+#[derive(Clone, Copy)]
+enum BlobSource {
+    Queued,
+    Disk,
+}
+
+impl BlobSource {
+    fn accepted(self, loaded: &AtomicU64, disk_loaded: &AtomicU64) {
+        loaded.fetch_add(1, Relaxed);
+        if matches!(self, Self::Disk) {
+            disk_loaded.fetch_add(1, Relaxed);
+        }
+    }
 }
 
 /// What [`read`] found for a pipeline.
 enum Found {
     /// The host's blob.
-    Blob(Arc<[u8]>),
+    Blob(Arc<[u8]>, BlobSource),
     /// No entry.
     Absent,
     /// An entry that is short, of another tag or whose hash does not match.
@@ -573,27 +611,46 @@ enum Found {
 /// The entry named `name`: still in the writer's queue, or on disk.
 fn read(name: &str) -> Found {
     if let Some(blob) = QUEUED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|q| q.get(name)) {
-        return Found::Blob(blob.clone());
+        return Found::Blob(blob.clone(), BlobSource::Queued);
     }
     let Some(dir) = entries() else {
         if memory_only()
             && let Some(blob) = RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).blobs.get(name)
         {
-            return Found::Blob(Arc::clone(blob));
+            return Found::Blob(Arc::clone(blob), BlobSource::Queued);
         }
         return Found::Absent;
     };
     let _zone = larp_tracy::zone!("pipeline blob: read");
     let began = Instant::now();
-    let bytes = std::fs::read(path_of(dir, name));
-    let found = match bytes {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
-        Err(_) => Found::Damaged,
-        Ok(bytes) => validated_payload(&bytes)
-            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload))),
-    };
+    let found = read_entry(dir, pack(dir), name);
     COUNTS.read.add(began.elapsed());
     found
+}
+
+fn read_entry(dir: &Path, pack: Option<&packed::Pack>, name: &str) -> Found {
+    let damaged = if let (Some(pack), Some(key)) = (pack, parse_hex(name)) {
+        match pack.read(&key) {
+            Ok(Some(bytes)) => {
+                COUNTS.packed_reads.fetch_add(1, Relaxed);
+                return Found::Blob(bytes, BlobSource::Disk);
+            }
+            Ok(None) => false,
+            Err(_) => {
+                COUNTS.packed_failures.fetch_add(1, Relaxed);
+                true
+            }
+        }
+    } else {
+        false
+    };
+    let bytes = std::fs::read(path_of(dir, name));
+    match bytes {
+        Err(e) if !damaged && e.kind() == std::io::ErrorKind::NotFound => Found::Absent,
+        Err(_) => Found::Damaged,
+        Ok(bytes) => validated_payload(&bytes)
+            .map_or(Found::Damaged, |payload| Found::Blob(Arc::from(payload), BlobSource::Disk)),
+    }
 }
 
 /// The offline preparation hint needs a valid payload, not just a filename.
@@ -602,6 +659,11 @@ pub(super) fn valid_payload(name: &str) -> bool {
     // Check the file in place without building a second, resident PSO.
     use std::io::Read;
     let Some(dir) = entries() else { return false };
+    if let (Some(pack), Some(key)) = (pack(dir), parse_hex(name))
+        && let Ok(Some(_)) = pack.read(&key)
+    {
+        return true;
+    }
     let Ok(mut file) = std::fs::File::open(path_of(dir, name)) else { return false };
     let mut header = [0u8; HEADER];
     if file.read_exact(&mut header).is_err() || &header[..8] != TAG {
@@ -654,6 +716,10 @@ struct Counts {
     /// failed; `GetCachedBlob` calls that failed.
     written: AtomicU64,
     written_bytes: AtomicU64,
+    /// Physical pack activity, not the number of successful driver creations.
+    packed_reads: AtomicU64,
+    packed_writes: AtomicU64,
+    packed_failures: AtomicU64,
     write_failed: AtomicU64,
     blob_failed: AtomicU64,
     /// Entries in the writer's queue now, and the most at once.
@@ -683,6 +749,9 @@ impl Counts {
             damaged: AtomicU64::new(0),
             written: AtomicU64::new(0),
             written_bytes: AtomicU64::new(0),
+            packed_reads: AtomicU64::new(0),
+            packed_writes: AtomicU64::new(0),
+            packed_failures: AtomicU64::new(0),
             write_failed: AtomicU64::new(0),
             blob_failed: AtomicU64::new(0),
             queue: AtomicU64::new(0),
@@ -821,7 +890,7 @@ pub(super) fn pipeline(
     let kind = KINDS.iter().position(|&k| k == kind).unwrap_or(KINDS.len() - 1);
     let began = Instant::now();
     let (found, replace) = match read(name) {
-        Found::Blob(blob) => {
+        Found::Blob(blob, source) => {
             let created = Instant::now();
             let made = {
                 let _call = call("load", name);
@@ -831,7 +900,7 @@ pub(super) fn pipeline(
                 Ok(pso) => {
                     COUNTS.with_blob[kind].add(created.elapsed());
                     COUNTS.blob_bytes[kind].fetch_add(blob.len() as u64, Relaxed);
-                    LOADED.fetch_add(1, Relaxed);
+                    source.accepted(&LOADED, &DISK_LOADED);
                     crate::host::trail(|| {
                         format!(
                             "pipeline blobs: created {} from its blob in {:.1} ms",
@@ -1014,6 +1083,11 @@ fn queue_cap(headroom: Option<u64>) -> u64 {
     headroom.map_or(QUEUE_CAP, |h| (h / 8).clamp(QUEUE_FLOOR, QUEUE_CAP))
 }
 
+fn writer_cap(headroom: Option<u64>, low_memory: bool) -> u64 {
+    let cap = queue_cap(headroom);
+    if low_memory { cap.min(64 << 20) } else { cap }
+}
+
 /// Set by [`save_soon`]: the next writer to take a job appends the list of
 /// the title's creations first, ahead of the entries queued before it.
 static CREATED_WANTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1082,7 +1156,7 @@ fn ensure_parent_dir(parent: &Path) -> std::io::Result<()> {
 /// [`ROOM_PATIENCE`], none for a title thread) is not kept.
 fn queue(name: &str, blob: Arc<[u8]>, replace: bool) {
     let len = blob.len() as u64;
-    let cap = queue_cap(crate::host::available_commit_headroom());
+    let cap = writer_cap(crate::host::available_commit_headroom(), super::make::low_memory_mode());
     if entries().is_none() {
         if memory_only() {
             RESIDENT.lock().unwrap_or_else(|e| e.into_inner()).insert(name, blob, cap.min(128 << 20));
@@ -1169,7 +1243,7 @@ fn send(job: Job) -> bool {
                     |name, blob, replace| {
                         super::make::sync_worker_priority(super::make::bulk_building(), &mut current_bulk);
                         if let Some(dir) = entries() {
-                            write(dir, disk_index(dir), &name, &blob, replace);
+                            store_entry(dir, pack(dir), &name, &blob, replace);
                         }
                         forget(&name, &blob);
                     },
@@ -1194,6 +1268,28 @@ fn send(job: Job) -> bool {
         Job::Created => 0,
     };
     writers[index].send(job).is_ok()
+}
+
+fn store_entry(dir: &Path, pack: Option<&packed::Pack>, name: &str, blob: &[u8], replace: bool) {
+    if let (Some(pack), Some(key)) = (pack, parse_hex(name)) {
+        if !replace && pack.has(&key) {
+            return;
+        }
+        let began = Instant::now();
+        if pack.put(key, blob) {
+            COUNTS.write.add(began.elapsed());
+            COUNTS.packed_writes.fetch_add(1, Relaxed);
+            COUNTS.written.fetch_add(1, Relaxed);
+            COUNTS.written_bytes.fetch_add((packed::ROW + blob.len()) as u64, Relaxed);
+            return;
+        }
+        // In a second process the pack is a snapshot. Never "repair" a
+        // pre-existing loose entry behind the active writer's back.
+        if path_of(dir, name).exists() {
+            return;
+        }
+    }
+    write(dir, disk_index(dir), name, blob, replace);
 }
 
 /// Writes to a unique temporary path beside the entry, then renames it when whole.
@@ -1329,6 +1425,9 @@ pub(super) fn report_cache_reuse(checkpoint: &'static str) {
         write_failed = summary.write_failed,
         no_blob_from_host = summary.no_blob_from_host,
         not_kept_no_room = summary.not_kept_no_room,
+        packed_reads = COUNTS.packed_reads.load(Relaxed),
+        packed_writes = COUNTS.packed_writes.load(Relaxed),
+        packed_failures = COUNTS.packed_failures.load(Relaxed),
         "pipelines: {checkpoint} cache reuse"
     );
 }
@@ -1422,6 +1521,37 @@ pub(crate) fn report() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_loads_are_not_disk_loads() {
+        let loaded = AtomicU64::new(0);
+        let disk = AtomicU64::new(0);
+        BlobSource::Queued.accepted(&loaded, &disk);
+        assert_eq!((loaded.load(Relaxed), disk.load(Relaxed)), (1, 0));
+        BlobSource::Disk.accepted(&loaded, &disk);
+        assert_eq!((loaded.load(Relaxed), disk.load(Relaxed)), (2, 1));
+    }
+
+    #[test]
+    fn rejected_queued_blob_retries_without_counting_a_load() {
+        let name = "test-refused-queued-blob";
+        let code = windows::core::HRESULT(0x8004_7a01u32 as i32);
+        let before = (LOADED.load(Relaxed), DISK_LOADED.load(Relaxed));
+        let attempts = RefCell::new(Vec::new());
+        QUEUED.lock().unwrap().get_or_insert_with(HashMap::new).insert(name.into(), Arc::from([7u8]));
+        let source = read(name);
+        let result = pipeline(name, "compute", |attempt| {
+            attempts.borrow_mut().push(attempt.cached.map(|bytes| bytes.to_vec()));
+            Err(windows::core::Error::from(code))
+        });
+        QUEUED.lock().unwrap().as_mut().unwrap().remove(name);
+        let refused = REFUSED.lock().unwrap().remove(&code.0);
+        assert!(matches!(source, Found::Blob(_, BlobSource::Queued)));
+        assert!(result.is_err());
+        assert_eq!(refused, Some(1));
+        assert_eq!(attempts.into_inner(), [Some(vec![7]), None]);
+        assert_eq!((LOADED.load(Relaxed), DISK_LOADED.load(Relaxed)), before);
+    }
 
     #[test]
     fn cache_summary_reads_cumulative_counters_without_resetting() {
@@ -1535,6 +1665,68 @@ mod tests {
     }
 
     #[test]
+    fn pso_pack_survives_interrupted_writes_and_uses_legacy_entries() -> std::io::Result<()> {
+        use std::io::Write;
+        let root = std::env::temp_dir().join(format!("larp-blob-repair-{}", std::process::id()));
+        std::fs::create_dir(&root)?;
+        let name = "01000000000000000000000000000000";
+        let key = parse_hex(name).unwrap();
+        let other = [2; 16];
+        let loose = path_of(&root, name);
+        std::fs::create_dir(loose.parent().unwrap())?;
+        let restored = b"legacy";
+        let original = [header(restored).as_slice(), restored].concat();
+        std::fs::write(&loose, &original)?;
+        let pack = packed::Pack::open(&root)?;
+        let Found::Blob(bytes, BlobSource::Disk) = read_entry(&root, Some(&pack), name) else { panic!("cold legacy read") };
+        assert_eq!(&*bytes, restored);
+        store_entry(&root, Some(&pack), name, b"old", true);
+        assert!(pack.put(other, b"other"));
+        assert!(pack.put(key, b"replaced"));
+        // A second instance can read but cannot race the active writer.
+        let reader = packed::Pack::open(&root)?;
+        assert!(!reader.put(key, b"blocked"));
+        store_entry(&root, Some(&reader), name, b"also blocked", true);
+        assert_eq!(std::fs::read(&loose)?, original);
+        assert_eq!(reader.read(&key)?.unwrap().as_ref(), b"replaced");
+        drop(reader);
+        drop(pack);
+
+        let index = root.join(packed::INDEX);
+        let data = root.join(packed::DATA);
+        std::fs::OpenOptions::new().append(true).open(&data)?.write_all(b"orphan")?;
+        std::fs::OpenOptions::new().append(true).open(&index)?.write_all(&[0u8; 41])?;
+        let pack = packed::Pack::open(&root)?;
+        assert_eq!(pack.read(&key)?.unwrap().as_ref(), b"replaced");
+        assert_eq!(std::fs::metadata(&index)?.len(), 3 * packed::ROW as u64);
+        assert!(pack.put([3; 16], b"after recovery"));
+        drop(pack);
+
+        // Corrupt a middle key and a payload separately. Other records
+        // must still load; never hand a corrupted payload to D3D12.
+        let mut rows = std::fs::read(&index)?;
+        rows[packed::ROW] ^= 1;
+        std::fs::write(&index, rows)?;
+        let mut bytes = std::fs::read(&data)?;
+        bytes[b"oldother".len()] ^= 1;
+        std::fs::write(&data, bytes)?;
+        let pack = packed::Pack::open(&root)?;
+        assert!(!pack.has(&other));
+        assert!(pack.read(&key).is_err());
+        assert_eq!(pack.read(&[3; 16])?.unwrap().as_ref(), b"after recovery");
+        let Found::Blob(bytes, BlobSource::Disk) = read_entry(&root, Some(&pack), name) else { panic!("lost legacy fallback") };
+        assert_eq!(&*bytes, restored);
+        assert_eq!(std::fs::read(&loose)?, original);
+        std::fs::remove_file(&loose)?;
+        assert!(matches!(read_entry(&root, Some(&pack), name), Found::Damaged));
+        drop(pack);
+        std::fs::remove_dir(loose.parent().unwrap())?;
+        std::fs::remove_file(index)?;
+        std::fs::remove_file(data)?;
+        std::fs::remove_dir(root)
+    }
+
+    #[test]
     fn legacy_windows_blobs_are_ignored_and_incomplete_identity_reuses_only_memory() {
         let root = Path::new("cache");
         let a = WindowsIdentity { adapter: [1; 32], driver: 123, pix: false };
@@ -1569,7 +1761,7 @@ mod tests {
 
     #[test]
     fn flush_waits_for_writes_on_every_shard() -> std::io::Result<()> {
-        let root = std::env::temp_dir().join(format!("larp-blob-writers-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("larp-blob-writers-{}-pack", std::process::id()));
         std::fs::create_dir(&root)?;
         use_pipeline_cache(root.clone());
         set_windows_identity(Some(WindowsIdentity { adapter: [7; 32], driver: 42, pix: false }));
@@ -1585,28 +1777,50 @@ mod tests {
         end();
 
         assert_eq!(COUNTS.queue.load(Acquire), 0);
+        assert_eq!(pack(dir).is_some(), std::env::var("BIGGOOSE_PSO_PACK").as_deref() != Ok("0"));
         for name in &keys {
-            let path = path_of(dir, name);
-            let bytes = std::fs::read(&path)?;
             let expected = if name == last {
                 b"replacement".as_slice()
             } else {
                 name.as_bytes()
             };
-            assert_eq!(validated_payload(&bytes), Some(expected));
+            let Found::Blob(bytes, BlobSource::Disk) = read(name) else { panic!("missing committed blob {name}") };
+            assert_eq!(&*bytes, expected);
             assert!(on_disk(name));
             assert!(valid_payload(name));
-            if name == last {
-                // A stale index entry or a file with the right length is not enough.
-                let mut damaged = bytes;
+        }
+        if let Some(pack) = pack(dir) {
+            pack.close_writer();
+            let reopened = packed::Pack::open(dir)?;
+            assert_eq!(std::fs::metadata(dir.join(packed::INDEX))?.len(), (keys.len() as u64 + 1) * packed::ROW as u64);
+            for name in &keys {
+                let expected = if name == last { b"replacement".as_slice() } else { name.as_bytes() };
+                assert_eq!(reopened.read(&parse_hex(name).unwrap())?.unwrap().as_ref(), expected);
+            }
+            drop(reopened);
+            // Neither the presence of a row nor an index entry is sufficient.
+            let path = dir.join(packed::DATA);
+            let mut damaged = std::fs::read(&path)?;
+            damaged.fill(0);
+            std::fs::write(&path, damaged)?;
+            assert!(!valid_payload(last));
+            std::fs::write(&path, [])?;
+            assert!(keys.iter().all(|k| !valid_payload(k)));
+            pack.close_reader();
+            std::fs::remove_file(path)?;
+            std::fs::remove_file(dir.join(packed::INDEX))?;
+        } else {
+            for name in &keys {
+                let path = path_of(dir, name);
+                let mut damaged = std::fs::read(&path)?;
                 damaged[HEADER] ^= 1;
                 std::fs::write(&path, damaged)?;
                 assert!(!valid_payload(name));
+                std::fs::remove_file(path)?;
+                assert!(!valid_payload(name));
             }
-            std::fs::remove_file(path)?;
-            assert!(!valid_payload(name));
+            std::fs::remove_dir(dir.join("00"))?;
         }
-        std::fs::remove_dir(dir.join("00"))?;
         std::fs::remove_dir(dir)?;
         std::fs::remove_dir(root)
     }
@@ -1683,6 +1897,9 @@ mod tests {
 
     #[test]
     fn queue_cap_tightens_as_commit_headroom_drops() {
+        assert_eq!(writer_cap(None, true), 64 * MIB);
+        assert_eq!(writer_cap(Some(128 * MIB), true), QUEUE_FLOOR);
+        assert_eq!(writer_cap(None, false), QUEUE_CAP);
         assert_eq!(queue_cap(None), QUEUE_CAP);
         assert_eq!(queue_cap(Some(64 * GIB)), QUEUE_CAP);
         assert_eq!(queue_cap(Some(GIB)), GIB / 8);

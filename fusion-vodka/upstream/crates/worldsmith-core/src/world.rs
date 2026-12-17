@@ -298,7 +298,7 @@ pub fn chaos_tick(g: &Game) {
     } else {
         RIOT_RADIUS
     };
-    let (base, guards, g2) = (g.base, crate::people::guards(), *g);
+    let (guards, g2) = (crate::people::guards(), *g);
     let (old, made) = (
         RIOTERS.lock().unwrap().clone(),
         KILLABLE.lock().unwrap().clone(),
@@ -597,7 +597,7 @@ fn people_pass(g: &Game, hostile: bool, weapons: bool) {
     } else {
         0.0
     });
-    let (base, guards, g2) = (g.base, crate::people::guards(), *g);
+    let (guards, g2) = (crate::people::guards(), *g);
     let rioters = RIOTERS.lock().unwrap().clone();
     let old_h: Vec<[u64; 2]> = HOSTILES.lock().unwrap().iter().map(|x| x.0).collect();
     let old_w = ARMED.lock().unwrap().clone();

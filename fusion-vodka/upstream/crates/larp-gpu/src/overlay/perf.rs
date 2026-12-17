@@ -1,7 +1,7 @@
 //! The performance panel, in the output's top left corner
 //! ([`super::show_in_corner`]): the title's frame rate and frame time over
-//! the last second (with the rate frame generation presents at, while it
-//! runs, in brackets after the title's) and a graph of the last frames'
+//! the last second (with the output rate on a separate line while frame
+//! generation runs) and a graph of the last frames'
 //! times, the same pair
 //! for the slowest hundredth and thousandth of the last minute's frames and
 //! for its longest frame, how busy the card is and what a frame copies, how
@@ -13,12 +13,33 @@
 //! gameinput), shown from the start with `LARP_PERF_OVERLAY=1`. The
 //! settings menu, in the middle, shows beside it.
 //!
-//! Hidden, a present reads one atomic here. Shown, each of the title's
+//! Hidden, only the fixed marker history is maintained. Shown, each of the title's
 //! frames at the host's present notes its time ([`frame`]), and four times a
 //! second a worker makes and draws the panel from the recorded times, the
 //! frame line's figures ([`second`]), and the system's memory queries.
 
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+
+pub(crate) use super::moment::note_interval;
+
+/// Only a running backend counts, even when a different one is requested.
+pub fn active_generation() -> Option<(&'static str, u32)> {
+    if let Some((_, n)) = crate::xefg::status() {
+        return Some(("XeSS", n));
+    }
+    let n = crate::dlssfg::generated_each();
+    if n == 0 { return None; }
+    Some((crate::dlssfg::running()?.name(), n.saturating_add(1)))
+}
+
+pub(super) fn gpu_busy() -> Option<f32> {
+    let pct = f32::from_bits(BUSY.load(Ordering::Relaxed));
+    (pct.is_finite() && pct >= 0.0).then_some(pct)
+}
+
+pub(super) fn panel_open() -> bool {
+    Size::of(toggles()) != Size::Off
+}
 
 /// The panel's size: off, simple (FPS, frame time, 1% low), or full.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -106,6 +127,7 @@ static COPIED: AtomicU32 = AtomicU32::new(u32::MAX);
 pub(crate) fn second(busy_percent: f64, copied_mb: f64) {
     BUSY.store((busy_percent as f32).to_bits(), Ordering::Relaxed);
     COPIED.store((copied_mb as f32).to_bits(), Ordering::Relaxed);
+    super::advisor::start();
 }
 
 /// Thread IDs and kernel + user times from a Windows x64 SystemProcessInformation snapshot.
@@ -299,7 +321,7 @@ pub(super) use sampler::{drawn, off_present};
 
 /// Frame times (ms) for the 1% low, 0.1% low, and longest frame. Uses
 /// `select_nth_unstable_by` for the mean duration of the slowest fraction.
-pub(super) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
+pub(crate) fn frame_lows(times: impl ExactSizeIterator<Item = f32>) -> Option<[f32; 3]> {
     let count = times.len();
     if count < 100 {
         return None;
@@ -346,6 +368,7 @@ mod sampler {
     /// The panel's width in characters. The graph has a bar for each three
     /// pixels of it before scaling ([`GRAPH`] frames).
     const COLUMNS: u16 = 30;
+    const MINI_COLUMNS: u16 = 24;
     const GRAPH: usize = COLUMNS as usize * 4;
     /// How often the panel is made anew.
     const REFRESH: Duration = Duration::from_millis(250);
@@ -502,7 +525,7 @@ mod sampler {
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 if let Some(figures) = &figures {
-                    panel = Some((session, figures.panel()));
+                    panel = Some((session, figures.localized_panel()));
                 }
                 let (made_for, panel) = panel.as_ref()?;
                 if *made_for != session {
@@ -536,6 +559,7 @@ mod sampler {
     /// One of the title's frames reached the host's present (on either
     /// path).
     pub(crate) fn frame() {
+        super::super::advisor::frame();
         if Size::of(toggles()) == Size::Off {
             return;
         }
@@ -573,7 +597,7 @@ mod sampler {
         if start_worker() {
             stage(s);
         } else {
-            super::super::show_in_corner(s.panel());
+            super::super::show_in_corner(s.localized_panel());
         }
     }
 
@@ -588,7 +612,7 @@ mod sampler {
     /// A span that ends at the panel's right edge.
     fn right(text: impl Into<String>, tone: Tone) -> Span {
         let text = text.into();
-        span(COLUMNS.saturating_sub(text.chars().count() as u16), text, tone)
+        span(COLUMNS.saturating_sub(super::super::locale::display_width(&text) as u16), text, tone)
     }
 
     /// A row of a label at the left and its value at the right.
@@ -599,12 +623,78 @@ mod sampler {
         }
     }
 
+    // The worker uploads directly, bypassing the generic panel slot. Fit
+    // localized text here for both paths, including right-aligned CJK values.
+    fn localized(mut panel: Panel, chinese: bool) -> Panel {
+        use super::super::locale;
+        if chinese {
+            locale::translate(&mut panel, OverlayPlace::Corner);
+        }
+        for row in &mut panel.rows {
+            let mut bound = panel.columns as usize;
+            for (i, cell) in row.spans.iter_mut().enumerate().rev() {
+                let scale = if row.band == Band::Head && i == 0 { 2 } else { 1 };
+                let at = usize::from(cell.column);
+                locale::fit_cell(&mut cell.text, bound.saturating_sub(at) / scale);
+                bound = at.saturating_sub(1);
+            }
+        }
+        panel
+    }
+
+    fn headline(ms: Option<f32>, generator: Option<&str>, output: Option<f64>, estimate: bool) -> Vec<Row> {
+        let mut rows = Vec::with_capacity(12);
+        let mode = match generator {
+            Some(name) => right(name, Tone::Now),
+            None => right("FG off", Tone::Dim),
+        };
+        rows.push(Row { band: Band::Title, spans: vec![
+            span(0, "\u{e000} Biggoose", Tone::Heading), mode,
+        ] });
+        let rate = ms.map_or_else(|| "-".into(), |v| format!("{:.0}", 1000.0 / v.max(0.001)));
+        let after = rate.len() as u16 * 2 + 1;
+        let unit = if generator.is_some() { "Base FPS" } else { "FPS" };
+        let mut head = vec![span(0, rate, Tone::Heading), span(after, unit, Tone::Dim)];
+        if let Some(ms) = ms {
+            head.push(right(format!("{ms:.1} ms"), Tone::Value));
+        }
+        rows.push(Row { band: Band::Head, spans: head });
+        if generator.is_some() {
+            let label = if estimate { "Est. output" } else { "Output" };
+            let value = output.map_or_else(|| "-".into(), |v| format!("{v:.0} FPS"));
+            rows.push(line(label, value, Tone::Now));
+        }
+        rows
+    }
+
+    fn compact(mut rows: Vec<Row>, low: Option<f32>) -> Panel {
+        let value = low.map_or_else(|| "-".into(), |ms| {
+            let time = if ms < 99.95 { format!("{ms:.1}") } else { format!("{ms:.0}") };
+            format!("{:.0} FPS  {time} ms", 1000.0 / ms.max(0.001))
+        });
+        rows.push(line("1% low", value, if low.is_some() { Tone::Value } else { Tone::Dim }));
+        for row in &mut rows {
+            if let Some(cell) = row.spans.last_mut()
+                && cell.column as usize + cell.text.len() == COLUMNS as usize
+            {
+                cell.column = cell.column.saturating_sub(COLUMNS - MINI_COLUMNS);
+            }
+        }
+        Panel { columns: MINI_COLUMNS, rows }
+    }
+
     /// A frame time as the rate it makes and itself, in the columns every
     /// such row shares: "<rate> fps  <time> ms", the time with a decimal
     /// under 100 ms.
     fn rate_and_time(ms: f32) -> String {
         let time = if ms < 99.95 { format!("{ms:.1}") } else { format!("{ms:.0}") };
         format!("{:>3.0} fps {time:>6} ms", 1000.0 / ms.max(0.001))
+    }
+
+    /// Long frames refer to the actual game intervals shown in the chart.
+    fn long_frames(times: &VecDeque<f32>) -> Row {
+        let n = times.iter().filter(|&&ms| ms > 50.0).count();
+        line("Over 50 ms", format!("{n} / {}", times.len()), if n > 0 { Tone::Fixed } else { Tone::Now })
     }
 
     fn gb(bytes: u64) -> f64 {
@@ -634,9 +724,9 @@ mod sampler {
     /// A pool's colour, harmonized with the VODKA launcher theme palette.
     fn colour(pool: Pool) -> [u8; 3] {
         match pool {
-            Pool::Streamed => [0xf9, 0x73, 0x16],   // Ember orange
-            Pool::Textures => [0xfb, 0xbf, 0x24],   // Warm amber
-            Pool::Copies => [0x4a, 0xde, 0x80],     // Ready green
+            Pool::Streamed => [130, 191, 255],
+            Pool::Textures => [124, 229, 203],
+            Pool::Copies => [171, 157, 250],
             Pool::FedHeap => [0x38, 0xbd, 0xf8],    // Crisp sky
             Pool::Geometry => [0xc0, 0x84, 0xfc],   // Soft violet
             Pool::RayTracing => [0xf8, 0x71, 0x71], // Coral red
@@ -681,36 +771,39 @@ mod sampler {
             band: Band::Meter { parts, mark, thick },
             spans: Vec::new(),
         };
-        let stacked = parts.iter().map(|&(_, bytes, c)| (share(bytes), c)).chain([(share(unnamed), unnamed_c)]).collect();
-        rows.push(meter(stacked, Some(share(budget)), 4));
         if unnamed > 0 {
             let at = parts.iter().position(|p| p.1 < unnamed).unwrap_or(parts.len());
             parts.insert(at, ("named by no pool", unnamed, unnamed_c));
         }
-        let small: u64 = parts.iter().filter(|p| p.1 < ROW_LEAST).map(|p| p.1).sum();
-        parts.retain(|p| p.1 >= ROW_LEAST);
+        // Keep the biggest consumers visible even at 720p. The remainder
+        // remains in the total and the chart, grouped in the last row.
+        let keep = parts.iter().take(4).take_while(|p| p.1 >= ROW_LEAST).count();
+        let small: u64 = parts.drain(keep..).map(|p| p.1).sum();
         if small > 0 {
             parts.push(("the smaller ones", small, other));
         }
+        let stacked = parts.iter().map(|&(_, bytes, c)| (share(bytes), c)).collect();
+        rows.push(meter(stacked, (budget != 0).then(|| share(budget)), 6));
         for (name, bytes, c) in parts {
-            // The remainder's name in the panel's dim tone: its colour is
-            // dimmer, as its bar's place is.
-            let tone = if c == unnamed_c { Tone::Dim } else { Tone::Rgb(c) };
-            let spans = vec![span(0, name, tone), right(size(bytes), Tone::Text)];
+            // A small swatch ties each pool to the stacked meter. Keep
+            // labels neutral so the entire table stays legible.
+            let spans = vec![span(1, name, Tone::Dim), right(size(bytes), Tone::Text)];
             rows.push(Row { band: Band::Plain, spans });
             rows.push(meter(vec![(share(bytes), c)], None, 2));
         }
     }
 
     impl Sampler {
+        fn localized_panel(&self) -> Panel {
+            localized(self.panel(), super::super::locale::chinese())
+        }
+
         fn panel(&self) -> Panel {
-            // The title's frames: the last second's rate, large, and its
-            // frame time; after the rate, in brackets, what the swap chain
-            // was given while frame generation runs.
-            let each = crate::dlssfg::generated_each();
-            let xess = crate::xefg::status().map(|(_, shown_each)| shown_each);
+            // Keep the title's measured rate independent from presentations.
+            let active = super::active_generation();
+            let xess = active.and_then(|(name, mult)| (name == "XeSS").then_some(mult));
             let shown = match (self.presents.front(), self.presents.back()) {
-                (Some(&(t0, c0)), Some(&(t1, c1))) if (each > 0 || xess.is_some()) && t1 > t0 => {
+                (Some(&(t0, c0)), Some(&(t1, c1))) if active.is_some() && t1 > t0 => {
                     let rate = (c1 - c0) as f64 / t1.duration_since(t0).as_secs_f64();
                     Some(match xess {
                         Some(shown_each) => rate * f64::from(shown_each),
@@ -728,55 +821,29 @@ mod sampler {
                 (n, sum) = (n + 1, sum + ms);
             }
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
-            let mut head = Vec::new();
-            if n > 0 {
-                let rate = format!("{:.0}", n as f32 * 1000.0 / sum);
-                let mut after = rate.chars().count() as u16 * 2 + 1;
-                head.push(span(0, rate, Tone::Heading));
-                if let Some(shown) = shown {
-                    let shown = format!("({shown:.0})");
-                    let width = shown.chars().count() as u16;
-                    head.push(span(after, shown, Tone::Rgb(super::super::ok_rgb())));
-                    after += width + 1;
-                }
-                head.push(span(after, "fps", Tone::Dim));
-                head.push(right(format!("{:.1} ms", sum / n as f32), Tone::Value));
-            } else {
-                head.push(span(0, "-", Tone::Dim));
-                head.push(span(3, "fps", Tone::Dim));
-            }
-            let mode = if xess.is_some() { "XeSS" } else {
-                crate::dlssfg::running().map_or("BASE", |g| g.name())
-            };
-            let mut rows = vec![
-                Row { band: Band::Plain, spans: vec![
-                    span(0, "\u{e000} Biggoose", Tone::Value), right(mode, Tone::Dim),
-                ] },
-                Row { band: Band::Head, spans: head },
-            ];
+            let mode = active.map(|(name, mult)| format!("{name} {mult}x"));
+            let mut rows = headline((n > 0 && sum > 0.0).then(|| sum / n as f32), mode.as_deref(), shown, xess.is_some());
+            let simple = Size::of(self.toggles) == Size::Simple;
             if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
-                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
-            }
-            if Size::of(self.toggles) == Size::Simple {
-                if let Some([one, _, _]) = super::frame_lows(self.minute.iter().copied()) {
-                    rows.push(line("1% low", rate_and_time(one), Tone::Value));
+                rows.push(if simple {
+                    line("Res", format!("{rw}x{rh}>{ow}x{oh}"), Tone::Value)
                 } else {
-                    rows.push(line("1% low", "-", Tone::Dim));
-                }
-                return Panel { columns: COLUMNS, rows };
+                    line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value)
+                });
             }
-            // The frames' times, a bar each, the top of the graph the
-            // longest (at least 33.3 ms, a frame at 30 fps); one more than
-            // half again as long as the median is a hitch.
-            let mut sorted: Vec<f32> = self.times.iter().copied().collect();
-            sorted.sort_by(f32::total_cmp);
-            let median = sorted.get(sorted.len() / 2).copied().unwrap_or(0.0);
+            if simple {
+                return compact(rows, super::frame_lows(self.minute.iter().copied()).map(|v| v[0]));
+            }
+            if let Some(d) = super::super::advisor::latest() {
+                rows.push(line("Limiter", d.hint(super::super::locale::chinese()), d.tone()));
+            }
+            // Use the same threshold as the counter and the marker.
             let top = longest.max(1000.0 / 30.0);
             let bars = self
                 .times
                 .iter()
                 .map(|&ms| {
-                    let tone = if ms > 1.5 * median { Tone::Fixed } else { Tone::Value };
+                    let tone = if ms > 50.0 { Tone::Fixed } else { Tone::Value };
                     ((ms / top * 255.0).clamp(0.0, 255.0) as u8, tone)
                 })
                 .collect();
@@ -784,6 +851,7 @@ mod sampler {
                 band: Band::Bars(bars),
                 spans: Vec::new(),
             });
+            rows.push(long_frames(&self.times));
             // The last minute's frames: the slowest hundredth and the
             // slowest thousandth of them, each as the mean of those
             // frames' times (at least one frame), and the longest.
@@ -797,6 +865,7 @@ mod sampler {
                 }
             }
             // The card's last second, from the frame line.
+            rows.push(Row { band: Band::Rule, spans: vec![] });
             let [busy, copied] = [&BUSY, &COPIED].map(|v| f32::from_bits(v.load(Ordering::Relaxed)));
             if !busy.is_nan() {
                 rows.push(line("GPU", format!("{busy:.0}%  {copied:.0} MB/frame"), Tone::Value));
@@ -839,6 +908,7 @@ mod sampler {
             // made, those being made now and those queued behind them (the
             // queue's count holds both).
             let [made, loaded, making, waiting] = crate::pipeline::host_counts();
+            rows.push(Row { band: Band::Rule, spans: vec![] });
             rows.push(line("pipelines", format!("{}", made + loaded), Tone::Value));
             if waiting > 0 {
                 rows.push(line("compiling", format!("{making} now, {} queued", waiting.saturating_sub(making)), Tone::Fixed));
@@ -881,6 +951,94 @@ mod sampler {
     mod tests {
         use super::*;
         use crate::framewarp::{OverlayStats, WarpState};
+
+        #[test]
+        fn bilingual_fps_rows_distinguish_output_and_fit_large_values() {
+            use crate::overlay::locale::display_width;
+            for chinese in [false, true] {
+                for mode in [None, Some("GooseFG"), Some("XeSS")] {
+                    let mut rows = headline(Some(20.0), mode, Some(100.0), mode == Some("XeSS"));
+                    assert_eq!(rows.len(), if mode.is_some() { 3 } else { 2 });
+                    rows.push(line("0.1% low", rate_and_time(3200.0), Tone::Value));
+                    rows.push(line("compiling", "11000 now, 112000 queued", Tone::Fixed));
+                    rows.extend(vram_rows(192 << 30, Some(180 << 30), 160 << 30));
+                    let panel = localized(Panel { columns: COLUMNS, rows }, chinese);
+                    assert_eq!(panel.rows[1].spans[0].text, "50");
+                    if mode.is_some() {
+                        assert_eq!(panel.rows[1].spans[1].text, if chinese { "基础帧率" } else { "Base FPS" });
+                        assert_eq!(panel.rows[2].spans[1].text, "100 FPS");
+                        assert_eq!(panel.rows[2].spans[0].text.contains(if chinese { "预估" } else { "Est." }), mode == Some("XeSS"));
+                    }
+                    for row in panel.rows {
+                        let mut end = 0;
+                        for (i, cell) in row.spans.iter().enumerate() {
+                            assert!(end <= cell.column as usize, "{row:?}");
+                            let scale = if row.band == Band::Head && i == 0 { 2 } else { 1 };
+                            end = cell.column as usize + scale * display_width(&cell.text);
+                            assert!(end <= COLUMNS as usize);
+                        }
+                    }
+                }
+            }
+        }
+
+        #[test]
+        fn compact_output_fits_both_languages_and_ultrawide_sizes() {
+            use crate::overlay::locale::display_width;
+            for zh in [false, true] {
+                let mut rows = headline(Some(8.0), Some("GooseFG"), Some(250.0), false);
+                rows.push(line("Res", "3440x1440>5120x2160", Tone::Value));
+                let panel = localized(compact(rows, Some(10.0)), zh);
+                assert_eq!(panel.columns, 24);
+                for row in &panel.rows {
+                    let mut end = 0;
+                    for (i, span) in row.spans.iter().enumerate() {
+                        assert!(!span.text.ends_with("..."), "{row:?}");
+                        assert!(span.column as usize >= end, "{row:?}");
+                        let scale = if row.band == Band::Head && i == 0 { 2 } else { 1 };
+                        end = span.column as usize + scale * display_width(&span.text);
+                    }
+                    assert!(end <= panel.columns as usize);
+                }
+            }
+        }
+
+        #[test]
+        fn marker_and_hud_share_a_strict_fifty_millisecond_threshold() {
+            let times = VecDeque::from([0., 49., 50., 50.1, 100.]);
+            assert_eq!(long_frames(&times), line("Over 50 ms", "2 / 5", Tone::Fixed));
+            assert_eq!(long_frames(&VecDeque::from([50.])), line("Over 50 ms", "0 / 1", Tone::Now));
+        }
+
+        #[test]
+        #[ignore = "writes synthetic PNG previews to the temporary directory"]
+        fn biggoose_preview_f9() {
+            use crate::overlay::{Look, preview};
+            for chinese in [false, true] {
+                let mut rows = headline(Some(20.0), Some("GooseFG 2x"), Some(100.0), false);
+                rows.push(line("Res", "1280x720>1920x1080", Tone::Value));
+                let panel = localized(compact(rows, Some(25.0)), chinese);
+                preview::save(&panel, Look::corner(1.0), "F9", chinese);
+                let mut rows = headline(Some(20.0), Some("GooseFG 2x"), Some(100.0), false);
+                rows.push(line("Render", "1280x720 > 1920x1080", Tone::Value));
+                rows.push(line("Limiter", if chinese { "GPU 负载 92%" } else { "GPU 92% busy" }, Tone::Value));
+                let times = (0..120).map(|n| if n == 83 { 67. } else { 18. + ((n * 7) % 5) as f32 }).collect::<VecDeque<_>>();
+                let bars = times.iter().map(|&ms| ((ms * 3.8) as u8, if ms > 50. { Tone::Fixed } else { Tone::Value })).collect();
+                rows.push(Row { band: Band::Bars(bars), spans: vec![] });
+                rows.push(long_frames(&times));
+                for (label, ms) in [("1% low", 25.), ("0.1% low", 46.), ("longest", 67.)] {
+                    rows.push(line(label, rate_and_time(ms), Tone::Value));
+                }
+                rows.push(Row { band: Band::Rule, spans: vec![] });
+                rows.push(line("GPU", "92%  2 MB/frame", Tone::Value));
+                rows.push(line("CPU", "30%  PC 47%", Tone::Value));
+                rows.push(line("RAM", "13.4 GB", Tone::Value));
+                rows.extend(vram_rows(5600 << 20, Some(6400 << 20), 6700 << 20));
+                rows.push(Row { band: Band::Meter { parts: vec![(37000, [130,191,255]), (17000, [124,229,203])], mark: Some(62600), thick: 6 }, spans: vec![] });
+                rows.push(line("pipelines", "84312", Tone::Value));
+                preview::save(&localized(Panel { columns: COLUMNS, rows }, chinese), Look::corner(1.0), "F9-detail", chinese);
+            }
+        }
 
         #[test]
         fn vram_rows_distinguish_target_from_dxgi_budget() {

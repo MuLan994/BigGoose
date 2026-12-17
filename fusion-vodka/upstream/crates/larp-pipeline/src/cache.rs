@@ -1,9 +1,13 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result};
 
 use crate::Converter;
+
+#[path = "translations.rs"]
+mod translations;
 
 /// Identifies one conversion result.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -38,6 +42,7 @@ impl CacheKey {
 #[derive(Debug, Clone)]
 pub struct Cache {
     root: PathBuf,
+    translations: Arc<translations::Translations>,
 }
 
 impl Cache {
@@ -46,12 +51,37 @@ impl Cache {
         let root = root.into();
         larp_core::ensure_outside_repo(&root)?;
         std::fs::create_dir_all(&root).with_context(|| format!("creating {}", root.display()))?;
-        Ok(Cache { root })
+        Ok(Cache { root, translations: Arc::default() })
     }
 
     pub fn path_for(&self, key: &CacheKey) -> PathBuf {
         let hex = key.to_hex();
         self.root.join(&hex[..2]).join(&hex[2..])
+    }
+
+    /// Read a translation by its full key. The caller must validate the key-bound
+    /// payload (including its existing digest and format) before consuming it.
+    /// A rejected packed candidate never shadows a valid old loose file.
+    pub fn read_translation<T>(
+        &self,
+        key: &CacheKey,
+        validate: impl Fn(&[u8]) -> Option<T>,
+    ) -> Option<T> {
+        if let Some(bytes) = self.translations.read(&self.root, key)
+            && let Some(result) = validate(&bytes)
+        {
+            return Some(result);
+        }
+        validate(&std::fs::read(self.path_for(key)).ok()?)
+    }
+
+    /// Translation consumers need bytes, not a path. Keep path-based converters
+    /// and publication on busy, unsupported or damaged stores on the loose path.
+    pub fn store_translation(&self, key: &CacheKey, output: &[u8]) -> Result<()> {
+        if !self.translations.store(&self.root, key, output) {
+            self.store(key, output)?;
+        }
+        Ok(())
     }
 
     /// Returns the cached output for `input`, converting it first if needed.
@@ -152,10 +182,10 @@ mod tests {
     }
 
     /// A fresh cache root outside the source tree, removed when dropped.
-    struct Scratch(PathBuf);
+    pub(super) struct Scratch(pub(super) PathBuf);
 
     impl Scratch {
-        fn new(name: &str) -> Self {
+        pub(super) fn new(name: &str) -> Self {
             let dir =
                 std::env::temp_dir().join(format!("larp-cache-{name}-{}", std::process::id()));
             std::fs::create_dir(&dir).unwrap();

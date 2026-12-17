@@ -1,11 +1,28 @@
-BigGoose 2.1 — runtime source
-2026-12-16
+BigGoose 2.2 — runtime source
+2026-12-17
 
 This archive contains the sources used for the bundled vodka.exe and replacement
 shaders. BigGoose integrates the Fusion configuration layer and worldsmith by
 worldsmithh (art by Cavs). Changes include the in-game interface, rendering options,
 pipeline scheduling, cache reuse and activation through the desktop launcher.
-The upstream baseline is skuza-oss/vodka, version 0.7.5,
+BigGoose 2.2 (Biggoose-2.2-vodka-0.7.7-release) builds on LARP and
+skuza-oss/vodka v0.7.7 (6a4f304a73eb96a7ba3504a956ec93f4d6527614).
+The Windows release targets x86-64-v3. It uses the standard build script
+and does not require a CPU-specific profile. See build steps below.
+
+This release adds adaptive scheduling for repeated command-list batches,
+indexed shader translation storage, GooseFG preview and GPU wait diagnostics.
+Older loose translation files can still be read after validation. Driver
+cache entries remain scoped to the GPU, driver and PIX capture mode.
+The shader validation set covers 4,096 programs across five offline
+translation configurations. All 96 compatibility replacements are retained.
+For local development, run the following command from fusion-vodka/upstream
+to compare the two storage methods with generated data.
+cargo test --locked -p larp-pipeline --lib biggoose_cache_io_ab -- --ignored --nocapture --test-threads=1
+
+Earlier versions and upstream credits
+------------------------------------
+The upstream baseline for BigGoose 2.1 was skuza-oss/vodka, version 0.7.5,
 revision 926b76cb0a931daeb6f8bf04cd99907f4ff2f1cf.
 BigGoose 2.1 (Biggoose-2.1-vodka-0.7.5) includes the bg1 through bg5
 changes described below. It includes selected changes from
@@ -55,6 +72,8 @@ See fusion-vodka/upstream/LICENSE and individual component notices.
 The example account name in the redaction unit tests has been anonymized.
 This does not change any code compiled into the release binary.
 
+Runtime build steps
+-------------------
 Extract the whole source archive to a short path without spaces. On Windows x64
 install Rust using rustup, the MSVC C++ tools, the Windows SDK with DXC and
 PowerShell 7. From the directory containing this file, run

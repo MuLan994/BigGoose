@@ -193,6 +193,14 @@ fn zeroed<T>() -> Box<T> {
 
 /// The functions; `Err` where NVAPI or its driver is not there.
 fn load() -> Result<Api, String> {
+    // Gate both automatic startup and the manual heap command before NVAPI
+    // lookup. Tests can create a real host, but must never change its profile.
+    if cfg!(test) {
+        return Err("driver profile changes disabled in GPU tests".to_owned());
+    }
+    if crate::host::on_wine() {
+        return Err("under Wine, whose driver has no settings database".to_owned());
+    }
     let query = crate::reflex::interface()?;
     let find = |id: u32, name: &str| {
         // SAFETY: NVAPI's one export, which takes a function's number and
@@ -291,9 +299,6 @@ pub fn heap_command(mb: Option<u32>) -> i32 {
         Some(2048) => Request::TwoGiB,
         _ => return 3,
     };
-    if cfg!(test) || crate::host::on_wine() {
-        return 1;
-    }
     let Ok(api) = load() else { return 1 };
     match profile_request(&api, request) {
         Ok(done) => {
@@ -400,14 +405,6 @@ pub enum Outcome {
 /// Has the bit in this program's profile (the module's comment), saying
 /// what was found or done.
 pub fn ensure() -> Outcome {
-    // GPU unit tests can create a real host. Keep the test executable out
-    // of the driver's settings database (hodenbaer #1496, 15fe5a33).
-    if cfg!(test) {
-        return Outcome::NotHere("driver profile changes disabled in GPU tests".to_owned());
-    }
-    if crate::host::on_wine() {
-        return Outcome::NotHere("under Wine, whose driver has no settings database".to_owned());
-    }
     let api = match load() {
         Ok(api) => api,
         Err(why) => return Outcome::NotHere(why),
@@ -422,6 +419,10 @@ pub fn ensure() -> Outcome {
 #[test]
 fn gpu_tests_leave_the_driver_profile_alone() {
     assert!(matches!(ensure(), Outcome::NotHere(why) if why == "driver profile changes disabled in GPU tests"));
+    for size in [None, Some(1024), Some(2048)] {
+        assert_eq!(heap_command(size), 1);
+    }
+    assert_eq!(heap_command(Some(512)), 3);
 }
 
 /// Before the host device is made: the setting is in this program's driver

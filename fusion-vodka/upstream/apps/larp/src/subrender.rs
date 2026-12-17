@@ -250,6 +250,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn split_opt_ins_are_explicit_and_independent() {
+        for v in ["1", " TrUe ", "on", "\tYES\n"] {
+            assert!(parse_split_opt_in(Some(v)));
+        }
+        for v in ["", "  ", "0", "off", "false", "no", "2", "y", "enabled", "true!"] {
+            assert!(!parse_split_opt_in(Some(v)));
+        }
+        for lighting in [None, Some("1")] {
+            for p11 in [None, Some("yes")] {
+                assert_eq!([lighting, p11].map(parse_split_opt_in), [lighting.is_some(), p11.is_some()]);
+            }
+        }
+        assert!(lighting_split_enabled() && p11_split_enabled());
+    }
+
+    #[test]
     fn clearing_reused_record_preserves_cached_cells() {
         let entry = 0x1234_5680;
         let cells: [&AtomicU64; 6] = std::array::from_fn(|n| {
@@ -1689,10 +1705,14 @@ const TLS_RCX_THUNK_LEN: usize = 17;
 /// True when `[addr .. addr + len]` lies inside one committed, readable page range.
 #[cfg(windows)]
 fn is_readable_range(addr: usize, len: usize) -> bool {
+    memory_allows(addr, len, 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80)
+}
+
+#[cfg(windows)]
+fn memory_allows(addr: usize, len: usize, access: u32) -> bool {
     const MEM_COMMIT: u32 = 0x1000;
     const PAGE_NOACCESS: u32 = 0x01;
     const PAGE_GUARD: u32 = 0x100;
-    const PAGE_READ_MASK: u32 = 0x02 | 0x04 | 0x08 | 0x20 | 0x40 | 0x80;
     let Some(end) = addr.checked_add(len) else {
         return false;
     };
@@ -1715,9 +1735,14 @@ fn is_readable_range(addr: usize, len: usize) -> bool {
     };
     mbi.state == MEM_COMMIT
         && (mbi.protect & (PAGE_NOACCESS | PAGE_GUARD)) == 0
-        && (mbi.protect & PAGE_READ_MASK) != 0
+        && (mbi.protect & access) != 0
         && addr >= mbi.base_address
         && end <= region_end
+}
+
+#[cfg(not(windows))]
+fn memory_allows(_addr: usize, _len: usize, _access: u32) -> bool {
+    false
 }
 
 #[cfg(not(windows))]
@@ -2758,14 +2783,18 @@ fn lighting_boost_enabled() -> bool {
     })
 }
 
+// Mirror mitigation from @HombaGay420 #2751. Related investigations by
+// @iPixzl #3186, @uttogg #3051 and @lixonik #2784. Cause still unconfirmed.
+fn parse_split_opt_in(value: Option<&str>) -> bool {
+    value.is_some_and(|v| ["1", "true", "on", "yes"].iter().any(|s| v.trim().eq_ignore_ascii_case(s)))
+}
+
 fn lighting_split_enabled() -> bool {
+    if cfg!(test) {
+        return true;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("LARP_LIGHTING_SPLIT").ok().as_deref().map(str::trim),
-            Some("0" | "false" | "off" | "no")
-        )
-    })
+    *ON.get_or_init(|| parse_split_opt_in(std::env::var("LARP_LIGHTING_SPLIT").ok().as_deref()))
 }
 
 fn lighting_split_3way_enabled() -> bool {
@@ -2803,13 +2832,11 @@ fn rt_phase_boost_enabled() -> bool {
 }
 
 fn p11_split_enabled() -> bool {
+    if cfg!(test) {
+        return true;
+    }
     static ON: OnceLock<bool> = OnceLock::new();
-    *ON.get_or_init(|| {
-        !matches!(
-            std::env::var("LARP_P11_SPLIT").ok().as_deref().map(str::trim),
-            Some("0" | "false" | "off" | "no")
-        )
-    })
+    *ON.get_or_init(|| parse_split_opt_in(std::env::var("LARP_P11_SPLIT").ok().as_deref()))
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -3520,12 +3547,13 @@ fn inject_p11_split(list: usize, base: usize) -> bool {
     }
 }
 
+// The 8-byte global CBV pointers end at the corresponding u16 state table.
+const MAX_GLOBAL_CBV_SLOTS: usize = (0x70C0 - 0x5540) / 8;
+
 /// Binds a static global CBV (`base + cbv_rva`) into `gctx + 0x5540` under the
 /// engine's global var ID at `base + id_rva`, matching `0x3574440` / `0x1d9c50`.
 #[inline]
 unsafe fn bind_static_cbv(base: usize, gctx: usize, id_rva: usize, cbv_rva: usize) {
-    // `gctx + 0x5540` holds 8-byte CBV pointers up to `gctx + 0x70C0` (`0x1B80 / 8 = 880` slots).
-    const MAX_GLOBAL_CBV_SLOTS: usize = (0x70C0 - 0x5540) / 8;
     unsafe {
         let id = *((base + id_rva) as *const u16) as u32;
         let slot = (id >> 2) as usize;
@@ -3543,6 +3571,124 @@ unsafe fn bind_static_cbv(base: usize, gctx: usize, id_rva: usize, cbv_rva: usiz
             *((gctx + 0x70C0 + slot * 2) as *mut u16) = 0;
         }
     }
+}
+
+// Adapted from larp-more-better v0.6.3, deferred mirror bindings for
+// lighting parts B and C. Only armed in the retail 1.0.2.1 installation
+// path, after its hash, TLS load and split-site signatures have matched.
+static MIRROR_BASE: AtomicUsize = AtomicUsize::new(0);
+const MIRROR_UPLOAD: usize = 0x04E3_D460;
+const MIRROR_NOTIFY: usize = 0x04DA_8E20;
+const MIRROR_UAV: usize = 0x0202_E7D0;
+const MIRROR_WEIGHTS: usize = 0x025E_85C0;
+const MIRROR_TAU: usize = 0x025E_6980;
+const MIRROR_IDS: usize = 0x0765_8A00;
+const MIRROR_FLAGS: usize = 0x0765_8974;
+const MIRROR_DT: usize = 0x0A94_3794;
+
+fn mirror_bindings_ready(base: usize) -> bool {
+    const EXECUTABLE: u32 = 0x10 | 0x20 | 0x40 | 0x80;
+    base != 0
+        && [MIRROR_UPLOAD, MIRROR_NOTIFY, MIRROR_UAV, MIRROR_WEIGHTS, MIRROR_TAU]
+            .into_iter().all(|rva| base.checked_add(rva).is_some_and(|a| memory_allows(a, 1, EXECUTABLE)))
+        && [MIRROR_IDS, MIRROR_FLAGS, MIRROR_DT]
+            .into_iter().all(|rva| base.checked_add(rva).is_some_and(|a| is_readable_range(a, 4)))
+}
+
+#[repr(C, align(16))]
+struct MirrorConstants<T>(T);
+
+fn mirror_blend(weights: [f32; 5], dt: f32, tau: [f32; 2]) -> Option<MirrorConstants<[f32; 12]>> {
+    if !dt.is_finite() || dt < 0.0 || !weights.iter().all(|v| v.is_finite())
+        || !tau.iter().all(|v| v.is_finite() && *v > 0.0)
+    {
+        return None;
+    }
+    let mut data = [0.0; 12];
+    data[..5].copy_from_slice(&weights);
+    data[8] = (-dt / tau[0]).exp();
+    data[9] = (-dt / tau[1] * 2.0).exp();
+    Some(MirrorConstants(data))
+}
+
+fn mirror_slot(id: u16) -> Option<usize> {
+    let slot = usize::from(id >> 2);
+    (id != 0 && slot < MAX_GLOBAL_CBV_SLOTS).then_some(slot)
+}
+
+/// Safety: only on a live lighting worker after its title prolog initialized
+/// this thread's TLS and graphics context, before the context is released.
+unsafe fn restore_mirror(base: usize, part_b: bool) {
+    if base == 0 || MIRROR_BASE.load(Ordering::Acquire) != base {
+        return;
+    }
+    // SAFETY: the same TLS slot and CBV layout as on_light_at_3f and
+    // bind_static_cbv. Never follow a dynamic weights pointer unchecked.
+    unsafe {
+        let tls = read_tls_base();
+        if tls == 0 { return; }
+        let ctx = *((tls + 0x12A8) as *const usize);
+        const WRITE: u32 = 0x04 | 0x08 | 0x40 | 0x80;
+        if ctx == 0 || !ctx.is_multiple_of(8) || !memory_allows(ctx, 0x70C0 + 2 * MAX_GLOBAL_CBV_SLOTS, WRITE) {
+            return;
+        }
+        let [flag_id, blend_id] = ((base + MIRROR_IDS) as *const [u16; 2]).read();
+        if (flag_id != 0 && mirror_slot(flag_id).is_none())
+            || (blend_id != 0 && mirror_slot(blend_id).is_none())
+        {
+            return;
+        }
+        if part_b {
+            let bind: extern "system" fn(usize, u8) = std::mem::transmute(base + MIRROR_UAV);
+            bind(ctx, 0);
+        }
+        let upload: extern "system" fn(usize, u32, *const u8, usize) -> usize = std::mem::transmute(base + MIRROR_UPLOAD);
+        let notify: extern "system" fn(usize, u32, usize) = std::mem::transmute(base + MIRROR_NOTIFY);
+        let set = |id: u16, slot: usize, data: *const u8, len: usize| {
+            let dst = upload(ctx, u32::from(id), data, len);
+            if dst != 0 {
+                notify(ctx, u32::from(id), dst);
+                ((ctx + 0x70C0 + 2 * slot) as *mut u16).write(0);
+            }
+        };
+        if let Some(slot) = mirror_slot(flag_id) {
+            let flags = MirrorConstants([*((base + MIRROR_FLAGS) as *const u32), 0, 0, 0]);
+            set(flag_id, slot, flags.0.as_ptr().cast(), size_of_val(&flags));
+        }
+        if let Some(slot) = mirror_slot(blend_id) {
+            let get_weights: extern "system" fn() -> *const f32 = std::mem::transmute(base + MIRROR_WEIGHTS);
+            let tau: extern "system" fn() -> f32 = std::mem::transmute(base + MIRROR_TAU);
+            let weights = get_weights().cast::<[f32; 5]>();
+            if weights.is_null() || !is_readable_range(weights as usize, size_of::<[f32; 5]>()) {
+                return;
+            }
+            let dt = *((base + MIRROR_DT) as *const f32);
+            if let Some(data) = mirror_blend(weights.read_unaligned(), dt, [tau(), tau()]) {
+                set(blend_id, slot, data.0.as_ptr().cast(), size_of_val(&data));
+            }
+        }
+    }
+}
+
+#[test]
+fn mirror_bindings_reject_missing_state_and_preserve_cbv_layout() {
+    assert!(!mirror_bindings_ready(0));
+    assert!(!mirror_bindings_ready(usize::MAX));
+    assert_eq!(mirror_slot(0), None);
+    assert_eq!(mirror_slot(3519), Some(879));
+    assert_eq!(mirror_slot(3520), None);
+    assert_eq!(mirror_slot(u16::MAX), None);
+    assert_eq!(size_of::<MirrorConstants<[u32; 4]>>(), 16);
+    let w = [0.125, 0.25, 0.5, 1.0, 2.0];
+    let b = mirror_blend(w, 1.0, [4.0, 2.0]).unwrap();
+    assert_eq!(size_of_val(&b), 48);
+    assert_eq!(b.0.as_ptr().align_offset(16), 0);
+    assert_eq!(&b.0[..5], &w);
+    assert_eq!(&b.0[5..8], &[0.0; 3]);
+    assert_eq!(&b.0[8..], &[(-0.25_f32).exp(), (-1.0_f32).exp(), 0.0, 0.0]);
+    assert!(mirror_blend(w, f32::NAN, [1.0; 2]).is_none());
+    assert!(mirror_blend(w, 1.0, [1.0, 0.0]).is_none());
+    assert!(mirror_blend([f32::INFINITY; 5], 1.0, [1.0; 2]).is_none());
 }
 
 /// Evaluates retail `1.0.2.1` (`0x15b4dd8..0x15b4e09`) Part A2 live boolean
@@ -3621,6 +3767,9 @@ extern "C" fn on_light_at_3f(this_ptr: usize, out_rdi: *mut usize) -> usize {
             bind_cbv_1();
             bind_cbv_2();
             bind_gi_cbv();
+            if role == 3 && gctx != 0 {
+                restore_mirror(base, false);
+            }
         }
         // Part A2 (`0x15b5120..0x15b59ea`) tests `dil` computed in Part A1
         // (`0x15b4dd8..0x15b4e09`) three times before `0x15b59ed: mov rdi, rbx`.
@@ -3765,13 +3914,20 @@ extern "system" fn light_at_48(ctx: usize, marker_id: u32) -> u64 {
 /// Replaces `0x15b6207: call 0x3298510` (`49b`). Part B waits for `PAST_46`
 /// before `0x25eed00` could touch ping-pong history `0x076b9000`.
 extern "system" fn light_at_49b(a: usize, b: usize, c: usize, d: usize) -> u64 {
-    if TLS_LIGHT_ROLE.with(Cell::get) == 2 {
+    let part_b = TLS_LIGHT_ROLE.with(Cell::get) == 2;
+    if part_b {
         light_wait_past_46();
     }
+    let base = LPT_BASE.load(Ordering::Relaxed);
     // SAFETY: `base + 0x0329_8510` is the byte-verified `49b` target.
     let f: extern "system" fn(usize, usize, usize, usize) -> u64 =
-        unsafe { std::mem::transmute(LPT_BASE.load(Ordering::Relaxed) + 0x0329_8510) };
-    f(a, b, c, d)
+        unsafe { std::mem::transmute(base + 0x0329_8510) };
+    let result = f(a, b, c, d);
+    if part_b {
+        // SAFETY: the title returned to the same verified worker and context.
+        unsafe { restore_mirror(base, true) };
+    }
+    result
 }
 
 /// Replaces `0x15b644a: call 0x369a50` (`Marker 0x4e`). In 2-way mode, Part B
@@ -4432,6 +4588,14 @@ fn install_lpt_scheduler(blake3_hex: &str, s: &Subrender, base: usize, threads: 
                 });
             match two_way {
                 Ok(()) => {
+                    if !matches!(std::env::var("VODKA_MIRROR_REBIND").ok().as_deref(), Some("0" | "false" | "off")) {
+                        if mirror_bindings_ready(base) {
+                            MIRROR_BASE.store(base, Ordering::Release);
+                            tracing::info!("lighting split: restore deferred mirror bindings (retail 1.0.2.1)");
+                        } else {
+                            tracing::warn!("lighting split: mirror bindings unavailable, using the original split");
+                        }
+                    }
                     SPLIT_INSTALLED.store(true, Ordering::Release);
                     let mut three_way_ok = false;
                     let mut four_way_ok = false;

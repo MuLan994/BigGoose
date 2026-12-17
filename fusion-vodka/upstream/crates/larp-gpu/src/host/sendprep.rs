@@ -12,9 +12,11 @@
 //! splitting, or `report` to time proposed cuts in a single submission.
 //! `LARP_SEND_AS_PREPARED_PARTS` allows two or three groups. The default three
 //! target a quarter, a quarter and a half of the batch's preparation weight.
+//! `LARP_SEND_AS_PREPARED_MAX_INFLIGHT` keeps batches whole at two outstanding
+//! queue signals by default. Zero restores depth-independent planning.
 
 use std::cell::RefCell;
-use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU64, Ordering::{Acquire, Relaxed}};
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
 
@@ -40,6 +42,23 @@ fn min_weight() -> u64 {
     })
 }
 
+fn split_max_inflight() -> u64 {
+    static MAX: OnceLock<u64> = OnceLock::new();
+    *MAX.get_or_init(|| {
+        std::env::var("LARP_SEND_AS_PREPARED_MAX_INFLIGHT")
+            .ok()
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(2)
+    })
+}
+
+// Queue depth is a scheduling hint only. Completion can overtake our
+// snapshot of the last signal. Avoid a fence query when the gate is off
+// or even an entirely outstanding queue would be shallow.
+fn should_split(sent: u64, max_inflight: u64, completed: impl FnOnce() -> u64) -> bool {
+    max_inflight == 0 || sent < max_inflight || sent.saturating_sub(completed()) < max_inflight
+}
+
 /// Boundaries looked at and found not closed, at most, in one call.
 const MAX_TRIES: usize = 4;
 
@@ -58,6 +77,7 @@ fn mode() -> u8 {
                 mode = name(m),
                 parts = parts(),
                 min_weight = min_weight(),
+                max_inflight = split_max_inflight(),
                 "send as prepared: {}",
                 if m == REPORT {
                     "groups planned and timed, behaviour unchanged"
@@ -123,7 +143,63 @@ const ORDER_BAD: usize = 19;
 const DEP_UNSENT: usize = 20;
 /// Otherwise splittable calls kept whole for a texture readback.
 const CUT_READBACK: usize = 21;
-const N: usize = 22;
+const BUSY: usize = 22;
+const BYPASS: usize = 23;
+const N: usize = 24;
+
+// Split planning locks the submitter and touches every deferred list. Some
+// workloads repeat a dependency-bound batch every frame. Learn *when not to
+// plan*, never whether a cut is legal. The locked whole path still submits all
+// lists, in order, and no dependency results or D3D objects are cached.
+#[derive(Default, Clone, Copy)]
+struct SplitHistory {
+    misses: u8,
+    bypass: u8,
+    last_frame: u64,
+}
+
+impl SplitHistory {
+    fn skip(&mut self, frame: u64) -> bool {
+        if frame.wrapping_sub(self.last_frame) > 8 {
+            *self = Self::default();
+        }
+        // Age out after a gap in matching *calls*, not a gap in plans.
+        self.last_frame = frame;
+        if self.bypass == 0 { return false; }
+        self.bypass -= 1;
+        true
+    }
+    fn observed(&mut self, frame: u64, split: bool) {
+        self.last_frame = frame;
+        if split {
+            self.misses = 0;
+            self.bypass = 0;
+        } else {
+            self.misses = self.misses.saturating_add(1);
+            self.bypass = match self.misses {
+                0..=3 => 0, 4 => 2, 5 => 4, _ => 8,
+            };
+        }
+    }
+}
+
+thread_local! {
+    static HISTORY: RefCell<[[SplitHistory; 4]; 2]> =
+        const { RefCell::new([[SplitHistory { misses: 0, bypass: 0, last_frame: 0 }; 4]; 2]) };
+}
+
+fn adaptive() -> bool {
+    static ENABLED: OnceLock<bool> = OnceLock::new();
+    *ENABLED.get_or_init(|| {
+        !matches!(std::env::var("BIGGOOSE_SUBMIT_FEEDBACK").as_deref(), Ok("0" | "off"))
+            && ["LARP_SEND_AS_PREPARED_PARTS", "LARP_SEND_AS_PREPARED_MIN_WEIGHT",
+                "LARP_SEND_AS_PREPARED_MAX_INFLIGHT"].iter().all(|k| std::env::var_os(k).is_none())
+    })
+}
+
+fn batch_class(count: usize) -> usize {
+    match count { 0..=2 => 0, 3..=5 => 1, 6..=12 => 2, _ => 3 }
+}
 
 static TOTAL: [AtomicU64; N] = [const { AtomicU64::new(0) }; N];
 static FIRST_FRAME: AtomicU64 = AtomicU64::new(0);
@@ -140,6 +216,7 @@ fn said(counter: &str, what: std::fmt::Arguments) {
     }
 }
 
+#[cfg(feature = "diagnostics")]
 fn reason_name(r: usize) -> &'static str {
     match r {
         CUT_TWICE => "a list named twice",
@@ -184,7 +261,7 @@ type TextureWrites = smallvec::SmallVec<[usize; 32]>;
 /// writes, and the bytes other copies' flights write under a refresh (a
 /// refresh followed by card copies closes them as that copy's writes).
 fn summary(
-    hosts: &[&super::HostList],
+    hosts: &[crate::list::Borrowed],
     line: Option<(&[(usize, usize)], &[(usize, usize, usize)])>,
     textures: &mut TextureWrites,
 ) -> Summary {
@@ -306,7 +383,7 @@ fn rest_reason(p: &Prefix, rest: &[Summary]) -> Option<usize> {
 enum Cuts {
     /// No usable cut. Leave the original submission path alone.
     Fallback,
-    /// A readback vetoed a usable cut. Submit once under the planning lock.
+    /// Readback veto or adaptive bypass. Submit once under the planning lock.
     Whole,
     /// Title-list boundaries [0, .., n].
     Split(Vec<usize>),
@@ -315,18 +392,35 @@ enum Cuts {
 struct Plan {
     cuts: Cuts,
     hosts: Vec<usize>,
+    #[cfg(feature = "diagnostics")]
     summaries: Vec<Summary>,
 }
 
-/// Fast zero-allocation lower-bound weight estimate for `lists` so small
+#[derive(Default)]
+struct PlanScratch {
+    seen: super::FastSet<This>,
+    written: Vec<(usize, usize)>,
+    by_copy: Vec<(usize, usize, usize)>,
+}
+
+impl PlanScratch {
+    fn clear(&mut self) {
+        use super::Reuse;
+        self.seen.reuse();
+        self.written.reuse();
+        self.by_copy.reuse();
+    }
+}
+
+/// Fast lower-bound weight estimate for `lists` so small
 /// submissions (~85%+ of calls) skip `FastSet`, `line()` locking/cloning,
 /// and per-list `Summary` heap allocations completely.
 fn quick_weight(lists: &[This], threshold: u64) -> u64 {
     use super::Step;
     let mut total = 0u64;
     for &l in lists {
-        for h in crate::list::host_lists_of(l) {
-            let d = h.deferred();
+        for host in crate::list::host_lists_of(l) {
+            let d = host.deferred();
             total += 1 + d.copies.len() as u64;
             if total >= threshold {
                 return total;
@@ -353,21 +447,52 @@ fn plan(lists: &[This]) -> Plan {
     plan_with(lists, min_weight())
 }
 
+fn plan_or_whole(bypass: bool, compute: impl FnOnce() -> Plan) -> Plan {
+    if !bypass {
+        return compute();
+    }
+    // Keep both ordering locks even when the previous batches all failed
+    // to split. The current lists may carry an ordered readback or a signal.
+    Plan {
+        cuts: Cuts::Whole,
+        hosts: Vec::new(),
+        #[cfg(feature = "diagnostics")]
+        summaries: Vec::new(),
+    }
+}
+
 fn plan_with(lists: &[This], threshold: u64) -> Plan {
-    let mut seen = super::FastSet::<This>::default();
+    thread_local! {
+        static SCRATCH: RefCell<PlanScratch> = RefCell::new(PlanScratch::default());
+    }
+    let mut scratch = SCRATCH.take();
+    let plan = plan_in(lists, threshold, &mut scratch);
+    scratch.clear();
+    SCRATCH.set(scratch);
+    plan
+}
+
+fn plan_in(lists: &[This], threshold: u64, scratch: &mut PlanScratch) -> Plan {
+    let PlanScratch { seen, written, by_copy } = scratch;
     if lists.iter().copied().filter(|list| !list.is_null()).any(|list| !seen.insert(list)) {
         add(CUT_TWICE, 1);
-        return Plan { cuts: Cuts::Fallback, hosts: Vec::new(), summaries: Vec::new() };
+        return Plan {
+            cuts: Cuts::Fallback,
+            hosts: Vec::new(),
+            #[cfg(feature = "diagnostics")]
+            summaries: Vec::new(),
+        };
     }
-    let hosts: Vec<Vec<&super::HostList>> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
-    let counts: Vec<usize> = hosts.iter().map(Vec::len).collect();
-    let (written, by_copy) = {
+    let hosts: Vec<_> = lists.iter().map(|&l| crate::list::host_lists_of(l)).collect();
+    let counts: Vec<usize> = hosts.iter().map(|parts| parts.len()).collect();
+    {
         let line = super::line();
-        (line.written.clone(), line.by_copy.clone())
-    };
+        written.extend_from_slice(&line.written);
+        by_copy.extend_from_slice(&line.by_copy);
+    }
     let mut textures = TextureWrites::new();
-    let sums: Vec<Summary> = lists.iter().zip(&hosts).map(|(&list, hosts)| {
-        let mut summary = summary(hosts, Some((&written, &by_copy)), &mut textures);
+    let sums: Vec<Summary> = lists.iter().zip(hosts).map(|(&list, hosts)| {
+        let mut summary = summary(&hosts, Some((written, by_copy)), &mut textures);
         // Keep setup syncs in the first group because they order the whole
         // submission behind earlier work on the other queue.
         summary.run |= crate::list::has_setup_sync(list);
@@ -378,7 +503,12 @@ fn plan_with(lists: &[This], threshold: u64) -> Plan {
     let cuts = cut_bounds_with(&sums, parts(), threshold, || {
         crate::copyback::buffers::will_copy(&textures)
     });
-    Plan { cuts, hosts: counts, summaries: sums }
+    Plan {
+        cuts,
+        hosts: counts,
+        #[cfg(feature = "diagnostics")]
+        summaries: sums,
+    }
 }
 
 #[cfg(test)]
@@ -456,7 +586,9 @@ fn cut_bounds_with(
 /// The call this thread is sending, for the hooks in `Host::submit`.
 struct Call {
     mode: u8,
+    #[cfg(feature = "diagnostics")]
     bounds: Vec<usize>,
+    #[cfg(feature = "diagnostics")]
     summaries: Vec<Summary>,
     /// Report: where each group's runs end in the one submission.
     run_ends: Vec<usize>,
@@ -497,21 +629,41 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         add(SMALL, 1);
         return false;
     }
+    let sent = host.signalled[queue].load(Acquire);
+    if !should_split(sent, split_max_inflight(), || {
+        // SAFETY: a plain query of the live host queue's fence.
+        unsafe { host.fences[queue].GetCompletedValue() }
+    }) {
+        add(BUSY, 1);
+        return false;
+    }
     let threshold = min_weight();
     if quick_weight(lists, threshold) < threshold {
         add(SMALL, 1);
         return false;
     }
+    let feedback = m == LIVE && queue < 2 && adaptive();
+    let bucket = batch_class(lists.len());
+    let frame = crate::frame::current();
+    let bypass = feedback && HISTORY.with(|h| h.borrow_mut()[queue][bucket].skip(frame));
     let planning = Instant::now();
     let mut submitted = Some(host.submitted.lock().unwrap_or_else(|e| e.into_inner()));
-    let plan = plan_with(lists, threshold);
-    add(PLAN_US, planning.elapsed().as_micros() as u64);
+    let plan = plan_or_whole(bypass, || plan_with(lists, threshold));
+    if bypass {
+        add(BYPASS, 1);
+    } else {
+        add(PLAN_US, planning.elapsed().as_micros() as u64);
+    }
+    if feedback && !bypass {
+        HISTORY.with(|h| h.borrow_mut()[queue][bucket].observed(frame, matches!(&plan.cuts, Cuts::Split(_))));
+    }
     let bounds = match plan.cuts {
         Cuts::Fallback => return false,
         Cuts::Whole => {
             // Returning false here would release both ordering locks. A
             // signal could pass us or another call could take the owed copy.
             let (taken, order) = crate::list::detach(lists);
+            crate::list::mark_sent(&taken, &order);
             drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
             return true;
         }
@@ -531,7 +683,9 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             CALL.with(|c| {
                 *c.borrow_mut() = Some(Call {
                     mode: m,
+                    #[cfg(feature = "diagnostics")]
                     bounds,
+                    #[cfg(feature = "diagnostics")]
                     summaries: Vec::new(),
                     run_ends,
                     group: 0,
@@ -544,13 +698,16 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
         } else {
             add(UNMATCHED, 1);
         }
+        crate::list::mark_sent(&taken, &order);
         drop(host.execute_late_group(taken, order, queue, [0; 2], submitted));
         return true;
     }
     CALL.with(|c| {
         *c.borrow_mut() = Some(Call {
             mode: m,
+            #[cfg(feature = "diagnostics")]
             bounds: bounds.clone(),
+            #[cfg(feature = "diagnostics")]
             summaries: plan.summaries,
             run_ends: Vec::new(),
             group: 0,
@@ -567,6 +724,7 @@ pub(crate) fn execute(host: &super::Host, lists: &[This], queue: usize) -> bool 
             }
         });
         let (taken, order) = crate::list::detach(&lists[bounds[g]..bounds[g + 1]]);
+        crate::list::mark_sent(&taken, &order);
         submitted = host.execute_late_group(taken, order, queue, [0; 2], submitted);
     }
     drop(submitted);
@@ -630,7 +788,7 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
     if mode() == OFF {
         return;
     }
-    let super::Sent { queue, fence, back, backs, closed, .. } = sent;
+    let super::Sent { queue, fence, .. } = sent;
     CALL.with(|c| {
         let mut c = c.borrow_mut();
         let Some(call) = c.as_mut() else { return };
@@ -675,32 +833,38 @@ pub(super) fn sent(sent: &super::Sent, runs: usize) {
         }
         call.last_sent = Some((g, *fence));
         call.sends.push(now);
-        let end = call.bounds[g + 1];
-        let rest = &call.summaries[end..];
-        if rest.is_empty() {
-            return;
-        }
-        // Check against this group's actual write ranges, including
-        // the card copies that preparation added.
-        let mut p = Prefix::default();
-        p.take(&call.summaries[call.bounds[g]..end]);
-        let more: Vec<(usize, usize, usize)> = back
-            .iter()
-            .flat_map(|(s, r)| {
-                let o = std::sync::Arc::as_ptr(s) as usize;
-                r.iter().map(move |&(a, b)| (o, a, b))
-            })
-            .chain(backs.iter().map(|&(a, b)| (0, a, b)))
-            .chain(super::closed_in_line(closed))
-            .collect();
-        super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
-        super::join_copy_ranges(&mut p.by_copy, more);
-        if let Some(why) = rest_reason(&p, rest) {
-            add(DEP_UNSENT, 1);
-            said("sent_with_unsent_dependency", format_args!("group {g} of {}: {}", call.bounds.len() - 1, reason_name(why)));
-        }
-        add(PLAN_US, now.elapsed().as_micros() as u64);
+        #[cfg(feature = "diagnostics")]
+        check_sent(call, sent, now);
     });
+}
+
+/// Check the cut against actual writes, including card copies added during preparation.
+#[cfg(feature = "diagnostics")]
+fn check_sent(call: &Call, sent: &super::Sent, now: Instant) {
+    let g = call.group;
+    let end = call.bounds[g + 1];
+    let rest = &call.summaries[end..];
+    if rest.is_empty() {
+        return;
+    }
+    let mut p = Prefix::default();
+    p.take(&call.summaries[call.bounds[g]..end]);
+    let more: Vec<(usize, usize, usize)> = sent.back
+        .iter()
+        .flat_map(|(s, r)| {
+            let o = std::sync::Arc::as_ptr(s) as usize;
+            r.iter().map(move |&(a, b)| (o, a, b))
+        })
+        .chain(sent.backs.iter().map(|&(a, b)| (0, a, b)))
+        .chain(super::closed_in_line(&sent.closed))
+        .collect();
+    super::join_ranges(&mut p.written, more.iter().map(|&(_, a, b)| (a, b)));
+    super::join_copy_ranges(&mut p.by_copy, more);
+    if let Some(why) = rest_reason(&p, rest) {
+        add(DEP_UNSENT, 1);
+        said("sent_with_unsent_dependency", format_args!("group {g} of {}: {}", call.bounds.len() - 1, reason_name(why)));
+    }
+    add(PLAN_US, now.elapsed().as_micros() as u64);
 }
 
 /// The interval's line every 5 s; called at each call with the switch on.
@@ -731,15 +895,16 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
     let outside = if d[SUBMITS] == 0 { 0.0 } else { d[OUTSIDE_US] as f64 / 1e3 / d[SUBMITS] as f64 };
     tracing::info!(
         "send as prepared (LARP_SEND_AS_PREPARED={}) {when}: frames={frames:.0} calls={} split_calls={} small_calls={} \
-         groups_per_frame={:.2} sent_early_per_frame={:.2} ms_gained_per_frame={:.2} ({}) \
+         busy_calls={} groups_per_frame={:.2} sent_early_per_frame={:.2} ms_gained_per_frame={:.2} ({}) \
          outside_steps_ms_per_submission={outside:.3} submissions={} plan_check_ms_per_frame={:.3} \
          later_groups_waited_for_flights={} unmatched={}; cut-offs: named_twice={} run={} title_write={} read_refresh={} \
          read_fill={} read_host={} read_copy={} targets_missed={} readback={}; must be zero: order_violations={} \
-         sent_with_unsent_dependency={}",
+         sent_with_unsent_dependency={} adaptive_bypass={}",
         name(mode()),
         d[CALLS],
         d[SPLIT],
         d[SMALL],
+        d[BUSY],
         per(d[GROUPS]),
         per(d[EARLY]),
         ms(d[ADVANCE_US]),
@@ -763,12 +928,88 @@ fn say(d: &[u64; N], frames: f64, when: &str) {
         d[CUT_READBACK],
         d[ORDER_BAD],
         d[DEP_UNSENT],
+        d[BYPASS],
     );
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn biggoose_bypass_keeps_the_locked_whole_submission_path() {
+        let plan = plan_or_whole(true, || panic!("a bypass must not inspect lists"));
+        assert_eq!(plan.cuts, Cuts::Whole);
+        let probe = plan_or_whole(false, || Plan {
+            cuts: Cuts::Split(vec![0, 2, 4]),
+            hosts: Vec::new(),
+            #[cfg(feature = "diagnostics")]
+            summaries: Vec::new(),
+        });
+        assert_eq!(probe.cuts, Cuts::Split(vec![0, 2, 4]));
+    }
+
+    #[test]
+    fn biggoose_split_feedback_avoids_repeated_failed_plans_but_reprobes() {
+        let mut history = SplitHistory::default();
+        let mut attempts = 0;
+        let mut gap = 0;
+        for frame in 1..=120 {
+            if history.skip(frame) {
+                gap += 1;
+                assert!(gap <= 8);
+            } else {
+                attempts += 1;
+                gap = 0;
+                history.observed(frame, false);
+            }
+        }
+        assert_eq!(attempts, 18);
+        assert!(!history.skip(200));
+        for frame in 200..=320 {
+            assert!(!history.skip(frame));
+            history.observed(frame, true);
+        }
+    }
+
+    #[test]
+    fn biggoose_split_feedback_separates_queue_and_shape() {
+        let mut h = [[SplitHistory::default(); 4]; 2];
+        for _ in 0..4 { h[0][batch_class(3)].observed(12, false); }
+        assert!(!h[1][batch_class(3)].skip(12));
+        assert!(!h[0][batch_class(13)].skip(12));
+        assert!(h[0][batch_class(5)].skip(12));
+        assert!(h[0][1].skip(12));
+        assert!(!h[0][1].skip(12));
+        h[0][1].observed(12, true);
+        assert!(!h[0][1].skip(13));
+    }
+
+    #[test]
+    fn adaptive_gate_skips_split_when_gpu_queue_saturated() {
+        assert!(!should_split(10, 2, || 8));
+        assert!(!should_split(10, 2, || 0));
+        assert!(should_split(10, 2, || 9));
+        assert!(!should_split(10, 1, || 9));
+        assert!(should_split(10, 3, || 8));
+    }
+
+    #[test]
+    fn shallow_queue_still_splits_long_preparation_at_closed_boundaries() {
+        let lists = [512, 512].map(|weight| Summary { weight, ..Summary::default() });
+        for done in [9, 10] {
+            assert!(should_split(10, 2, || done));
+            assert_eq!(cut_bounds_with(&lists, 2, 512, || false), Cuts::Split(vec![0, 1, 2]));
+        }
+    }
+
+    #[test]
+    fn adaptive_gate_handles_legacy_mode_and_racing_completion() {
+        assert!(should_split(u64::MAX, 0, || unreachable!()));
+        assert!(should_split(1, 2, || unreachable!()));
+        assert!(should_split(2, 2, || u64::MAX));
+        assert!(!should_split(u64::MAX, u64::MAX, || 0));
+    }
 
     #[test]
     fn only_heavy_batches_are_split_at_title_list_boundaries() {
@@ -818,6 +1059,20 @@ mod tests {
         // The duplicate guard returns before the title lists are inspected.
         let list: This = std::ptr::dangling();
         assert_eq!(plan(&[list, list]).cuts, Cuts::Fallback);
+    }
+
+    #[test]
+    fn planner_reuses_storage_without_carrying_lists_or_flight_ranges() {
+        let mut scratch = PlanScratch::default();
+        let list: This = std::ptr::dangling();
+        assert_eq!(plan_in(&[list, list], 512, &mut scratch).cuts, Cuts::Fallback);
+        scratch.written.push((10, 20));
+        scratch.by_copy.push((1, 10, 20));
+        let capacities = (scratch.seen.capacity(), scratch.written.capacity(), scratch.by_copy.capacity());
+        scratch.clear();
+        assert!(scratch.seen.is_empty() && scratch.written.is_empty() && scratch.by_copy.is_empty());
+        assert_eq!(capacities, (scratch.seen.capacity(), scratch.written.capacity(), scratch.by_copy.capacity()));
+        assert!(scratch.seen.insert(list));
     }
 
     #[test]

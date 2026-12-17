@@ -1,4 +1,5 @@
-//! Offscreen D3D12 recording benchmark. Never submits the timing workload.
+//! Offscreen D3D12 tests. The recording benchmark does not submit its lists.
+//! The timing and quality tests submit, wait on a fence and read back.
 //! Run alone in a fresh test process, with --ignored --nocapture.
 use super::*;
 use std::time::Instant;
@@ -6,6 +7,11 @@ use std::time::Instant;
 // Both tests use the process-wide descriptor heap. Recording must not
 // wrap the ring while a readback dispatch is in flight on the GPU.
 static MVFG_TEST: Mutex<()> = Mutex::new(());
+
+#[path = "quality.rs"]
+mod quality;
+#[path = "timing.rs"]
+mod timing;
 
 #[test]
 #[ignore = "requires a D3D12 GPU, explicitly run for before/after measurements"]

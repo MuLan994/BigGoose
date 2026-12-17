@@ -49,6 +49,8 @@ str_enum!(UpscalerMode {
 });
 str_enum!(Resolution {
     D => "default", R3840x2160 => "3840x2160", R3440x1440 => "3440x1440",
+    R2560x1080 => "2560x1080", R3840x1600 => "3840x1600",
+    R5120x1440 => "5120x1440", R5120x2160 => "5120x2160",
     R2560x1440 => "2560x1440", R1920x1080 => "1920x1080",
     R1664x936 => "1664x936", R1280x720 => "1280x720",
     R3840x2400 => "3840x2400", R2560x1600 => "2560x1600", R1920x1200 => "1920x1200",
@@ -58,7 +60,7 @@ str_enum!(FrameGeneration {
     D => "default", Off => "off", X2 => "2x", X3 => "3x", X4 => "4x", X5 => "5x", X6 => "6x",
 });
 str_enum!(FrameGenerator {
-    D => "default", Dlss => "dlss", Fsr => "fsr", Mvfg => "mvfg", Xess => "xess", Ditto => "ditto",
+    D => "default", Dlss => "dlss", Fsr => "fsr", Mvfg => "mvfg", Goosefg => "goosefg", Xess => "xess", Ditto => "ditto",
 });
 str_enum!(Reflex {
     D => "default", Off => "off", On => "on", Boost => "boost",
@@ -530,6 +532,14 @@ impl FusionConfig {
             }
         }
 
+        // Changing providers by hand can leave an old multi-frame rate in
+        // the INI. GooseFG generates one midpoint, and never enables itself.
+        if cfg.frame.generator == FrameGenerator::Goosefg
+            && matches!(cfg.frame.generation, FrameGeneration::X3 | FrameGeneration::X4 | FrameGeneration::X5 | FrameGeneration::X6)
+        {
+            cfg.frame.generation = FrameGeneration::X2;
+        }
+
         if errs.is_empty()
             && let Err(mut more) = cfg.cross_check()
         {
@@ -881,10 +891,28 @@ texture_detail = 2 levels down
 
     #[test]
     fn vodka_widescreen_output_presets() {
-        for resolution in ["1280x800", "1680x1050", "1920x1200", "2560x1600", "3840x2400"] {
+        for resolution in ["1280x800", "1680x1050", "1920x1200", "2560x1600", "3840x2400",
+            "2560x1080", "3840x1600", "5120x1440", "5120x2160"] {
             let cfg = FusionConfig::parse(&format!("[display]\nresolution = {resolution}\n")).unwrap();
             assert!(cfg.to_upstream_env().iter().any(|(k, v)| k == "LARP_RESOLUTION" && v == resolution));
         }
+    }
+
+    #[test]
+    fn goosefg_limits_explicit_rates_but_preserves_off_and_default() {
+        for (rate, expected) in [
+            ("off", FrameGeneration::Off), ("default", FrameGeneration::D),
+            ("2x", FrameGeneration::X2), ("3x", FrameGeneration::X2), ("6x", FrameGeneration::X2),
+        ] {
+            let input = format!("[display]\nupscaler = fsr\n[frame]\ngenerator = goosefg\ngeneration = {rate}\n");
+            let cfg = FusionConfig::parse(&input).unwrap();
+            assert_eq!(cfg.frame.generator, FrameGenerator::Goosefg);
+            assert_eq!(cfg.frame.generation, expected);
+            assert!(cfg.to_settings_ini().contains("frame_generator = goosefg"));
+            assert!(cfg.to_upstream_env().iter().any(|(k, v)| k == "LARP_FRAME_GENERATOR" && v == "goosefg"));
+        }
+        let cfg = FusionConfig::parse("[display]\nupscaler = fsr\n[frame]\ngenerator = mvfg\ngeneration = 6x").unwrap();
+        assert_eq!(cfg.frame.generation, FrameGeneration::X6);
     }
 
     #[test]

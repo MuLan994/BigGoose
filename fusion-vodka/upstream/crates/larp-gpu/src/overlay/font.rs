@@ -303,7 +303,11 @@ mod windows_gdi {
         wide(found.unwrap_or(families[0]))
     }
 
-    fn face_for() -> &'static [u16] {
+    fn face_for(c: char) -> &'static [u16] {
+        if c.is_ascii() {
+            static LATIN: OnceLock<Vec<u16>> = OnceLock::new();
+            return LATIN.get_or_init(|| installed(&["Consolas", "Cascadia Mono", "Lucida Console"]));
+        }
         static CJK_SC: OnceLock<Vec<u16>> = OnceLock::new();
         CJK_SC.get_or_init(|| installed(&["Microsoft YaHei UI", "Microsoft YaHei", "SimHei"]))
     }
@@ -325,13 +329,14 @@ mod windows_gdi {
             return Some(hit.clone());
         }
 
-        let face = face_for();
+        let face = face_for(c);
         let mut utf16 = [0u16; 2];
         let units = c.encode_utf16(&mut utf16);
         let count = units.len() as i32;
 
         // Font height slightly below cell height so ascenders/descenders fit cleanly.
-        let font_px = ((height_px as f32 * 0.88).round() as i32).max(8);
+        let ratio = if c.is_ascii() { 1.0 } else { 0.88 };
+        let font_px = ((height_px as f32 * ratio).round() as i32).max(8);
 
         let info = BitmapInfo {
             header: BitmapInfoHeader {
@@ -367,7 +372,8 @@ mod windows_gdi {
                 return None;
             }
             let old_bmp = SelectObject(dc, bmp);
-            let font = CreateFontW(-font_px, 0, 0, 0, FW_NORMAL, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, face.as_ptr());
+            let weight = if c.is_ascii() && height_px >= 24 { 700 } else { FW_NORMAL };
+            let font = CreateFontW(-font_px, 0, 0, 0, weight, 0, 0, 0, 1, 0, 0, ANTIALIASED_QUALITY, 0, face.as_ptr());
             if font.is_null() {
                 SelectObject(dc, old_bmp);
                 DeleteObject(bmp);
@@ -384,7 +390,7 @@ mod windows_gdi {
             let mut extent = GdiSize { cx: 0, cy: 0 };
             GetTextExtentPoint32W(dc, units.as_ptr(), count, &mut extent);
             let x = ((width_px as i32 - extent.cx) / 2).max(0);
-            let y = ((height_px as i32 - extent.cy) / 2).max(0);
+            let y = (height_px as i32 - extent.cy) / 2;
             TextOutW(dc, x, y, units.as_ptr(), count);
             GdiFlush();
 

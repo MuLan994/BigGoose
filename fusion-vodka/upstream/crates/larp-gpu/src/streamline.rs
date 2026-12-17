@@ -418,14 +418,22 @@ pub(crate) fn load_mfg_unlocker() {
 /// The MFG Unlocker's DLL is loaded ([`load_mfg_unlocker`]).
 static MFG_UNLOCKER_LOADED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// Raw residency, independent of the generated-frame multiplier policy.
+pub(crate) fn mfg_unlocker_resident() -> bool {
+    MFG_UNLOCKER_LOADED.load(Relaxed)
+}
+
+fn unlocker_multiplier(resident: bool, most: Option<&str>) -> bool {
+    resident && most.map(str::trim) != Some("1")
+}
+
 /// Whether the MFG Unlocker is loaded: it changes the generated-frame count
 /// inside DLSS-G, while Streamline still reports the card's own most (one on
 /// RTX 20/30/40), so [`crate::dlssfg`] does not hold to that most. A count
 /// Streamline refuses is still stepped down ([`stepped_down_max`]).
 /// `LARP_MFG_STREAMLINE_MOST=1` holds to Streamline's most anyway (#198).
 pub(crate) fn mfg_unlocker_loaded() -> bool {
-    MFG_UNLOCKER_LOADED.load(Relaxed)
-        && !matches!(std::env::var("LARP_MFG_STREAMLINE_MOST").as_deref().map(str::trim), Ok("1"))
+    unlocker_multiplier(mfg_unlocker_resident(), std::env::var("LARP_MFG_STREAMLINE_MOST").ok().as_deref())
 }
 
 fn dlss_int8_modes(value: &str) -> Result<Option<(&'static str, &'static str)>, ()> {
@@ -948,13 +956,13 @@ fn said(call: &'static str, result: i32) {
 
 /// Reflex's mode through Streamline: 0 off, 1 low latency, 2 with boost.
 /// False if Streamline refused it.
-pub(crate) fn reflex_mode(mode: u32) -> bool {
+pub(crate) fn reflex_mode(mode: u32, use_markers_to_optimize: bool) -> bool {
     let Some(api) = api() else { return false };
     let options = ReflexOptions {
         base: Base::new(Guid(0xf03af81a, 0x6d0b, 0x4902, [0xa6, 0x51, 0xc4, 0x96, 0x5e, 0x21, 0x54, 0x34]), 1),
         mode,
         frame_limit_us: 0,
-        use_markers_to_optimize: true,
+        use_markers_to_optimize,
         virtual_key: 0,
         id_thread: 0,
     };
@@ -964,7 +972,8 @@ pub(crate) fn reflex_mode(mode: u32) -> bool {
     result == 0
 }
 
-/// Reflex's sleep before the simulation of frame `frame`.
+/// Reflex's sleep before the simulation of frame `frame`. The SDK requires
+/// this and all PCL markers even with the low latency mode off.
 pub(crate) fn reflex_sleep(frame: u64) -> bool {
     let Some(api) = api() else { return false };
     let Some(token) = token(api, frame) else { return false };
@@ -1241,6 +1250,14 @@ pub(crate) fn dlssg_state() -> Option<(u32, u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::{dlss_int8_ini, dlss_int8_modes};
+
+    #[test]
+    fn multiplier_mask_does_not_define_residency() {
+        assert!(!super::unlocker_multiplier(false, None));
+        assert!(super::unlocker_multiplier(true, None));
+        assert!(super::unlocker_multiplier(true, Some("0")));
+        assert!(!super::unlocker_multiplier(true, Some(" 1 ")));
+    }
 
     #[test]
     fn support_error_keeps_the_probe_result_and_only_its_remedy() {

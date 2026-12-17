@@ -338,21 +338,8 @@ struct State {
     initialised: Option<u32>,
     velocity_scale: [f32; 2],
     exposure_multiplier: f32,
-    /// Only the immediately preceding successful dispatch owns valid history.
+    /// Only a successful immediately preceding dispatch preserves history.
     evaluated: bool,
-}
-
-impl State {
-    // Invalidate before any fallible SDK call, including exposure lookup.
-    // Only the same locked dispatch can publish its successful history.
-    fn begin_dispatch(&mut self, requested: bool) -> bool {
-        let valid = std::mem::take(&mut self.evaluated);
-        requested || !valid
-    }
-
-    fn finish_dispatch(&mut self, result: i32) {
-        self.evaluated = result >= SUCCESS;
-    }
 }
 
 // SAFETY: the runtime's context is used under `state`'s lock alone.
@@ -382,11 +369,49 @@ pub(crate) struct Context {
 }
 
 impl Context {
-    pub(crate) fn missed(&self) {
+    pub(crate) fn skipped(&self) {
         if let Some(runtime) = &self.runtime {
             runtime.state.lock().unwrap_or_else(|e| e.into_inner()).evaluated = false;
         }
+        SKIPPED.fetch_add(1, Relaxed);
     }
+}
+
+pub(crate) struct Recorded {
+    pub reset: bool,
+    pub jitter: [f32; 2],
+}
+
+impl State {
+    fn begin(&mut self, requested: bool) -> bool {
+        let prior = std::mem::take(&mut self.evaluated);
+        requested || !prior
+    }
+}
+
+// Complete under the same guard as begin(). Restoration can run after
+// unlocking and must never resurrect success over a newer missed dispatch.
+fn finish_attempt(
+    mut state: std::sync::MutexGuard<'_, State>,
+    result: i32,
+    recorded: Recorded,
+    restore_and_hold: impl FnOnce(),
+) -> Result<Recorded, i32> {
+    state.evaluated = result >= SUCCESS;
+    drop(state);
+    restore_and_hold();
+    if result < SUCCESS { Err(result) } else { Ok(recorded) }
+}
+
+fn set_changed<T: PartialEq>(cached: &mut T, value: T, set: impl FnOnce() -> i32) -> Result<(), i32> {
+    if *cached != value {
+        let code = set();
+        if code < SUCCESS {
+            return Err(code);
+        }
+        *cached = value;
+    }
+    Ok(())
 }
 
 /// The init flags for the title's create flags, with or without the
@@ -509,16 +534,16 @@ pub(crate) fn dispatch(
     list: &crate::host::HostList,
     state: &mut crate::draw::State,
     d: &Dispatch,
-) -> Result<bool, ()> {
+) -> Result<Recorded, ()> {
     let _zone = larp_tracy::zone!("upscaler: XeSS execute");
     let (Some(api), Some(runtime)) = (API.get(), ctx.runtime.as_ref()) else {
-        ctx.missed();
-        SKIPPED.fetch_add(1, Relaxed);
+        ctx.skipped();
         return Err(());
     };
-    if d.upscale != ctx.output || d.render[0] > ctx.max_render[0] || d.render[1] > ctx.max_render[1] {
-        ctx.missed();
-        SKIPPED.fetch_add(1, Relaxed);
+    if d.upscale != ctx.output || d.render.contains(&0) || d.upscale.contains(&0)
+        || d.render[0] > ctx.max_render[0] || d.render[1] > ctx.max_render[1]
+    {
+        ctx.skipped();
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
@@ -540,8 +565,7 @@ pub(crate) fn dispatch(
         crate::dlss::output_resource(list, d.output),
     );
     let (Some(color), Some(depth), Some(vectors), Some(output)) = found else {
-        ctx.missed();
-        SKIPPED.fetch_add(1, Relaxed);
+        ctx.skipped();
         static SAID: AtomicBool = AtomicBool::new(false);
         if !SAID.swap(true, Relaxed) {
             tracing::warn!(
@@ -557,7 +581,7 @@ pub(crate) fn dispatch(
     };
     let exposure = crate::dlss::input_resource(list, d.exposure);
     let mut s = runtime.state.lock().unwrap_or_else(|e| e.into_inner());
-    let reset = s.begin_dispatch(d.reset);
+    let reset = s.begin(d.reset);
     let flags = match s.initialised {
         Some(flags) => flags,
         None => {
@@ -603,19 +627,16 @@ pub(crate) fn dispatch(
         if d.vectors_scale[0] == 0.0 { 1.0 } else { d.vectors_scale[0] },
         if d.vectors_scale[1] == 0.0 { 1.0 } else { d.vectors_scale[1] },
     ];
-    if s.velocity_scale != scale {
-        // SAFETY: an initialised context.
-        unsafe { (api.velocity_scale)(runtime.handle, scale[0], scale[1]) };
-        s.velocity_scale = scale;
-    }
+    // SAFETY: both setters use the initialised context under its state lock.
+    set_changed(&mut s.velocity_scale, scale, || unsafe {
+        (api.velocity_scale)(runtime.handle, scale[0], scale[1])
+    }).map_err(|code| once_failed("setting velocity scale", code))?;
     let multiplier =
         if d.pre_exposure.is_finite() && d.pre_exposure > 0.0 { 1.0 / d.pre_exposure } else { 1.0 };
-    if s.exposure_multiplier != multiplier {
-        // SAFETY: an initialised context.
-        unsafe { (api.exposure_multiplier)(runtime.handle, multiplier) };
-        s.exposure_multiplier = multiplier;
-    }
-    let jitter = if negate_jitter() { [-d.jitter[0], -d.jitter[1]] } else { d.jitter };
+    set_changed(&mut s.exposure_multiplier, multiplier, || unsafe {
+        (api.exposure_multiplier)(runtime.handle, multiplier)
+    }).map_err(|code| once_failed("setting exposure multiplier", code))?;
+    let jitter = crate::dlss::signed_jitter(d.jitter, negate_jitter());
     let exposure_texture = if flags & EXPOSURE_SCALE_TEXTURE != 0 {
         match exposure {
             Some(e) => e.as_raw(),
@@ -658,18 +679,13 @@ pub(crate) fn dispatch(
     // SAFETY: an initialised context, an open host list and live host
     // resources in the states the runtime asks.
     let result = unsafe { (api.execute)(runtime.handle, list.list.as_raw(), &params) };
-    s.finish_dispatch(result);
-    drop(s);
-    // The runtime set its own heaps, root signature and pipeline.
-    state.after_foreign(list);
-    // The list's run needs the context: destroyed only after it.
-    list.hold(Box::new(runtime.clone()));
-    if result < SUCCESS {
-        once_failed("executing", result);
-        return Err(());
-    }
+    let recorded = finish_attempt(s, result, Recorded { reset, jitter }, || {
+        // The runtime may have recorded commands even on failure.
+        state.after_foreign(list);
+        list.hold(Box::new(runtime.clone()));
+    }).map_err(|code| once_failed("executing", code))?;
     EVALUATED.fetch_add(1, Relaxed);
-    Ok(reset)
+    Ok(recorded)
 }
 
 /// The XeSS part of the upscaler's report line (diagnostics builds).
@@ -693,25 +709,55 @@ mod tests {
     use super::*;
 
     #[test]
-    fn failed_or_skipped_dispatch_breaks_only_this_contexts_history() {
-        let mut first = State::default();
-        let mut second = State::default();
-        for state in [&mut first, &mut second] {
-            assert!(state.begin_dispatch(false));
-            state.finish_dispatch(SUCCESS);
+    fn failures_cut_only_the_affected_history_until_success() {
+        let mut a = State::default();
+        let mut b = State::default();
+        assert!(a.begin(false));
+        a.evaluated = true;
+        assert!(!a.begin(false));
+        a.evaluated = true;
+        assert!(a.begin(true));
+        assert!(a.begin(false));
+        assert!(a.begin(false));
+        a.evaluated = true;
+        assert!(b.begin(false));
+        assert!(!a.begin(false));
+        assert!(a.begin(false));
+    }
+
+    #[test]
+    fn every_execute_restores_and_holds_and_only_success_publishes_guides() {
+        let state = Mutex::new(State::default());
+        let jitter = [-0.25, 0.125];
+        let mut holds = 0;
+        for (index, (result, requested, expected)) in [
+            (0, false, true), (1, false, false), (-1, true, true), (-2, false, true),
+            (0, false, true), (0, false, false), (0, false, true),
+        ].into_iter().enumerate() {
+            let mut guard = state.lock().unwrap();
+            let reset = guard.begin(requested);
+            assert_eq!(reset, expected);
+            let recorded = finish_attempt(guard, result, Recorded { reset, jitter }, || {
+                holds += 1;
+                // A later recorder can miss before this recorder returns.
+                if index == 5 { state.try_lock().unwrap().evaluated = false; }
+            });
+            assert_eq!(holds, index + 1);
+            assert_eq!(recorded.is_ok(), result >= SUCCESS);
+            if let Ok(guides) = recorded {
+                assert_eq!((guides.reset, guides.jitter), (expected, jitter));
+            }
         }
-        assert!(!first.begin_dispatch(false));
-        first.finish_dispatch(SUCCESS - 1);
-        assert!(first.begin_dispatch(false));
-        // Early return before execute, e.g. missing an exposure texture.
-        assert!(first.begin_dispatch(false));
-        first.finish_dispatch(SUCCESS + 1);
-        assert!(!first.begin_dispatch(false));
-        assert!(!second.begin_dispatch(false));
-        first.finish_dispatch(SUCCESS);
-        assert!(first.begin_dispatch(true));
-        first.finish_dispatch(SUCCESS);
-        assert!(!first.begin_dispatch(false));
+    }
+
+    #[test]
+    fn rejected_setters_are_retried() {
+        let mut cached = 1.0;
+        assert_eq!(set_changed(&mut cached, 2.0, || -1), Err(-1));
+        assert_eq!(cached, 1.0);
+        assert_eq!(set_changed(&mut cached, 2.0, || 1), Ok(()));
+        assert_eq!(cached, 2.0);
+        assert_eq!(set_changed(&mut cached, 2.0, || panic!()), Ok(()));
     }
 
     #[test]

@@ -11,29 +11,130 @@
 //! 失败时不影响启动：任何一步拿不到句柄就放弃分身，输出照旧走控制台。
 
 use std::fs::File;
-use std::io::Write as _;
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
 use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 
 /// 两个转发线程共用的日志文件。
 static LOG: OnceLock<Mutex<std::io::BufWriter<File>>> = OnceLock::new();
 
+const PREVIOUS_LIMIT: u64 = 4 * 1024 * 1024;
+const KEEP_HEAD: u64 = 64 * 1024;
+const GAP: &[u8] = b"\n[Biggoose: middle omitted]\n";
+
+fn managed_log(file: &mut File) -> io::Result<bool> {
+    let mut header = [0; 96];
+    let n = file.read(&mut header)?;
+    file.rewind()?;
+    let Some(end) = header[..n].iter().position(|&b| b == b'\n') else { return Ok(false) };
+    let line = std::str::from_utf8(&header[..end]).unwrap_or("").trim_end_matches('\r');
+    let Some((stamp, pid)) = line.strip_prefix("Biggoose session ").and_then(|v| v.split_once('-')) else {
+        return Ok(false);
+    };
+    Ok(stamp.parse::<u64>().is_ok() && pid.parse::<u32>().is_ok())
+}
+
+// Never open a same-named link for truncation. The active writer also denies
+// a second Windows launch write access while allowing the launcher's live tail.
+fn log_file(path: &Path, active: bool) -> io::Result<File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true).write(active).create(active);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ};
+        options.share_mode(FILE_SHARE_READ).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    if path.is_symlink() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    let file = options.open(path)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() {
+        return Err(io::ErrorKind::InvalidInput.into());
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle as _;
+        use windows_sys::Win32::Storage::FileSystem::{
+            BY_HANDLE_FILE_INFORMATION, FILE_ATTRIBUTE_REPARSE_POINT, GetFileInformationByHandle,
+        };
+        let mut info = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: file owns its handle for this call, info is writable.
+        if unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        if info.nNumberOfLinks != 1 || info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+        if meta.nlink() != 1 {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+    }
+    Ok(file)
+}
+
+// Keep only one prior session. A large session still has its launch settings
+// and recent slow frames. Commit only after the whole bounded copy succeeds.
+fn archive(file: &mut File, path: &Path, size: u64) -> io::Result<()> {
+    let previous = path.with_file_name("previous.log");
+    match log_file(&previous, false) {
+        Ok(mut other) => {
+            if !managed_log(&mut other)? {
+                return Ok(());
+            }
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(e),
+    }
+    let stage = path.with_file_name(format!(".previous-{}.tmp", std::process::id()));
+    let mut output = File::create_new(&stage)?;
+    let result = (|| {
+        let mut tail = size;
+        if size > PREVIOUS_LIMIT {
+            io::copy(&mut (&mut *file).take(KEEP_HEAD), &mut output)?;
+            output.write_all(GAP)?;
+            tail = PREVIOUS_LIMIT - KEEP_HEAD - GAP.len() as u64;
+            file.seek(SeekFrom::Start(size - tail))?;
+        }
+        io::copy(&mut (&mut *file).take(tail), &mut output)?;
+        if output.metadata()?.len() != size.min(PREVIOUS_LIMIT) {
+            return Err(io::ErrorKind::UnexpectedEof.into());
+        }
+        drop(output);
+        std::fs::rename(&stage, previous)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(stage);
+    }
+    result
+}
+
+fn open_session(path: &Path) -> io::Result<File> {
+    let mut file = log_file(path, true)?;
+    let size = file.metadata()?.len();
+    if size > 0 {
+        if !managed_log(&mut file)? {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        // Rotation is best effort, never a prerequisite for running the game.
+        let _ = archive(&mut file, path, size);
+        file.rewind()?;
+        file.set_len(0)?;
+    }
+    Ok(file)
+}
+
 /// 开始把 stdout/stderr 同时写进 `path`。失败就什么都不做。
 pub fn start(path: &Path) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    // 允许别人同时只读打开：玩家/我们可以在游戏还在跑的时候查看日志。
-    let mut options = std::fs::OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        const FILE_SHARE_READ: u32 = 0x0000_0001;
-        const FILE_SHARE_WRITE: u32 = 0x0000_0002;
-        options.share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE);
-    }
-    let Ok(file) = options.open(path) else { return };
+    let Ok(file) = open_session(path) else { return };
     // 256 KiB 缓冲：建管线时日志量极大，逐条落盘等于把日志变成 I/O 风暴。
     let _ = LOG.set(Mutex::new(std::io::BufWriter::with_capacity(256 * 1024, file)));
 
@@ -192,7 +293,64 @@ pub(crate) fn strip_ansi(bytes: &[u8]) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use super::strip_ansi;
+    use super::{GAP, PREVIOUS_LIMIT, open_session, strip_ansi};
+    use std::fs;
+    use std::io::Write as _;
+
+    fn with_logs(test: impl FnOnce(&std::path::Path, &std::path::Path)) {
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("biggoose-logs-{}-{nonce}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        test(&dir.join("last.log"), &dir.join("previous.log"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn previous_session_is_bounded_and_replaced_once() {
+        with_logs(|last, previous| {
+            let mut first = open_session(last).unwrap();
+            assert!(!previous.exists());
+            first.write_all(b"Biggoose session 100-1\nLARP_UPSCALER=dlss\n").unwrap();
+            first.set_len(PREVIOUS_LIMIT + 100).unwrap();
+            drop(first);
+            fs::OpenOptions::new().append(true).open(last).unwrap().write_all(b"\nslow stage\n").unwrap();
+            let mut second = open_session(last).unwrap();
+            assert_eq!(second.metadata().unwrap().len(), 0);
+            let saved = fs::read(previous).unwrap();
+            assert_eq!(saved.len() as u64, PREVIOUS_LIMIT);
+            assert!(saved.starts_with(b"Biggoose session 100-1\nLARP_UPSCALER=dlss\n"));
+            assert!(saved.ends_with(b"\nslow stage\n"));
+            assert!(saved.windows(GAP.len()).any(|w| w == GAP));
+            let next = b"Biggoose session 200-2\r\nshort\r\n";
+            second.write_all(next).unwrap();
+            #[cfg(windows)]
+            assert!(open_session(last).is_err());
+            drop(second);
+            drop(open_session(last).unwrap());
+            drop(open_session(last).unwrap()); // empty current file cannot replace the archive
+            assert_eq!(fs::read(previous).unwrap(), next);
+        });
+    }
+
+    #[test]
+    fn rotation_respects_unmanaged_files_and_temp_collisions() {
+        with_logs(|last, previous| {
+            fs::write(previous, b"another app").unwrap();
+            fs::write(last, b"Biggoose session 300-3\n").unwrap();
+            drop(open_session(last).unwrap());
+            assert_eq!(fs::read(previous).unwrap(), b"another app");
+            fs::write(last, b"unrelated").unwrap();
+            assert!(open_session(last).is_err());
+            assert_eq!(fs::read(last).unwrap(), b"unrelated");
+            let stage = last.with_file_name(format!(".previous-{}.tmp", std::process::id()));
+            fs::write(&stage, b"busy").unwrap();
+            fs::write(last, b"Biggoose session 400-4\n").unwrap();
+            fs::write(previous, b"Biggoose session 200-2\n").unwrap();
+            drop(open_session(last).unwrap());
+            assert_eq!(fs::read(&stage).unwrap(), b"busy");
+            assert_eq!(fs::read(previous).unwrap(), b"Biggoose session 200-2\n");
+        });
+    }
 
     #[test]
     fn colour_codes_are_removed_and_text_kept() {

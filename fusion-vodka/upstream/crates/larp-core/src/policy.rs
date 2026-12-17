@@ -10,10 +10,15 @@ use std::path::{Component, Path, PathBuf};
 /// Marker file at the root of the source tree.
 pub const ROOT_MARKER: &str = ".larp-root";
 
-/// The source tree this binary was compiled from.
-fn compiled_workspace_root() -> PathBuf {
+/// A portable executable must not embed its builder's directory. Every
+/// resolved destination still goes through the full marker walk below,
+/// including the source tree if run from the build machine.
+fn compiled_workspace_root() -> Option<PathBuf> {
+    if option_env!("BIGGOOSE_PORTABLE_BUILD").is_some() {
+        return None;
+    }
     // crates/larp-core -> workspace root
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")
+    std::fs::canonicalize(Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..")).ok()
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -33,13 +38,13 @@ pub enum PolicyError {
 /// Returns `Ok` only if `path` is outside every larp source tree.
 ///
 /// `path` does not have to exist yet. Two checks are made:
-/// 1. it is not below the source tree this binary was built from;
+/// 1. development builds also check the original source tree directly;
 /// 2. none of its ancestors contains the [`ROOT_MARKER`] file (catches
 ///    other clones/copies of the repository).
 pub fn ensure_outside_repo(path: &Path) -> Result<(), PolicyError> {
     let resolved = resolve(path)?;
 
-    if let Ok(root) = std::fs::canonicalize(compiled_workspace_root())
+    if let Some(root) = compiled_workspace_root()
         && root.join(ROOT_MARKER).is_file()
         && resolved.starts_with(&root)
     {

@@ -476,6 +476,7 @@ impl OptProfile {
 const PROFILES: &[(u64, OptProfile)] = include!("by_hash/profiles.rs");
 
 struct EnvProfiles {
+    file_digest: Option<[u8; 32]>,
     map: std::collections::HashMap<u64, OptProfile>,
     wildcard: Option<OptProfile>,
 }
@@ -513,7 +514,7 @@ fn parse_profile_spec(spec: &str) -> EnvProfiles {
             }
         }
     }
-    EnvProfiles { map, wildcard }
+    EnvProfiles { map, wildcard, file_digest: None }
 }
 
 fn env_profiles() -> &'static EnvProfiles {
@@ -521,18 +522,29 @@ fn env_profiles() -> &'static EnvProfiles {
     ENV.get_or_init(|| {
         let Some(val) = std::env::var("LARP_SHADER_PROFILES").ok() else {
             return EnvProfiles {
+                file_digest: None,
                 map: std::collections::HashMap::new(),
                 wildcard: None,
             };
         };
         let trimmed = val.trim();
-        let text = if let Some(path) = trimmed.strip_prefix('@') {
-            std::fs::read_to_string(path).unwrap_or_default()
-        } else {
-            trimmed.to_owned()
+        let Some(path) = trimmed.strip_prefix('@') else {
+            return parse_profile_spec(trimmed);
         };
-        parse_profile_spec(&text)
+        // Hash the very same read used to select the rules, including failure.
+        let read = std::fs::read_to_string(path);
+        let mut hash = blake3::Hasher::new();
+        hash.update(&[u8::from(read.is_ok())]);
+        let text = read.unwrap_or_default();
+        hash.update(text.as_bytes());
+        let mut profiles = parse_profile_spec(&text);
+        profiles.file_digest = Some(*hash.finalize().as_bytes());
+        profiles
     })
+}
+
+pub(super) fn profile_file_digest() -> Option<[u8; 32]> {
+    env_profiles().file_digest
 }
 
 /// The resolved optimization profile for program hash `h`.
@@ -692,6 +704,20 @@ fn lowering_of(h: u64) -> Lowering {
         bounded_scalar_reads: BOUNDED_SCALAR_READS.contains(&h),
         uint_buffer: classifier_flags(h, classifier_uint()),
     }
+}
+
+// larp-more-better v0.6.3 / #4426. Only the min/max pyramid reads these
+// corners at exact texel boundaries. Other point samples must not move.
+const SUN_MIN_MAX: u64 = 0x52a8_6f2c_41d1_882b;
+
+pub(super) fn round_sun_points(hash: u64) -> bool {
+    if hash != SUN_MIN_MAX || !super::host_nvidia() {
+        return false;
+    }
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| {
+        super::lighting_override(std::env::var("VODKA_SUN_POINT_ROUNDING").ok().as_deref()).unwrap_or(true)
+    })
 }
 
 /// Whether the classifiers use R32_UINT for packed tile flags. Adapted from
@@ -980,6 +1006,10 @@ pub fn rules_for(container: &[u8]) -> [u8; 32] {
     if prof != OptProfile::Auto {
         f.u64(12);
         f.u64(prof.tag());
+        any = true;
+    }
+    if round_sun_points(h) {
+        f.u64(13);
         any = true;
     }
     if any { *f.0.finalize().as_bytes() } else { NO_RULES }

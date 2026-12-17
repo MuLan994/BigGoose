@@ -214,22 +214,110 @@ pub(crate) fn settle(resource: &ID3D12Resource) {
 }
 
 fn wait_for(fence: &ID3D12Fence, value: u64) {
-    // SAFETY: a null event waits synchronously. On failure, poll until
-    // completion or device removal (GetCompletedValue returns u64::MAX).
+    use std::time::{Duration, Instant};
+    use windows::Win32::Foundation::{CloseHandle, WAIT_FAILED, WAIT_OBJECT_0};
+    use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+    let started = std::time::Instant::now();
+    // A timeout is an observation point, never permission to use a pending texture.
+    // The only cross-pool work here is setting an atomic bit (RDNA PR 213).
+    // SAFETY: the fence stays alive, each registration owns a fresh event.
+    // The wait consumes the signal before we close the event on the normal path.
     unsafe {
-        if fence
-            .SetEventOnCompletion(value, windows::Win32::Foundation::HANDLE::default())
-            .is_err()
-        {
-            while fence.GetCompletedValue() < value {
-                std::thread::yield_now();
+        if fence.GetCompletedValue() >= value { return; }
+        let event = CreateEventW(None, false, false, None).ok();
+        let mut poll = !event.is_some_and(|handle| fence.SetEventOnCompletion(value, handle).is_ok());
+        let mut warned = false;
+        let mut next = Duration::from_millis(50);
+        loop {
+            if let Some(handle) = event.filter(|_| !poll) {
+                match WaitForSingleObject(handle, 50) {
+                    WAIT_OBJECT_0 => break,
+                    WAIT_FAILED => poll = true,
+                    _ => {}
+                }
+            } else {
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            let done = fence.GetCompletedValue();
+            if done == u64::MAX || (poll && done >= value) { break; }
+            let elapsed = Instant::now().duration_since(started);
+            if elapsed >= next {
+                crate::cardmem::paging_stalled();
+                next = elapsed + Duration::from_secs(1);
+            }
+            if !warned && elapsed >= Duration::from_secs(1) {
+                warned = true;
+                tracing::warn!(elapsed_ms = elapsed.as_millis() as u64, remaining = value.saturating_sub(done),
+                    "Biggoose: still waiting for texture residency");
             }
         }
+        if let Some(handle) = event { let _ = CloseHandle(handle); }
     }
+    crate::host::slow::TEXTURE_WAIT.since(started);
 }
 
 /// For the line of `crate::made`: textures made resident asynchronously,
 /// enqueues refused, views that waited, queue waits.
 pub(crate) fn async_counts() -> [u64; 4] {
     ASYNC_COUNTS.each_ref().map(|c| c.load(Ordering::Relaxed))
+}
+
+#[test]
+#[ignore = "requires D3D12, run alone in a fresh process (isolated paging queue)"]
+fn private_display_skips_only_its_own_residency_gate() {
+    use std::time::{Duration, Instant};
+    use windows::Win32::Graphics::Dxgi::Common::DXGI_FORMAT_R8G8B8A8_UNORM;
+    let host = crate::host::host().expect("D3D12 host");
+    let device = &host.device;
+    let unrelated = crate::mvfg::test_texture(
+        [4, 4], DXGI_FORMAT_R8G8B8A8_UNORM, D3D12_RESOURCE_FLAG_NONE, D3D12_RESOURCE_STATE_COMMON,
+    );
+    // SAFETY: the direct list is closed and references no resources. Keep
+    // its allocator alive and wait for each signal before reusing the list.
+    unsafe {
+        let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        let alloc: ID3D12CommandAllocator = device.CreateCommandAllocator(kind).unwrap();
+        let list: ID3D12GraphicsCommandList = device.CreateCommandList(0, kind, &alloc, None).unwrap();
+        list.Close().unwrap();
+        let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+        let wait = |value| {
+            let start = Instant::now();
+            while fence.GetCompletedValue() < value {
+                assert!(start.elapsed().as_secs() < 5, "submission {value} did not signal");
+                std::thread::yield_now();
+            }
+            assert_eq!(fence.GetCompletedValue(), value);
+        };
+        host.run_own(&list, &fence, 1).unwrap();
+        wait(1);
+
+        // Emulate one unrelated upload arriving AFTER picture generation.
+        // Always release the wait even if a regression blocks the submitter.
+        let upload: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE).unwrap();
+        let (finish, release) = std::sync::mpsc::channel::<()>();
+        let signal = upload.clone();
+        let worker = std::thread::spawn(move || {
+            let _ = release.recv_timeout(Duration::from_secs(2));
+            signal.Signal(1).unwrap();
+        });
+        {
+            let mut p = paging();
+            assert!(p.pending.is_empty());
+            p.pending.push(Pending {
+                resource: unrelated.clone(), fence: upload.clone(), value: 1, waited: Vec::new(),
+            });
+            PENDING.store(1, Ordering::Release);
+        }
+        host.run_private_display(&list, &fence, 2).unwrap();
+        wait(2);
+        assert_eq!(upload.GetCompletedValue(), 0, "display waited on unrelated paging");
+        host.run_own(&list, &fence, 3).unwrap();
+        std::thread::sleep(Duration::from_millis(25));
+        assert_eq!(fence.GetCompletedValue(), 2, "ordinary list must still wait");
+        finish.send(()).unwrap();
+        worker.join().unwrap();
+        wait(3);
+        settle(&unrelated);
+        assert_eq!(PENDING.load(Ordering::Acquire), 0);
+    }
 }

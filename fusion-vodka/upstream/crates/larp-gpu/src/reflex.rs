@@ -66,6 +66,7 @@ use std::sync::{Mutex, OnceLock, PoisonError};
 use std::time::Instant;
 
 use windows::core::Interface;
+use crate::dlssfg::Generator;
 
 /// NVAPI's functions, by their numbers for `nvapi_QueryInterface`.
 const INITIALIZE: u32 = 0x0150_E828;
@@ -136,12 +137,13 @@ pub enum Mode {
 /// NVAPI's calls, or why there are none; looked for when the mode is first
 /// asked to be on.
 static API: OnceLock<Result<Api, String>> = OnceLock::new();
-/// The mode asked for, the one last given to the driver (`NONE` before the
-/// first), and whether the driver has the mode on.
+/// Requested mode, applied configuration (mode plus marker policy),
+/// and whether marker calls are active.
 static WANTED: AtomicU8 = AtomicU8::new(Mode::On as u8);
 static GIVEN: AtomicU8 = AtomicU8::new(NONE);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 const NONE: u8 = u8::MAX;
+const LAYER_PACER: u8 = 1 << 2;
 
 /// Asks for `mode`, from any thread at any time.
 pub fn set(mode: Mode) {
@@ -150,16 +152,24 @@ pub fn set(mode: Mode) {
 
 /// For the settings menu: how the mode stands now.
 pub fn status() -> String {
-    let wanted = WANTED.load(Relaxed);
-    if crate::xefg::on() && !reflex_with_xefg() {
-        return if wanted != Mode::Off as u8 {
+    let (wanted, paused) = effective_now();
+    if paused {
+        return if WANTED.load(Relaxed) != Mode::Off as u8 {
             "Paused while XeSS frame generation uses Intel XeLL.".to_owned()
         } else {
             String::new()
         };
     }
-    if GIVEN.load(Relaxed) != wanted {
+    let effective = wanted_now();
+    if GIVEN.load(Relaxed) != effective {
         return "Given to the driver at the title's next frame.".to_owned();
+    }
+    if effective == Mode::On as u8 && wanted == Mode::Off as u8 && ACTIVE.load(Relaxed) {
+        return if crate::overlay::locale::chinese() {
+            "DLSS 帧生成需要 Reflex，已自动开启。"
+        } else {
+            "Reflex is on while DLSS Frame Generation requires it."
+        }.to_owned();
     }
     match API.get() {
         Some(Err(why)) if wanted != Mode::Off as u8 => format!("Not there: {why}."),
@@ -185,30 +195,47 @@ enum Backend {
     Streamline,
 }
 
+/// The layer's pacer presents multiple pictures on different threads for
+/// one set of simulation/submission markers. Keep sending every marker but
+/// use sl_reflex.h's default for the optional marker-based optimizations
+/// in that case. Include the policy in GIVEN so an F10 generator switch
+/// takes effect even if the requested latency mode stays unchanged.
+fn configuration(wanted: u8, generator: Option<Generator>) -> u8 {
+    match generator {
+        Some(Generator::Fsr | Generator::Mvfg | Generator::Goosefg) => wanted | LAYER_PACER,
+        Some(Generator::Dlss) if wanted == Mode::Off as u8 => Mode::On as u8,
+        _ => wanted,
+    }
+}
+
 /// Effective Reflex mode:
 /// - While Intel XeSS FG is active (running its own XeLL pacer on a proxy swap
 ///   chain), pause raw NVAPI Reflex so the two sleepers do not fight over
 ///   mismatched DXGI present counts (#224).
 /// - While NVIDIA DLSS Frame Generation through Streamline is enabled, promote
 ///   `Off` to `On` because DLSS-G requires Reflex.
-fn wanted_now() -> u8 {
-    let wanted = WANTED.load(Relaxed);
-    if crate::xefg::on() && !reflex_with_xefg() {
-        if wanted != Mode::Off as u8 {
-            static SAID: AtomicBool = AtomicBool::new(false);
-            if !SAID.swap(true, Relaxed) {
-                tracing::info!(
-                    "Reflex: paused while XeSS frame generation uses Intel XeLL (set LARP_REFLEX_WITH_XEFG=1 to force both)"
-                );
-            }
-        }
-        return Mode::Off as u8;
-    }
-    if wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted() {
-        Mode::On as u8
+fn effective(wanted: u8, reserved: bool, force: bool, dlss: bool) -> (u8, bool) {
+    if reserved && !force {
+        (Mode::Off as u8, true)
+    } else if wanted == Mode::Off as u8 && dlss {
+        (Mode::On as u8, false)
     } else {
-        wanted
+        (wanted, false)
     }
+}
+
+fn effective_now() -> (u8, bool) {
+    let wanted = WANTED.load(Relaxed);
+    let (mode, paused) = effective(wanted, crate::xefg::reserves_latency(), reflex_with_xefg(),
+        wanted == Mode::Off as u8 && crate::streamline::active() && crate::dlssfg::dlss_wanted());
+    if paused { return (mode, true); }
+    let generator = crate::dlssfg::wanted_generator()
+        .filter(|g| *g != Generator::Dlss || crate::streamline::active());
+    (configuration(mode, generator), false)
+}
+
+fn wanted_now() -> u8 {
+    effective_now().0
 }
 
 /// The calls while the mode is on. A change of what is asked for is given
@@ -237,27 +264,30 @@ pub(crate) fn presenting_frame() -> u64 {
 
 /// Gives the mode asked for to the driver: one thread at a time.
 #[cold]
-fn give(wanted: u8) {
+fn give(config: u8) {
     static GIVING: Mutex<()> = Mutex::new(());
     let _one = GIVING.lock().unwrap_or_else(PoisonError::into_inner);
-    if GIVEN.load(Relaxed) == wanted {
+    if GIVEN.load(Relaxed) == config {
         return;
     }
+    let optimize_markers = config & LAYER_PACER == 0;
+    let wanted = config & !LAYER_PACER;
     let on = wanted != Mode::Off as u8;
     if crate::streamline::active() {
         // Through Streamline, whose markers DLSS-G needs whatever the mode:
         // they are given with the mode off too.
-        let given = crate::streamline::reflex_mode(u32::from(wanted));
+        let given = crate::streamline::reflex_mode(u32::from(wanted), optimize_markers);
         if given {
             tracing::info!(
                 mode = ?[Mode::Off, Mode::On, Mode::Boost][usize::from(wanted.min(2))],
+                optimize_markers,
                 "Reflex: through Streamline; the update thread sleeps before each game tick as it says"
             );
         } else {
             tracing::warn!("Reflex: Streamline refused the mode; no sleep and no markers");
         }
         ACTIVE.store(given, Relaxed);
-        GIVEN.store(wanted, Relaxed);
+        GIVEN.store(config, Relaxed);
         return;
     }
     // Off with NVAPI never loaded: nothing to tell the driver.
@@ -277,7 +307,7 @@ fn give(wanted: u8) {
                 low_latency: u8::from(on),
                 boost: u8::from(boost),
                 minimum_interval_us: 0,
-                use_markers: 1,
+                use_markers: u8::from(optimize_markers),
                 use_min_queue_time: 0,
                 reserved: [0; 30],
             };
@@ -291,6 +321,7 @@ fn give(wanted: u8) {
             } else if on {
                 tracing::info!(
                     boost,
+                    optimize_markers,
                     "Reflex: low latency mode on; the update thread sleeps before each game tick for as long as the driver says"
                 );
                 true
@@ -301,7 +332,23 @@ fn give(wanted: u8) {
         }
     };
     ACTIVE.store(active, Relaxed);
-    GIVEN.store(wanted, Relaxed);
+    GIVEN.store(config, Relaxed);
+}
+
+#[cfg(test)]
+#[test]
+fn layer_pacing_preserves_reflex_mode_and_invalidates_cached_policy() {
+    for mode in [Mode::Off, Mode::On, Mode::Boost] {
+        let requested = mode as u8;
+        assert_eq!(configuration(requested, None), requested);
+        for generator in [Generator::Fsr, Generator::Mvfg, Generator::Goosefg] {
+            let applied = configuration(requested, Some(generator));
+            assert_ne!(applied, NONE);
+            assert_ne!(applied, configuration(requested, None));
+            assert_eq!(applied & !LAYER_PACER, requested);
+        }
+        assert_eq!(configuration(requested, Some(Generator::Dlss)), requested.max(Mode::On as u8));
+    }
 }
 
 /// NVAPI's one export, which takes a function's number and returns the
@@ -344,7 +391,7 @@ pub(crate) fn interface() -> Result<Query, String> {
 
 fn load() -> Result<Api, String> {
     let host = crate::host::host().ok_or("no host device")?;
-    if !larp_shader::emit::host_nvidia() {
+    if crate::vendor::policy().vendor != crate::vendor::Vendor::Nvidia {
         return Err("Reflex requires an NVIDIA adapter".to_owned());
     }
     let query = interface()?;
@@ -559,4 +606,22 @@ pub(crate) fn line() {
         NOT_RUN.swap(0, Relaxed),
         REFUSED.swap(0, Relaxed),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fallback_applies_latest_request_and_keeps_streamline_promotion() {
+        for mode in [Mode::Off, Mode::On, Mode::Boost] {
+            let wanted = mode as u8;
+            assert_eq!(effective(wanted, true, false, false), (Mode::Off as u8, true));
+            assert_eq!(effective(wanted, true, true, false), (wanted, false));
+            for force in [false, true] {
+                assert_eq!(effective(wanted, false, force, false), (wanted, false));
+                assert_eq!(effective(wanted, false, force, true), (wanted.max(Mode::On as u8), false));
+            }
+        }
+    }
 }

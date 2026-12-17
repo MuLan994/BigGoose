@@ -135,13 +135,37 @@ fn warm_cap_for_headroom(headroom: Option<u64>) -> u64 {
     }
 }
 
-fn configured_warm_cap() -> u64 {
-    static LIMIT: OnceLock<u64> = OnceLock::new();
+fn warm_limit(explicit: Option<u64>, low: bool) -> u64 {
+    explicit.unwrap_or(if low { WARM_CAP_LOW } else { WARM_CAP_NORMAL })
+}
+
+fn configured_warm_cap() -> Option<u64> {
+    static LIMIT: OnceLock<Option<u64>> = OnceLock::new();
     *LIMIT.get_or_init(|| {
         std::env::var("LARP_ARENA_KEEP").ok()
             .and_then(|v| v.trim().parse::<u64>().ok())
-            .map_or(WARM_CAP_NORMAL, |mb| mb.saturating_mul(1 << 20))
+            .map(|mb| mb.saturating_mul(1 << 20))
     })
+}
+
+// The pagefile can leave plenty of commit even as physical RAM runs out.
+// On small hosts start shedding idle blocks before heaps::low_ram forces
+// the entire reserve out. Step the target by 16 MiB per sample and leave
+// a GiB of hysteresis so releasing pages alone cannot undo the reduction.
+fn sampled_warm_cap(previous: u64, explicit: bool, total: u64, available: u64, commit: u64) -> u64 {
+    const STEP: u64 = 16 << 20;
+    let ceiling = warm_cap_for_headroom(Some(commit));
+    if explicit || total == 0 || total > 16 << 30 {
+        return ceiling;
+    }
+    let target = if available < 4 << 30 {
+        previous.saturating_sub(STEP)
+    } else if available >= 5 << 30 {
+        WARM_CAP_NORMAL
+    } else {
+        previous
+    };
+    target.max(WARM_CAP_LOW).min(ceiling)
 }
 
 /// Sample before acquiring either pager lock. Contenders reuse the last
@@ -161,12 +185,15 @@ fn cached_warm_cap() -> u64 {
     if let Ok(mut checked) = WARM_CAP_CACHE.try_lock() {
         let now = std::time::Instant::now();
         if checked.is_none_or(|last| now.saturating_duration_since(last) >= HEADROOM_REFRESH) {
-            let cap = warm_cap_for_headroom(crate::host::available_commit_headroom());
+            let previous = LAST_WARM_CAP.load(Relaxed);
+            let cap = crate::cardmem::system_memory().map_or(previous, |m| {
+                sampled_warm_cap(previous, limit.is_some(), m.ullTotalPhys, m.ullAvailPhys, m.ullAvailPageFile)
+            });
             LAST_WARM_CAP.store(cap, Relaxed);
             *checked = Some(now);
         }
     }
-    LAST_WARM_CAP.load(Relaxed).min(limit)
+    LAST_WARM_CAP.load(Relaxed).min(warm_limit(limit, crate::pipeline::low_memory_mode()))
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -503,7 +530,7 @@ fn lower_categories() {
     let physical = crate::host::host().map_or(0, |h| h.adapter_memory());
     let process = crate::cardmem::figures().map_or(0, |f| f.budget);
     // Apply PR #746 only to a discrete NVIDIA adapter under Wine.
-    let nvidia_wine = physical != 0 && crate::host::on_wine() && larp_shader::emit::host_nvidia();
+    let nvidia_wine = physical != 0 && crate::vendor::policy().limit_pager_budget;
     let asked = auto_category_target(asked, process, physical, nvidia_wine);
     if asked == 0 {
         return;
@@ -1462,6 +1489,22 @@ impl RefusalKind {
 }
 
 const REFUSAL_SPIN_THRESHOLD: u32 = 16;
+const REFUSAL_YIELD_THRESHOLD: u32 = 64;
+
+#[derive(Debug, PartialEq, Eq)]
+enum RefusalBackoff {
+    Spin,
+    Yield,
+    Sleep(Duration),
+}
+
+fn refusal_backoff(streak: u32) -> RefusalBackoff {
+    match streak {
+        ..=REFUSAL_SPIN_THRESHOLD => RefusalBackoff::Spin,
+        ..=REFUSAL_YIELD_THRESHOLD => RefusalBackoff::Yield,
+        _ => RefusalBackoff::Sleep(Duration::from_millis(1)),
+    }
+}
 
 fn notify_freed(freed_budget: bool, freed_slots: FreedSlots) {
     if freed_budget {
@@ -1515,24 +1558,22 @@ impl Drop for WaiterGuard<'_> {
     }
 }
 
-/// Counts one refusal of `kind` against this thread's streak at `epoch`,
-/// true once the streak is past [`REFUSAL_SPIN_THRESHOLD`].
-fn note_refusal(kind: RefusalKind, epoch: u64) -> bool {
+/// Count consecutive refusals of this kind since the last success or free.
+fn note_refusal(kind: RefusalKind, epoch: u64) -> u32 {
     let idx = kind.spin_index();
-    let past_threshold = REFUSAL_SPIN.with(|cell| {
+    let streak = REFUSAL_SPIN.with(|cell| {
         let mut spins = cell.borrow_mut();
         let spin = &mut spins[idx];
         if spin.streak == 0 || spin.epoch != epoch {
             spin.epoch = epoch;
             spin.streak = 1;
-            false
         } else {
             spin.streak = spin.streak.saturating_add(1);
-            spin.streak > REFUSAL_SPIN_THRESHOLD
         }
+        spin.streak
     });
     REFUSAL_SPIN_ACTIVE.set(true);
-    past_threshold
+    streak
 }
 
 // Keep the timed-wait boundary available for the signal and wakeup tests.
@@ -1542,7 +1583,7 @@ fn backoff_refusal_with_hook(kind: RefusalKind, backoff: Duration, on_enter_wait
         return;
     }
     let epoch = kind.epoch();
-    if note_refusal(kind, epoch) {
+    if note_refusal(kind, epoch) > REFUSAL_SPIN_THRESHOLD {
         kind.wait_timeout_with_hook(epoch, backoff, on_enter_wait);
     }
 }
@@ -1552,11 +1593,13 @@ fn backoff_refusal_with(kind: RefusalKind, backoff: Duration) {
     backoff_refusal_with_hook(kind, backoff, || {});
 }
 
-/// RussianSanta12's larpcity/larp#6659: yield after a burst without
-/// parking the title thread for an entire timer tick. Both locks are gone.
+/// Keep the short burst and yield from RussianSanta12's larpcity/larp#6659.
+/// Sleep only on sustained pressure, after releasing both locks.
 fn backoff_refusal(kind: RefusalKind) {
-    if note_refusal(kind, kind.epoch()) {
-        std::thread::yield_now();
+    match refusal_backoff(note_refusal(kind, kind.epoch())) {
+        RefusalBackoff::Spin => {}
+        RefusalBackoff::Yield => std::thread::yield_now(),
+        RefusalBackoff::Sleep(delay) => std::thread::sleep(delay),
     }
 }
 
@@ -1975,6 +2018,8 @@ fn elastic_arm(arena: u64) {
 /// bounds, the pool's use `used`, refusals for the budget this frame,
 /// `calm` frames without any, and the card's use against its target, of it
 /// `room` free in the texture heaps for the pool's next textures.
+/// If growth cannot use that room, being over target takes precedence
+/// over continued refusals.
 #[allow(clippy::too_many_arguments)]
 fn elastic_next(
     budget: u64,
@@ -1987,10 +2032,12 @@ fn elastic_next(
     room: u64,
     target: u64,
 ) -> u64 {
-    if refused > 0 && card.saturating_sub(room).saturating_add(ELASTIC_STEP) <= target && budget < most {
+    // Hold at the ceiling while a step still fits. Falling through there
+    // would shrink and then regrow on identical samples above target.
+    if refused > 0 && card.saturating_sub(room).saturating_add(ELASTIC_STEP) <= target && budget <= most {
         return budget.saturating_add(ELASTIC_STEP).min(most);
     }
-    if budget > base && refused == 0 && (calm >= ELASTIC_CALM || card > target) {
+    if budget > base && ((refused == 0 && calm >= ELASTIC_CALM) || card > target) {
         // Never under the pool's use, rounded up to a step.
         let floor = base.max(used.div_ceil(ELASTIC_STEP) * ELASTIC_STEP);
         return budget.saturating_sub(ELASTIC_STEP).max(floor).min(budget);
@@ -2170,6 +2217,28 @@ mod tests {
             assert_eq!(apply_elastic_step(t, step), Some(base));
             assert_eq!(t.budget(), base);
         });
+    }
+
+    #[test]
+    fn elastic_shrinks_past_target_despite_refusals_and_stops_at_the_floor() {
+        let step = ELASTIC_STEP;
+        let base = 2 * step;
+        let target = 10 * step;
+        let next = |budget, used, card, room| elastic_next(budget, base, 6 * step, used, 1, 0, card, room, target);
+        let used = base + 1;
+        let raised = 5 * step;
+        let over = target + 1;
+        assert_eq!(next(raised, used, over, 0), 4 * step);
+        assert_eq!(next(4 * step, used, over, 0), 3 * step);
+        assert_eq!(next(3 * step, used, over, 0), 3 * step);
+        assert_eq!(next(base, 0, over, 0), base);
+        assert_eq!(next(raised, used, target, 0), raised);
+        // Growth still takes precedence when a full step fits in reusable space.
+        assert_eq!(next(raised, used, over, step), raised - step);
+        let ceiling = next(raised, used, over, step + 1);
+        assert_eq!(ceiling, raised + step);
+        assert_eq!(next(ceiling, used, over, step + 1), ceiling);
+        assert_eq!(next(ceiling, used, over, 0), raised);
     }
 
     #[test]
@@ -2589,6 +2658,15 @@ mod tests {
     }
 
     #[test]
+    fn lean_pager_caps_only_optional_warm_blocks() {
+        assert_eq!(warm_limit(None, true), 128 << 20);
+        assert_eq!(warm_limit(None, false), WARM_CAP_NORMAL);
+        assert_eq!(warm_limit(Some(0), true), 0);
+        assert_eq!(warm_limit(Some(256 << 20), true), 256 << 20);
+        assert_eq!(warm_cap_for_headroom(Some(0)).min(warm_limit(None, true)), 0);
+    }
+
+    #[test]
     fn warm_cap_scales_with_system_commit_headroom() {
         assert_eq!(warm_cap_for_headroom(None), WARM_CAP_NORMAL);
         assert_eq!(warm_cap_for_headroom(Some(16 << 30)), WARM_CAP_NORMAL);
@@ -2597,6 +2675,32 @@ mod tests {
         assert_eq!(warm_cap_for_headroom(Some(HEADROOM_CRITICAL)), WARM_CAP_LOW);
         assert_eq!(warm_cap_for_headroom(Some(HEADROOM_CRITICAL - 1)), WARM_CAP_CRITICAL);
         assert_eq!(warm_cap_for_headroom(Some(0)), WARM_CAP_CRITICAL);
+    }
+
+    #[test]
+    fn small_hosts_shed_idle_pages_gradually_before_physical_ram_is_critical() {
+        let mut cap = WARM_CAP_NORMAL;
+        // Less than 4 GiB available while commit still allows a full reserve.
+        for i in 1..=24 {
+            cap = sampled_warm_cap(cap, false, 16 << 30, (4 << 30) - 1, HEADROOM_LOW);
+            assert_eq!(cap, WARM_CAP_NORMAL - i * (16 << 20));
+        }
+        assert_eq!(cap, WARM_CAP_LOW);
+        for available in [3 << 30, 4 << 30, (5 << 30) - 1] {
+            assert_eq!(sampled_warm_cap(cap, false, 15 << 30, available, HEADROOM_LOW), cap);
+        }
+        assert_eq!(sampled_warm_cap(cap, false, 16 << 30, 5 << 30, HEADROOM_LOW), WARM_CAP_NORMAL);
+    }
+
+    #[test]
+    fn physical_pressure_preserves_explicit_limits_large_hosts_and_commit_guards() {
+        for (total, explicit) in [(16 << 30, true), (0, false), ((16 << 30) + 1, false), (32 << 30, false)] {
+            assert_eq!(sampled_warm_cap(WARM_CAP_NORMAL, explicit, total, 3 << 30, HEADROOM_LOW), WARM_CAP_NORMAL);
+        }
+        for explicit in [false, true] {
+            assert_eq!(sampled_warm_cap(WARM_CAP_NORMAL, explicit, 16 << 30, 3 << 30, HEADROOM_CRITICAL), WARM_CAP_LOW);
+            assert_eq!(sampled_warm_cap(WARM_CAP_NORMAL, explicit, 16 << 30, 5 << 30, HEADROOM_CRITICAL - 1), 0);
+        }
     }
 
     #[test]
@@ -3289,11 +3393,22 @@ mod tests {
         reset_refusal_spin();
         let kind = RefusalKind::CpuSlots(2);
         for _ in 0..REFUSAL_SPIN_THRESHOLD {
-            assert!(!note_refusal(kind, 4));
+            assert_eq!(refusal_backoff(note_refusal(kind, 4)), RefusalBackoff::Spin);
         }
-        assert!(note_refusal(kind, 4));
-        assert!(!note_refusal(kind, 5));
+        assert_eq!(refusal_backoff(note_refusal(kind, 4)), RefusalBackoff::Yield);
+        assert_eq!(note_refusal(kind, 5), 1);
         reset_refusal_spin();
+    }
+
+    #[test]
+    fn sustained_refusal_sleep_is_bounded() {
+        assert_eq!(refusal_backoff(16), RefusalBackoff::Spin);
+        for count in [17, 64] {
+            assert_eq!(refusal_backoff(count), RefusalBackoff::Yield);
+        }
+        for count in [65, 100_000, u32::MAX] {
+            assert_eq!(refusal_backoff(count), RefusalBackoff::Sleep(Duration::from_millis(1)));
+        }
     }
 
     #[test]
