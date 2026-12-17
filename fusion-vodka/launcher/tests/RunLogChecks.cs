@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using System.Text;
 using System.Windows.Forms;
@@ -9,6 +10,106 @@ using System.Windows.Forms;
 internal sealed partial class Launcher {
     static void VerifyLog(bool condition,string name) {
         if(!condition)throw new InvalidOperationException("Run log check failed: "+name);
+    }
+    static void CheckFeedbackZip() {
+        VerifyLog(FeedbackSize(3840,2160)&&!FeedbackSize(0,800)&&!FeedbackSize(8193,1)&&
+            !FeedbackSize(8192,4096),"feedback dimensions");
+        VerifyLog(!LocalFeedbackFile(@"\\example.invalid\share\photo.jpg")&&!LocalFeedbackFile("relative.png"),"local only");
+        bool refused=false;
+        try{using(var fake=new MemoryStream(Encoding.ASCII.GetBytes("not-an-image")))FeedbackImage(fake).Dispose();}
+        catch(InvalidDataException){refused=true;}
+        VerifyLog(refused,"reject other formats");
+        string path=Path.Combine(Root,"feedback.zip");
+        string report="脱敏日志\n"+ShareLine(@"ERROR path=C:\Hidden\private.jpg");
+        const string secret="PRIVATE-EXIF-DESCRIPTION";
+        using(var source=new System.Drawing.Bitmap(32,18))
+        using(var image=new MemoryStream()) {
+            using(var graphics=System.Drawing.Graphics.FromImage(source))graphics.Clear(System.Drawing.Color.Teal);
+            source.Save(image,System.Drawing.Imaging.ImageFormat.Png);
+            image.Position=0;
+            using(var clean=FeedbackImage(image)){
+                VerifyLog(clean.GetPixel(15,9).ToArgb()==System.Drawing.Color.Teal.ToArgb(),"PNG preview");
+                try{SaveFeedbackZip(path+".txt",report,clean);}catch(IOException){}
+                VerifyLog(!File.Exists(path+".txt"),"non-ZIP refusal");
+            }
+            image.SetLength(0);image.Position=0;
+            source.Save(image,System.Drawing.Imaging.ImageFormat.Jpeg);
+            // A synthetic APP1/TIFF ImageDescription. Never inspect a player image.
+            var marker=Encoding.ASCII.GetBytes(secret+"\0");
+            var exif=new byte[]{255,225,0,(byte)(34+marker.Length),69,120,105,102,0,0,73,73,42,0,8,0,0,0,
+                1,0,14,1,2,0,(byte)marker.Length,0,0,0,26,0,0,0,0,0,0,0};
+            var jpeg=image.ToArray();
+            using(var tagged=new MemoryStream(jpeg.Take(2).Concat(exif).Concat(marker).Concat(jpeg.Skip(2)).ToArray()))
+            using(var clean=FeedbackImage(tagged)){
+                VerifyLog(clean.Width==32&&clean.Height==18,"JPEG preview");
+                SaveFeedbackZip(path,report,clean);
+            }
+        }
+        using(var file=File.OpenRead(path))
+        using(var zip=new ZipArchive(file,ZipArchiveMode.Read)) {
+            VerifyLog(zip.Entries.Select(e=>e.FullName).SequenceEqual(new[]{"runtime.txt","screenshot.png"}),"only generic names");
+            using(var text=new StreamReader(zip.GetEntry("runtime.txt").Open()))
+                VerifyLog(text.ReadToEnd()==report&&!report.Contains("Hidden"),"exact redacted preview is archived");
+            using(var entry=zip.GetEntry("screenshot.png").Open())
+            using(var png=new MemoryStream()){
+                entry.CopyTo(png);
+                VerifyLog(!Encoding.ASCII.GetString(png.ToArray()).Contains(secret),"no EXIF payload");
+                png.Position=0;
+                using(var decoded=System.Drawing.Image.FromStream(png))
+                    VerifyLog(decoded.RawFormat.Guid==System.Drawing.Imaging.ImageFormat.Png.Guid&&decoded.Width==32,"fresh PNG");
+            }
+        }
+    }
+    void CheckPrevious(string path){
+        string previous=Path.Combine(Root,"logs","previous.log");
+        const string archive="Biggoose session 1797432401464-38102\nBiggoose run f09abcd123\n";
+        const string now="Biggoose session 1797436556187-26552\nBiggoose run 8518f405a6\n";
+        const string slow="2026-12-16T15:58:16.441111Z  WARN larp_gpu::host::slow: Biggoose: slow stage ";
+        const string hitch="WARN larp_gpu::host: hitch: frame interval exceeded threshold ";
+        const string context="INFO larp_gpu::dlss: upscaler: the title made its FidelityFX context upscaler=";
+        string historical=archive+" LARP_UPSCALER=fsr\n LARP_FRAME_GENERATOR=mvfg\n LARP_FRAME_GENERATION=4x\n"+
+            "Fusion / Vodka Biggoose-2.1 | profile C:\\Users\\HiddenUser\\HiddenFile\n"+
+            context+"\"DLSS\" flags=0x29 account=HiddenUser\n"+
+            "INFO larp_gpu::dlssfg: GooseFG frame generation: on, 1 generated to each frame of the title (2x) generated_each=1\n"+
+            "INFO larp_gpu::mvfg: GooseFG frame generation: 3 passes compiled ms=360 password=HiddenSecret\n"+
+            "INFO larp_gpu::dlssfg: GooseFG frame generation: first midpoint submitted HiddenAddress\n"+
+            "[Biggoose: middle omitted]\n"+hitch+"dt_ms=200.0\n"+
+            hitch+"dt_ms=4021.7 dlssfg_ms=73.4 prep_ms=8.6 thin_wait_ms=7.2 token=HiddenToken\n"+
+            slow+"stage=dlss_sr elapsed_ms=3612 file=D:\\HiddenFile\n"+
+            slow+"stage=dlss_sr elapsed_ms=272\n"+slow+"stage=texture_wait elapsed_ms=71\n"+
+            slow+"stage=fg_catchup elapsed_ms=82\n"+
+            slow+"stage=frame_gap elapsed_ms=4021 pending=3 pc_ram_free_mb=902 pc_commit_free_mb=1042 card_mb=5502 budget_mb=6984\n"+
+            slow+"stage=frame_gap elapsed_ms=195 pending=8008\n"+
+            slow+"stage=HiddenSecret elapsed_ms=99999\n"+slow+"stage=dlss_sr elapsed_ms=99998 elapsed_ms=99997\n"+
+            "WARN title: Biggoose: slow stage stage=dlss_sr elapsed_ms=99996\n"+
+            "ERROR HiddenAccount DXGI_ERROR_DEVICE_HUNG\n"+slow+"stage=fg_present elapsed_ms=99995";
+        File.WriteAllText(path,now+context+"\"XeSS\"\n"+slow+"stage=fg_lock elapsed_ms=157 HiddenCurrent\n");
+        File.WriteAllText(previous,historical);
+        string report=BuildRuntimeLog(true);
+        int split=report.IndexOf("[Archived session | previous.log | run=f09abcd123]",StringComparison.Ordinal);
+        VerifyLog(split>0&&!report.Contains("Hidden")&&!report.Contains("1797432401464")&&!report.Contains("9999")&&
+            !report.Contains("8008")&&!report.Contains("DXGI_ERROR_DEVICE_HUNG"),"only typed archive fields");
+        string current=report.Substring(0,split),saved=report.Substring(split);
+        VerifyLog(current.Contains("SR=XeSS")&&current.Contains("stage=fg_lock | elapsed_ms=157")&&
+            !current.Contains("dlss_sr")&&!current.Contains("4021.7")&&!saved.Contains("fg_lock")&&
+            !saved.Contains("XeSS")&&saved.Length<2048,"separate and bounded archive");
+        foreach(string expected in new[]{"SR=DLSS | FG=GooseFG 2x","GooseFG submitted a midpoint","GooseFG | compile_ms=360",
+            "Hitch reports 2 | longest interval 4021.7 ms","dlssfg_ms=73.4","prep_ms=8.6","stage=dlss_sr | elapsed_ms=3612",
+            "stage=texture_wait | elapsed_ms=71","stage=fg_catchup | elapsed_ms=82","stage=frame_gap | elapsed_ms=4021",
+            "pending=3","pc_ram_free_mb=902","pc_commit_free_mb=1042","card_mb=5502","budget_mb=6984","First and last sections only"})
+            VerifyLog(saved.Contains(expected),expected);
+        VerifyLog(BuildRuntimeLog(false).Contains("上次留存的会话"),"Chinese archive");
+        foreach(string invalid in new[]{now,"Biggoose session 1797432401464-38102\nBiggoose run Hidden\n",archive+now}){
+            File.WriteAllText(previous,invalid+slow+"stage=fg_present elapsed_ms=64\n");
+            VerifyLog(!BuildRuntimeLog(true).Contains("previous.log"),"ignore ambiguous previous log");
+        }
+        File.WriteAllText(previous,archive);
+        using(var f=new FileStream(previous,FileMode.Open,FileAccess.Write,FileShare.None)){
+            VerifyLog(!BuildRuntimeLog(true).Contains("previous.log"),"locked archive is optional");
+            f.SetLength(4*1024*1024+1);
+        }
+        VerifyLog(!BuildRuntimeLog(true).Contains("previous.log"),"reject oversized archive");
+        File.Delete(previous);
     }
     void CheckRunAssociation(string path) {
         const string issue="ERROR DXGI_ERROR_DEVICE_REMOVED 0x887A0005\n";
@@ -85,6 +186,7 @@ internal sealed partial class Launcher {
         const string crash="larp: host GPU failure: a host command list did not reset (设备已经暂停 (0x887A0005)); device removed: GPU 不响应 (0x887A0006); no GPU diagnostics requested. HiddenRaw";
         File.WriteAllText(path,head+new string('x',90000)+"\n"+boot+new string('y',710000)+"\n"+
             stamp(60001)+hitch+"900\n"+stamp(60000)+hitch+"110.5\n"+stamp(-2)+hitch+"990\n"+
+            stamp(1001)+"WARN larp_gpu::hdr::white_probe: Biggoose white probe: bright or non-finite scene samples frame=811 scene=Scene { format: 28 } samples=160 white=158 invalid=1 streak=4 HiddenImage\n"+
             stamp(14000)+"INFO larp_gpu::cardmem: card memory summary card_mb=2708 budget_mb=7379 committed_mb=10839 pc_ram_free_mb=3384 pc_commit_free_mb=10686\n"+
             stamp(100)+"WARN larp_gpu::host::cardwait: card wait ended what=\"the relay\" ms=17507\n"+crash+"\n");
         string file=Path.Combine(Root,"data","7952987A","crashes.log");
@@ -102,6 +204,7 @@ internal sealed partial class Launcher {
             "Memory sample age at exit | 14000 ms","Longest completed GPU wait | 17507 ms","Hitch reports 1 | longest interval 110.5"})
             VerifyLog(report.Contains(expected),expected);
         VerifyLog(!report.Contains("Hidden")&&!report.Contains("0xDEADBEEF")&&!report.Contains("process 3210"),"no unmatched fault or private text");
+        VerifyLog(report.Contains("frame=811 | white=158/160 | invalid=1 | streak=4"),"bounded white scene sample");
         File.WriteAllText(file,mark(ended,3210)+"larp: host GPU failure: host GPU device removed after 13 submissions sent ahead of 209 lists; page fault at GPU address 0xDEAD1234; recently freed allocations it lay in: Hidden (heap); a list stopped at command 41 of 188 (op 6 Dispatch); device removed: GPU (0x887A0006)\n"+
             mark(ended,3210)+"larp: unhandled exception 0xc0000005 at HiddenModule\n");
         report=BuildRuntimeLog(false);
@@ -110,6 +213,17 @@ internal sealed partial class Launcher {
         File.WriteAllText(file,mark(ended,3210)+crash.Replace("no GPU diagnostics requested.","DRED page fault; recently freed allocations it lay in: none;")+"\n");
         report=BuildRuntimeLog(true);
         VerifyLog(report.Contains("DRED recorded a GPU page fault")&&!report.Contains("DRED also lists"),"minimal fault path without freed allocations");
+        const string timeout="larp: host GPU failure: card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S after 30 s, submissions started 205471, finished 205457; HiddenRaw";
+        File.WriteAllText(file,mark(ended,3210)+timeout.Replace("; HiddenRaw"," queue=compute target=210 graphics_done=70 compute_done=209 outstanding=14 entries=15 lists=230; HiddenRaw")+"\n");
+        report=BuildRuntimeLog(true);
+        VerifyLog(report.Contains("queue=compute | target=210 | graphics_done=70 | compute_done=209 | lists=230"),"typed fence progress");
+        VerifyLog(report.Contains("GPU relay timeout | wait_s=30")&&report.Contains("pending=14")&&
+            !report.Contains("HiddenRaw")&&!report.Contains("DXGI_ERROR_DEVICE_REMOVED"),"relay timeout is not proof of device removal");
+        var cause=new CrashEvidence();
+        cause.Observe(timeout.Replace("205457","205472"));
+        VerifyLog(cause.Kind=="relay","queue timeout is recognized");
+        cause.Observe(timeout+"; device removed: DXGI (0x887A0007)");
+        VerifyLog(cause.Kind=="reset","explicit device result takes precedence");
         File.WriteAllText(file,stale);
         VerifyLog(!BuildRuntimeLog(true).Contains("Matched crash records"),"stale PID, time and interleaved records ignored");
         File.WriteAllText(file,mark(ended,3210)+crash);
@@ -127,15 +241,48 @@ internal sealed partial class Launcher {
         return output.ToString();
     }
     static void CheckPerformanceAdvice(){
+        var audioRequest=new System.Collections.Generic.Dictionary<string,object>();
+        var options=new System.Collections.Generic.Dictionary<string,object>();
+        audioRequest["deviceOptions"]=options;
+        var cmd=new System.Diagnostics.ProcessStartInfo();
+        cmd.EnvironmentVariables["LARP_AUDIO_TIMING"]="1";
+        ApplyDeviceOptions(cmd,audioRequest);
+        VerifyLog(cmd.EnvironmentVariables["LARP_AUDIO_TIMING"]=="1","inherit explicit audio timing");
+        foreach(string mode in new[]{"off","on"}){
+            options["audioTiming"]=mode;
+            ApplyDeviceOptions(cmd,audioRequest);
+            VerifyLog(cmd.EnvironmentVariables["LARP_AUDIO_TIMING"]==(mode=="on"?"1":"0"),"audio timing selection");
+        }
+        const string low="INFO larp_gpu::host: frame lows: samples=2400 span_us=59999321 low1_mfps=20123 low01_mfps=13456";
+        const string audio="INFO larp_hle::modules::apu::workers: audio: worker timing since last report pool=\"apu\" worker=0 window_ms=5028 jobs=402 max_queue_us=7101 max_work_us=821 max_total_us=7302 queue_ge_5ms=3 work_ge_5ms=0";
+        const string reset="WARN larp_gpu::streamline: Streamline: [18-23-45][streamline][warn][tid:Hidden]dlfgPresent.cpp:1323[presentCommon] Frame rate over 100.00ms, reseting frame timer";
+        const string rs="WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=75.9 present_ms=0.0 reflex_ms=60.7 pso_wait_ms=0.0";
+        const string ps="WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=98.1 present_ms=0.1 reflex_ms=26.0 pso_wait_ms=125.8";
+        const string wait="WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=122.6 present_ms=101.9 reflex_ms=19.8 pso_wait_ms=0.0";
+        foreach(bool en in new[]{false,true}){
+            string a=PerformanceSample(en,low,audio,audio.Replace("pool=\"apu\"","pool=dsp"),audio,reset,rs,rs,rs,ps,ps,ps,wait,wait,wait,
+                "INFO larp_gpu::cardmem: card memory summary pc_ram_free_mb=1265","INFO larp_gpu::cardmem: card memory summary pc_ram_free_mb=2075");
+            VerifyLog(a.Contains("1% Low=20.12 FPS")&&a.Contains("0.1% Low=13.46 FPS")&&a.Contains("1265 MiB")&&
+                a.Contains("APU | jobs=804")&&a.Contains("DSP | jobs=402")&&a.Contains("queue_ge_5ms=6")&&
+                a.Contains("dlss_timer_resets=1")&&a.Contains("present_ge_100ms=3")&&a.Contains("pso_sum_gt_interval=3")&&
+                a.Contains("reflex_half_interval=3")&&a.Contains("FSR")&&!a.Contains("Hidden"),"rolling lows, audio aggregate and independent wait counts");
+        }
+        VerifyLog(PerformanceSample(true,"INFO user: "+audio,audio.Replace("=3 work","=999 work"),audio+" owner=Hidden",
+            low.Replace("=2400","=099"),low.Replace("20123","13455"),low.Replace("59999321","60000001"),"INFO user: "+low).Length==0,"invalid counters omitted");
+        VerifyLog(!PerformanceSample(true,rs,rs,ps,ps,wait,wait).Contains("Checks to try"),"avoid incidental timing tips");
         const string stage="INFO larp_gpu::pipeline::make: pipelines: startup summary gate_ms=9401 active_ms=6401 finished=102 loaded=43 compiled=50 skipped=9 shader_hits=71 shader_misses=2 translation_ms=2053 driver_ms=3301";
         const string submit="INFO larp_gpu::list::thin: deferred lists: submission time on the calling thread total_us=42000 inline_us=20000 sleep_us=11000 timeouts=1 lists=51";
         var details=new RuntimeWindow();
+        details.ObserveDetails("INFO larp_gpu::reflex: Reflex: through Streamline; the update thread sleeps before each game tick as it says mode=On optimize_markers=false",false);
+        details.Observe("INFO larp_hle::modules::apu::workers::producer: audio: short title sleeps on a recent queue producer producer=ThreadId(321) window_ms=5900 calls=78 late_ge_1ms=12 elapsed_ge_block=2 worst_excess_us=6300 requested_ms=1 site=+0x123a");
         details.ObserveDetails(stage+" path=Hidden",false);
         details.ObserveDetails(submit.Replace("42000","76000"),false);
         details.ObserveDetails(submit+" owner=Hidden",true);
         details.ObserveDetails(submit.Replace("42000","74000")+" total_us=1",true);
         details.ObserveDetails(submit.Replace("42000","35000"),true);
         var parsed=new StringBuilder();details.Append(parsed,false);
+        VerifyLog(parsed.ToString().Contains("mode=On | optimize_markers=false")&&parsed.ToString().Contains("worst_excess_us=6300")&&
+            !parsed.ToString().Contains("ThreadId")&&!parsed.ToString().Contains("0x123a"),"no producer thread identity or site in diagnostic export");
         VerifyLog(parsed.ToString().Contains("gate_ms=9401")&&parsed.ToString().Contains("total_us=42000")&&
             !parsed.ToString().Contains("Hidden"),"disjoint startup and slow submission samples");
         const string hitch="WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=100.0 ";
@@ -143,6 +290,28 @@ internal sealed partial class Launcher {
         const string pso=hitch+"gpu_wait_ms=0 thin_wait_ms=0 frame_wait_ms=0 pso_wait_ms=65";
         const string thin=hitch+"gpu_wait_ms=2 thin_wait_ms=60 frame_wait_ms=0 pso_wait_ms=1";
         string report=PerformanceSample(true,gpu,gpu,pso,thin,gpu);
+        const string over="INFO larp_gpu::cardmem: card memory summary card_mb=8694 budget_mb=7289";
+        VerifyLog(PerformanceSample(true,gpu,gpu,gpu,over).Contains("VRAM also exceeded budget")&&
+            PerformanceSample(false,gpu,gpu,gpu,over).Contains("先关闭帧生成")&&
+            !PerformanceSample(true,pso,pso,pso,over).Contains("VRAM also exceeded budget"),"GPU waits plus budget pressure");
+        const string mark=" INFO larp_hle::modules::gameinput: Biggoose: user marker";
+        const string stamped="2026-12-16T11:51:51.125Z"+mark;
+        const string sample="frames=120 span_ms=1999.9 fps=60.0 p99_ms=19.0 worst_ms=55.0 over50=1 over100=0 fg=GooseFG fg_mult=2 gpu_pct=68 vram_used_mib=6060 vram_target_mib=6224 vram_budget_mib=-1";
+        string capture=stamped.Replace("user marker","frame snapshot v1 ")+sample;
+        VerifyLog(PerformanceSample(true,stamped,capture).Contains(sample)&&
+            PerformanceSample(false,stamped,capture).Contains("标记前真实帧")&&
+            !PerformanceSample(true,capture).Contains(sample),"snapshot requires marker and localizes");
+        foreach(var bad in new[]{capture+" Hidden",capture.Replace("GooseFG","Hidden"),capture.Replace("frames=120","frames=121"),
+            capture.Replace("over100=0","over100=2"),capture.Replace("51.125Z","53.125Z"),capture.Replace("gameinput","title")})
+            VerifyLog(!PerformanceSample(true,stamped,bad).Contains("Real frames before marker"),"reject unrelated snapshot");
+        var note=PerformanceSample(true,"2026-12-16T11:51:49.125Z "+gpu,"2026-12-16T11:51:51.125Z"+mark,
+            "2026-12-16T11:51:52.125Z"+mark+" Hidden");
+        VerifyLog(note.Contains("11:51:51.125Z")&&note.Contains("5 s before marker | dt_ms=100 | gpu_wait_ms=50")&&
+            !note.Contains("Hidden")&&!PerformanceSample(false,"2026-12-16T11:51:51.125Z"+mark+" Hidden").Contains("Ctrl+F12"),"bounded user marker evidence");
+        var pack=new RuntimeWindow();
+        pack.ObserveDetails("INFO larp_gpu::pipeline::blobs: pipelines: startup cache reuse packed_reads=2 packed_writes=1 packed_failures=0 user=Hidden",false);
+        var packedOutput=new StringBuilder();pack.Append(packedOutput,true);
+        VerifyLog(packedOutput.ToString().Contains("packed_reads=2")&&!packedOutput.ToString().Contains("Hidden"),"packed cache counters only");
         VerifyLog(report.Contains("3/5 intervals")&&report.Contains("Lower Render quality")&&
             !report.Contains("Hidden")&&!report.Contains("Lower Base FPS cap"),"narrow GPU recommendation without user fields");
         VerifyLog(PerformanceSample(false,gpu,gpu,gpu).Contains("「渲染质量」")&&
@@ -162,6 +331,18 @@ internal sealed partial class Launcher {
         const string draws="INFO larp_gpu::host: 35.4 fps, 28.2 ms/frame (7.4 ms preparing), 3156 draws/frame; dropped per frame: 0 without a host pipeline (0 being made), 0 indirect executions";
         var clip=new RuntimeWindow(new DateTimeOffset(2026,1,1,0,1,0,TimeSpan.Zero).ToUnixTimeMilliseconds());
         const string stamp="2026-01-01T00:00:00.000000Z  ";
+        const string mesh="WARN larp_gpu::list: indirect execution: dropped (said once per signature) stride=12 args=[[10, 0, 12, 34]] max=1 address=Hidden";
+        var visual=new RuntimeWindow(new DateTimeOffset(2026,1,1,0,1,0,TimeSpan.Zero).ToUnixTimeMilliseconds());
+        visual.Observe(stamp+draws);
+        visual.Observe(stamp+mesh);
+        visual.Observe("2026-01-01T00:00:38.123456Z  "+mesh);
+        visual.Observe("2026-01-01T00:01:01.123456Z  "+mesh);
+        var detail=new StringBuilder();
+        visual.Append(detail,true);
+        VerifyLog(detail.ToString().Contains("indirect=0/1")&&detail.ToString().Contains("last_utc=2026-01-01T00:00:38.123Z")&&
+            !detail.ToString().Contains("Hidden")&&PerformanceSample(false,mesh).Contains("网格调度被跳过")&&
+            !PerformanceSample(true,"INFO user: "+mesh,mesh.Replace("[[10,","[[2,"),mesh.Replace("]] max", "], [10, 0, 0, 0]] max")).Contains("mesh dispatch"),
+            "single mesh warning independent of rounded samples, UTC bounds and user data");
         foreach(string line in new[]{skipPresent,skipPresent.Replace("Out of order frame","Couldn't lock the mutex on sync present"),
             "INFO user: "+skipPresent,skipPresent+" Hidden",draws,draws.Replace("0 without","3 without").Replace("0 indirect","1 indirect"),
             "INFO user: "+draws,mem,mem.Replace("5900","6000"),mem.Replace("5900","6498")})clip.Observe(stamp+line);
@@ -218,6 +399,14 @@ internal sealed partial class Launcher {
             Directory.Exists(Path.Combine(Root,"config"))||Directory.Exists(Path.Combine(Root,"logs")))
             throw new InvalidOperationException("Run only in a fresh isolated test directory.");
         VerifyLog(Links["bilibili"]=="https://space.bilibili.com/696998029","Bilibili link");
+        foreach(string rate in new[]{"default","off","2x","3x","4x","5x","6x"}){
+            string profile="[frame]\ngenerator=goosefg\ngeneration="+rate+"\n";
+            string expectedRate=rate=="default"||rate=="off"?"off":"2x";
+            VerifyLog(GraphicsValues(profile)["frame.generation"]==expectedRate&&Values(profile)["frame.generation"]==rate,
+                "effective GooseFG rate and unchanged diagnostics for "+rate);
+            VerifyLog(GraphicsValues(profile+"[display]\nupscaler=off\n")["frame.generation"]=="off","GooseFG with TAAU");
+            VerifyLog(GraphicsValues(profile.Replace("goosefg","mvfg"))["frame.generation"]==rate,"preserve MVFG rate");
+        }
         VerifyLog(FormatSystemCommit(true,3211264,8388608,4096).EndsWith(
             "used 12.25 GiB | limit 32.00 GiB | headroom 19.75 GiB",StringComparison.Ordinal),"commit pages to GiB");
         VerifyLog(FormatSystemCommit(false,196608,196608,65536).EndsWith(
@@ -227,10 +416,12 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.1")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.2")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
+            File.WriteAllText(ConfigPath,"[display]\nupscaler=fsr\n[frame]\ngenerator=goosefg\n");
+            VerifyLog(LaunchCommand().EnvironmentVariables["LARP_FRAME_GENERATION"]=="off","missing GooseFG rate stays off");
             File.WriteAllText(ConfigPath,"[display]\nupscaler = dlss\nresolution = 1920x1080 ; HiddenA\n"+
                 "[frame]\nbase_fps=30\ngenerator=HiddenB\n[paths]\ngame_dir=C:\\Users\\HiddenC\\Games\n"+
                 "[private]\nurl=https://HiddenD.example\n",new UTF8Encoding(true));
@@ -255,6 +446,7 @@ internal sealed partial class Launcher {
                 VerifyLog(report.Contains("busy or unreadable")&&report.Contains("issue-14!")&&report.Contains("runtime=failed"),"exclusive lock");
             }
             string start="Biggoose session HiddenG\nFusion / Vodka Biggoose-2.0-vodka-0.7.3 | profile C:\\HiddenH\\config\n"+
+                " LARP_FRAME_GENERATOR=goosefg\n LARP_FRAME_GENERATION=2x\n LARP_RESOLUTION=2560x1440\n"+
                 " LARP_FRAME_RATE=30\n LARP_LAZY_PIPELINES=1\n LARP_GAME_DIR=D:/HiddenI\n LARP_RESOLUTION=HiddenJ\n"+
                 "build   Series X 1.0.2.1 (HiddenHash)\nINFO larp_gpu::host: selected hardware adapter name=\"Example GPU\"\n"+
                 "INFO larp_gpu::pipeline: warm manifest loaded entries=1721\n"+
@@ -275,6 +467,7 @@ internal sealed partial class Launcher {
                 string shared=launcher.BuildRuntimeLog(true);
                 VerifyLog(!shared.Contains("Hidden")&&!shared.Contains("192.168.")&&!shared.Contains("old-check")&&!shared.Contains("issue-1!")&&!shared.Contains("jwt ey"),"privacy and bounds");
                 foreach(string expected in new[]{"Runtime Biggoose-2.0-vodka-0.7.3","Example GPU","display.upscaler=dlss","display.resolution=1920x1080",
+                    "LARP_FRAME_GENERATOR=goosefg","LARP_FRAME_GENERATION=2x","Resolution mismatch | saved 1920x1080 | logged launch 2560x1440",
                     "frame.base_fps=30","LARP_LAZY_PIPELINES=1","[Pipelines]","entries=1721","startup queue drained","85741 being made",
                     "Series X 1.0.2.1","HRESULT=0x80070005","0x800700AA","0x887A0005","dt_ms=120.1","[redacted]","runtime=failed"})
                     VerifyLog(shared.Contains(expected),expected);
@@ -301,8 +494,10 @@ internal sealed partial class Launcher {
             File.WriteAllText(path,String.Concat(Enumerable.Repeat("ERROR pipeline "+new string('测',600)+"\n",500)));
             int bytes=Encoding.UTF8.GetByteCount(launcher.BuildRuntimeLog(true));
             VerifyLog(bytes<192*1024,"bounded output");
+            launcher.CheckPrevious(path);
             launcher.CheckRunAssociation(path);
             launcher.CheckCrashAndCache(path);
+            CheckFeedbackZip();
             Console.WriteLine("PASS: isolated runtime log checks, stress report {0} UTF-8 bytes",bytes);
         }
     }

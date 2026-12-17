@@ -1,10 +1,19 @@
-﻿[CmdletBinding()]param([string]$Destination = (Join-Path $PSScriptRoot 'dist'))
+﻿[CmdletBinding()]param([string]$Destination = (Join-Path $PSScriptRoot 'dist'),
+    [ValidatePattern('^[0-9a-fA-F]{40}$')][string]$SigningThumbprint)
 $ErrorActionPreference='Stop'
 $root=$PSScriptRoot
 $scratch=(New-Item -ItemType Directory -Force (Join-Path $root 'build-temp')).FullName
 $dist=(Resolve-Path -LiteralPath $Destination).Path
 $runtime=Join-Path $dist 'vodka.exe'
 $baseline=Join-Path $root 'upstream/target/release/vodka.exe'
+if ($SigningThumbprint) {
+    $baseline=Join-Path $root ('build-temp/signed/'+(Get-FileHash -LiteralPath $baseline).Hash+'/'+$SigningThumbprint+'/vodka.exe')
+    foreach ($file in $runtime,(Join-Path $dist 'Biggoose.exe')) {
+        $signature=Get-AuthenticodeSignature -LiteralPath $file
+        if ($signature.Status -ne 'Valid' -or !$signature.TimeStamperCertificate -or
+            $signature.SignerCertificate.Thumbprint -ne $SigningThumbprint) { throw "Invalid publisher or timestamp for $file" }
+    }
+}
 if ((Get-FileHash $runtime).Hash -ne (Get-FileHash $baseline).Hash) { throw 'Runtime differs from the release build.' }
 $source=Join-Path $root 'upstream/target/shader-replace'
 $target=Join-Path $dist 'shader-replace'
@@ -18,13 +27,13 @@ foreach ($rel in $files) {
 foreach ($file in 'Biggoose.exe','Biggoose.exe.config','WebView2Loader.dll','licenses/WorldSmith-NOTICE.md','licenses/WorldSmith-LICENSE') {
     if (!(Test-Path -LiteralPath (Join-Path $dist $file) -PathType Leaf)) { throw "Missing $file" }
 }
-if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.1') { throw 'Launcher version mismatch' }
+if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.2') { throw 'Launcher version mismatch' }
 $before=$env:FUSION_CONFIG
 try {
     foreach ($id in 'fusion') {
         $env:FUSION_CONFIG=Join-Path $dist "config/$id.ini"
         $out=(& $runtime config 2>&1) -join [Environment]::NewLine
-        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.1-vodka-0.7.5")) { throw $out }
+        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.2-vodka-0.7.7-release")) { throw $out }
         foreach ($expected in (Join-Path $dist 'cache'),(Join-Path $dist 'data')) {
             if (!$out.Contains($expected)) { throw "$id did not report $expected" }
         }
@@ -91,6 +100,7 @@ try {
     [IO.Directory]::Delete($fixture)
 }
 & (Join-Path $root 'launcher/tests/RunLogChecks.ps1') -WebViewDirectory (Join-Path $dist 'launcher')
+& (Join-Path $root 'launcher/tests/UpdateChecks.ps1') -Distribution $dist
 foreach($removed in 'performance.js','performance.css','metrics.js'){
     if(Test-Path -LiteralPath (Join-Path $dist ('launcher/'+$removed))){throw ('Obsolete launcher asset '+$removed)}
 }
@@ -98,14 +108,10 @@ Write-Output 'SDL3, Streamline, launcher UI and integration checks passed.'
 if (Get-Command node -ErrorAction SilentlyContinue) {
     node (Join-Path $root 'launcher/tests/vodka-contract.cjs')
     if ($LASTEXITCODE) {throw 'Vodka settings coverage changed.'}
-    foreach($script in 'app.js','desktop.js','controls.js','language.js','workspace.js','activity.js','keymap.js','advanced.js','device-options.js','session-log.js'){
+    foreach($script in 'app.js','desktop.js','controls.js','language.js','workspace.js','activity.js','keymap.js','advanced.js','device-options.js','session-log.js','updates.js','settings-history.js'){
         node --check (Join-Path $dist ('launcher/'+$script))
         if ($LASTEXITCODE) {throw ('Script failed '+$script)}
     }
-    node --check (Join-Path $dist 'launcher/desktop.js')
-    if ($LASTEXITCODE) { throw 'Invalid desktop script.' }
-    node --check (Join-Path $dist 'launcher/app.js')
-    if ($LASTEXITCODE) { throw 'Invalid launcher script.' }
     node (Join-Path $root 'launcher/tests/metrics.cjs')
     if ($LASTEXITCODE) { throw 'Timing tests failed.' }
 } else { Write-Warning 'Node.js unavailable. Skipped launcher script and metrics checks.' }

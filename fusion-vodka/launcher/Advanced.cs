@@ -15,6 +15,160 @@ internal sealed partial class Launcher {
         return title;
     }
     bool AdvancedLocked(){ return preparing || copying || Busy(); }
+    // Only settings exposed by the desktop editor participate. Paths, bindings,
+    // saves, update preferences, driver settings and unknown INI keys stay put.
+    internal static readonly Dictionary<string,string> FactoryGraphics = new Dictionary<string,string>{
+        {"display.resolution","1920x1080"},{"display.upscaler","fsr"},{"display.mode","balanced"},
+        {"display.sharpening","0.3"},{"frame.base_fps","30"},{"frame.generator","default"},
+        {"frame.generation","off"},{"frame.reflex","off"},{"memory.stream_percent","40"},
+        {"memory.texture_detail","1 level down"},{"perf.quad_variant_wait","off"},{"title.object_detail_distance","1"}
+    };
+    // Portable profiles are flat data. Unlike the local undo snapshot, they
+    // never carry trainer flags, DLL options, paths or game-specific INI data.
+    const string GraphicsHeader="BigGoose graphics 1";
+    internal const int GraphicsLimit=4096;
+    internal static string EncodeGraphics(string model,Dictionary<string,string> values){
+        if(model!="series-s"&&model!="series-x")throw new InvalidDataException("PROFILE");
+        var text=new StringBuilder(GraphicsHeader+"\nmodel="+model+"\n");
+        foreach(string key in FactoryGraphics.Keys.OrderBy(k=>k,StringComparer.Ordinal)){
+            string v;
+            if(!values.TryGetValue(key,out v)||!Choices[key].Contains(v))throw new InvalidDataException("PROFILE");
+            text.Append(key).Append('=').Append(v).Append('\n');
+        }
+        return text.ToString();
+    }
+    internal static Dictionary<string,string> DecodeGraphics(byte[] bytes,out string model){
+        if(bytes.Length>GraphicsLimit||bytes.Any(b=>b>127))throw new InvalidDataException("PROFILE");
+        var lines=Encoding.ASCII.GetString(bytes).Replace("\r\n","\n").TrimEnd('\n').Split('\n');
+        if(lines.Length!=FactoryGraphics.Count+2||lines[0]!=GraphicsHeader||
+           (lines[1]!="model=series-s"&&lines[1]!="model=series-x"))throw new InvalidDataException("PROFILE");
+        model=lines[1].Substring(6);
+        var graphics=new Dictionary<string,string>(StringComparer.Ordinal);
+        foreach(string line in lines.Skip(2)){
+            string[] pair=line.Split('=');
+            if(pair.Length!=2||!FactoryGraphics.ContainsKey(pair[0])||graphics.ContainsKey(pair[0])||
+               !Choices[pair[0]].Contains(pair[1]))throw new InvalidDataException("PROFILE");
+            graphics.Add(pair[0],pair[1]);
+        }
+        return graphics;
+    }
+    internal static byte[] ReadGraphicsFile(string path){
+        if(!String.Equals(Path.GetExtension(path),".bgpreset",StringComparison.OrdinalIgnoreCase)||
+           (File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)throw new InvalidDataException("PROFILE");
+        using(var stream=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read)){
+            if(stream.Length>GraphicsLimit)throw new InvalidDataException("PROFILE");
+            using(var input=new BinaryReader(stream))return input.ReadBytes(GraphicsLimit+1);
+        }
+    }
+    object ShareGraphics(bool export,bool en){
+        if(AdvancedLocked()||changingHeap)throw new IOException("BUSY");
+        const string filter="Biggoose (*.bgpreset)|*.bgpreset";
+        if(export){
+            using(var dialog=new System.Windows.Forms.SaveFileDialog {
+                Title=en?"Export current graphics":"导出当前画面设置",Filter=filter,
+                FileName="Biggoose.bgpreset",DefaultExt="bgpreset",AddExtension=true,
+                OverwritePrompt=true,RestoreDirectory=true
+            }){
+                if(dialog.ShowDialog(this)!=System.Windows.Forms.DialogResult.OK)return false;
+                string path=dialog.FileName;
+                if(!String.Equals(Path.GetExtension(path),".bgpreset",StringComparison.OrdinalIgnoreCase)||
+                   (File.Exists(path)&&(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0))
+                    throw new InvalidDataException("PROFILE");
+                var values=GraphicsValues(File.ReadAllText(ConfigPath));
+                if(adapter!=null)adapter.ResolveGraphics(values);
+                var text=EncodeGraphics(launchSettings.model,values);
+                string temp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+                try{
+                    File.WriteAllText(temp,text,Encoding.ASCII);
+                    if(File.Exists(path))File.Replace(temp,path,null);else File.Move(temp,path);
+                }finally{if(File.Exists(temp))File.Delete(temp);}
+                return true;
+            }
+        }
+        using(var dialog=new System.Windows.Forms.OpenFileDialog {
+            Title=en?"Preview graphics profile":"预览画面配置",Filter=filter,
+            CheckFileExists=true,RestoreDirectory=true,Multiselect=false
+        }){
+            if(dialog.ShowDialog(this)!=System.Windows.Forms.DialogResult.OK)return null;
+            string model;
+            var graphics=DecodeGraphics(ReadGraphicsFile(dialog.FileName),out model);
+            return new {model=model,graphics=graphics};
+        }
+    }
+    AdvancedFile SettingsFile(){
+        string title;
+        try{title=AdvancedTitle();}catch(InvalidDataException ex){if(ex.Message=="TITLE")return null;throw;}
+        return new AdvancedFile(Root,title);
+    }
+    object SettingsSnapshot(){
+        if(AdvancedLocked()||changingHeap)throw new IOException("BUSY");
+        var bytes=File.ReadAllBytes(ConfigPath);
+        var values=Values(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+        var file=SettingsFile();
+        return new {
+            revision=Fingerprint(bytes), advancedRevision=file==null?"":file.Revision,
+            title=file==null?"":file.Title, model=launchSettings.model, trainer=launchSettings.trainer,
+            graphics=values.Where(p=>Choices.ContainsKey(p.Key)&&Choices[p.Key].Contains(p.Value)).ToDictionary(p=>p.Key,p=>p.Value),
+            advanced=file==null?new Dictionary<string,string>():file.Values()
+        };
+    }
+    static Dictionary<string,object> RestoreAdvanced(Dictionary<string,string> current,Dictionary<string,object> targets){
+        var patch=new Dictionary<string,object>();
+        foreach(var f in AdvancedFile.Fields){
+            object wanted;string previous;
+            if(!targets.TryGetValue(f.key,out wanted))wanted="default";
+            if(!current.TryGetValue(f.key,out previous))previous="default";
+            if(!Object.Equals(previous,wanted))patch[f.key]=wanted;
+        }
+        return patch;
+    }
+    object RestoreSettings(Dictionary<string,object> req,bool defaults){
+        if(AdvancedLocked()||changingHeap)throw new IOException("BUSY");
+        var revision=Read(req,"revision");
+        var bytes=File.ReadAllBytes(ConfigPath);
+        var file=SettingsFile();
+        if(revision!=Fingerprint(bytes)||Read(req,"advancedRevision")!=(file==null?"":file.Revision)
+            ||Read(req,"title")!=(file==null?"":file.Title))throw new IOException("STALE");
+        var values=Values(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+        var graphics=defaults?FactoryGraphics.ToDictionary(p=>p.Key,p=>(object)p.Value):req["graphics"] as Dictionary<string,object>;
+        var advanced=defaults?new Dictionary<string,object>():req["advanced"] as Dictionary<string,object>;
+        if(graphics==null||advanced==null)throw new InvalidDataException("VALUE");
+        var patch=new Dictionary<string,object>();
+        foreach(var p in graphics){
+            string old;
+            if(!Choices.ContainsKey(p.Key)||!Choices[p.Key].Contains(p.Value as string))throw new InvalidDataException("VALUE");
+            if(values.TryGetValue(p.Key,out old)&&old!=(string)p.Value)patch[p.Key]=p.Value;
+        }
+        var model=defaults?"series-s":Read(req,"model");
+        bool trainer=!defaults&&Read(req,"trainerState")=="on";
+        string previousModel=launchSettings.model;bool previousTrainer=launchSettings.trainer;
+        var before=file==null?null:file.Values();
+        bool changedLaunch=false, changedAdvanced=false;
+        try{
+            if(model!=previousModel||trainer!=previousTrainer){
+                launchSettings.Save(model,trainer);changedLaunch=true;
+            }
+            if(file!=null){
+                var delta=RestoreAdvanced(before,advanced);
+                if(delta.Count!=0){
+                    file.Commit(file.Revision,delta,()=>AdvancedLocked()||AdvancedTitle()!=file.Title);
+                    changedAdvanced=true;
+                }
+            }
+            if(patch.Count!=0)
+                Save(new Dictionary<string,object>{{"revision",revision},{"changes",patch}});
+        }catch{
+            try{
+                if(changedAdvanced){
+                    var reverse=RestoreAdvanced(file.Values(),before.ToDictionary(p=>p.Key,p=>(object)p.Value));
+                    if(reverse.Count>0)file.Commit(file.Revision,reverse,()=>AdvancedLocked());
+                }
+            }finally{if(changedLaunch)launchSettings.Save(previousModel,previousTrainer);}
+            throw;
+        }
+        ++checkSerial;checkedRevision=null;
+        return State();
+    }
     object ReadAdvanced(){
         var file=new AdvancedFile(Root,AdvancedTitle());
         return new {definitions=AdvancedFile.Fields, values=file.Values(), revision=file.Revision, locked=AdvancedLocked()};
@@ -48,16 +202,23 @@ internal sealed partial class Launcher {
                 for(int i=0;i<choices.Length;i++){
                     string token=choices[i]; double value;
                     if(!Double.TryParse(token.TrimEnd('%'),NumberStyles.Float,CultureInfo.InvariantCulture,out value))
-                        value=key=="display_mode"?1-i:i;
+                        // The menu lists auto, always, off. Numeric values are 1, 2, 0.
+                        value=key=="display_mode"?1-i:key=="perf_alerts"?(i+1)%3:i;
                     if(token.EndsWith("%"))value/=100;
                     if(Math.Abs(value-number)<0.0001)return token;
                 }
                 return null;
             }
         }
+        const string HdrLevels="0|5|10|15|20|25|30|35|40|45|50|55|60|65|70|75|80|85|90|95|100";
+        const string StickScales="25%|50%|60%|70%|80%|90%|100%|110%|120%|130%|140%|150%|175%|200%";
         internal static readonly Field[] Fields={
             new Field("display_mode","display",false,"Window mode","窗口模式","borderless|windowed","Borderless fills the display. Windowed lets you move the window. Press Alt+Enter to switch in game.","无边框模式铺满显示器，窗口模式可自由移动。游戏内按 Alt+Enter 切换。"),
             new Field("hdr","display",false,"HDR10","HDR10","off|on","Turn on HDR in Windows for HDR10 output. Otherwise the game uses SDR.","HDR10 输出（BT.2020 PQ）。需要为显示器启用 Windows HDR，否则自动回退到 SDR。"),
+            new Field("hdr_peak_brightness","display",false,"HDR peak brightness (nits)","HDR 峰值亮度（尼特）","400|500|600|700|800|900|1000|1100|1200|1300|1400|1500|1600|1700|1800|1900|2000|2500|3000|4000","Match the peak brightness of your HDR display. Game default is 1000 nits.","按显示器的峰值亮度设置。游戏默认 1000 尼特。"),
+            new Field("hdr_black_level","display",false,"HDR black level","HDR 黑位",HdrLevels,"Lower for deeper blacks. Raise it if shadows lose detail. Default is 50.","降低可让黑色更深，暗部细节丢失时调高。默认 50。"),
+            new Field("hdr_brightness","display",false,"HDR brightness","HDR 画面亮度",HdrLevels,"Adjust overall HDR brightness within the peak limit. Default is 50.","调整 HDR 画面整体亮度，高光受峰值亮度限制。默认 50。"),
+            new Field("hdr_paper_white","display",false,"HDR interface brightness (nits)","HDR 界面亮度（尼特）","80|100|120|150|180|203|250|300|400|500","Controls HUD, menus and F9/F10 brightness in HDR. Default is 150 nits.","调整 HDR 下的游戏界面、菜单和 F9、F10 面板亮度。默认 150 尼特。"),
             new Field("upscaler_sharpener","render",false,"DLSS sharpener","DLSS 锐化滤镜","rcas|cas","DLSS can use AMD RCAS to reduce ringing and noise or AMD CAS to boost local contrast.","DLSS 可选 AMD RCAS 来抑制振铃和噪点，或 AMD CAS 来增强局部对比度。"),
             new Field("ray_reconstruction","render",false,"Ray Reconstruction","光线重建","off|on","Use DLSS to denoise ray-traced reflections and shadows. Requires nvngx_dlssd.dll. The title's spatial filters are configured at startup.","用 DLSS 对光线追踪反射和阴影降噪。需要 nvngx_dlssd.dll。游戏的空间滤镜在启动时配置。"),
             new Field("neural_rendering","render",false,"Neural Rendering (DLSS 5)","神经渲染（DLSS 5）","off|on","Requires native Windows, a supported NVIDIA GPU, the model runtime and upscaling.","需要原生 Windows、支持的 NVIDIA 显卡、相应模型和超分。缺少运行库时设置可能无效。"),
@@ -83,6 +244,11 @@ internal sealed partial class Launcher {
             new Field("sync_interval","display",false,"Sync interval","垂直同步间隔","1|2|3|4","Sets the refresh interval. It controls frame rate only when the cap is zero.","画面刷新间隔。仅当帧率上限为 0 时决定帧率。"),
             new Field("rain_fix","world",false,"Rain Fix override (F10)","覆盖降雨修复设置（F10）","off|on","Default follows the launch environment. Missions and cutscenes control their own weather.","默认继承启动环境。任务和过场动画仍按游戏脚本处理。"),
             new Field("panel_scale","display",false,"Performance overlay size","性能监控面板大小","75%|100%|125%|150%|200%","Resize the F9 performance overlay and its text. Large sizes shrink to fit the screen.","调整 F9 面板和文字尺寸，面板过大时自动缩小。"),
+            new Field("perf_alerts","display",false,"Performance alerts","性能提醒","auto|always|off","Auto warns when VRAM, memory or shader compilation hurts FPS. Always shows the current limit. F11 hides alerts.","自动模式仅在显存、内存或着色器编译影响帧率时提醒。常显模式展示当前瓶颈。按 F11 隐藏。"),
+            new Field("left_stick_sensitivity","sticks",false,"Left stick sensitivity","左摇杆灵敏度",StickScales,"Below 100%, a full push reduces movement and steering. Controller only.","低于 100% 时，推到底也会降低移动速度和转向幅度。仅影响手柄。"),
+            new Field("left_stick_curve","sticks",false,"Left stick curve","左摇杆响应曲线","linear|quadratic","Quadratic softens small movements while retaining full travel.","二次曲线让小幅移动和转向更平缓，保留推到底的幅度。"),
+            new Field("right_stick_sensitivity","sticks",false,"Right stick sensitivity","右摇杆灵敏度",StickScales,"Below 100%, a full push slows camera movement. Controller only.","低于 100% 时，推到底也会减慢镜头转动。仅影响手柄。"),
+            new Field("right_stick_curve","sticks",false,"Right stick curve","右摇杆响应曲线","linear|quadratic","Quadratic slows fine camera adjustments while retaining full travel.","二次曲线方便微调镜头方向，保留推到底的幅度。"),
             new Field("desired_fps","effects",true,"Desired frame rate","目标帧率","30|40|60","No confirmed effect. Use the base frame-rate cap to limit FPS.","未确认游戏是否读取此值。请在常规设置中调整基础帧率上限。"),
             new Field("directional_shadow_quality","lighting",true,"Sun shadow quality","阳光阴影质量","low|medium|high|ultra","Quality of the sun's shadows.","调整太阳光产生的阴影质量。"),
             new Field("global_illumination_quality","lighting",true,"Global illumination quality","全局光照质量","low|medium|high|ultra","Quality of the global illumination.","调整全局光照质量。"),

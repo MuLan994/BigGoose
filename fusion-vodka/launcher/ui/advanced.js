@@ -5,11 +5,13 @@ const advancedEditor=(()=>{
  const groups={
   display:["显示与面板","Display & overlay"],render:["图像重建与延迟","Reconstruction & latency"],
   camera:["镜头与特效","Camera & effects"],world:["世界与人群","World & population"],
+  sticks:["手柄摇杆","Controller sticks"],
   effects:["渲染与特效","Rendering & effects"],lighting:["光照与阴影","Lighting & shadows"],
   objects:["角色、物体与载具","Characters, objects & vehicles"],textures:["纹理与细节距离","Textures & detail distance"],
   water:["水体与反射","Water & reflections"]
  };
  const labels={default:["默认","Default"],on:["开启","On"],off:["关闭","Off"],borderless:["无边框","Borderless"],
+  auto:["自动","Auto"],always:["常显","Always"],linear:["线性","Linear"],quadratic:["二次曲线","Quadratic"],
   windowed:["窗口","Windowed"],low:["低","Low"],medium:["中","Medium"],high:["高","High"],ultra:["极高","Ultra"]};
  const errors={
   TITLE:["未识别游戏编号，请先核验游戏目录。","Game ID not found. Verify the game folder first."],
@@ -77,6 +79,7 @@ const advancedEditor=(()=>{
   const row=node("div","adv-row"),label=node("label","",title);label.htmlFor=id;
   const hint=node("small","",tr(def.hintZh,def.hint));hint.id=id+"-hint";label.append(hint);
   const sel=node("select");sel.id=id;sel.setAttribute("aria-describedby",hint.id);
+  if(def.key.startsWith("hdr_")||def.key.endsWith("_stick_sensitivity"))sel.dataset.ordered="true";
   sel.title=def.key;sel.disabled=data.locked;
   for(const value of ["default",...def.choices]){
    const text=labels[value]?tr(...labels[value]):value.toUpperCase();

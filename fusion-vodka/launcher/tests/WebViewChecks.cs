@@ -7,10 +7,76 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 internal sealed partial class Launcher {
-    internal void AssertGenerator(string rate){
+    internal async Task CheckNativeDesk(){
+        // No browser or fake launch. Exercise the same native view and verification gates.
+        Shown-=Init;ShowInTaskbar=false;Opacity=0;
+        string dir=Environment.GetEnvironmentVariable("LARP_GAME_DIR");
+        string model=launchSettings.model,lang=launchSettings.language;
+        bool trainer=launchSettings.trainer;
+        byte[] before=File.ReadAllBytes(ConfigPath);
+        try{
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",Root);
+            Show();ShowBasicLauncher(new InvalidOperationException("WebView2 test"));
+            Func<string,Control> find=id=>basic.Controls.Find(id,true).Single();
+            Func<Task> wait=async()=>{
+                for(int i=0;i<420&&!find("check").Enabled;i++)await Task.Delay(100);
+                if(!find("check").Enabled)throw new Exception("Native check timed out");
+            };
+            if(find("play").Enabled)throw new Exception("Native setup was skipped");
+            await wait();
+            if(find("play").Enabled||approvedDirectory!=null||find("directory").Enabled||find("directory").Visible)
+                throw new Exception("Native invalid folder accepted");
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",dir);
+            ((Button)find("check")).PerformClick();
+            if(find("play").Enabled||find("fps").Enabled)throw new Exception("Native controls unlocked too early");
+            await wait();
+            if(!find("play").Enabled||approvedDirectory!=SetupKey()||scannedDirectory!=dir)
+                throw new Exception("Native validation: "+find("status").Text);
+            var fps=(ComboBox)find("fps");
+            int next=fps.SelectedIndex==0?1:0;
+            fps.SelectedIndex=next;
+            if(find("play").Enabled)throw new Exception("Native configuration change left stale approval");
+            await wait();
+            if(!find("play").Enabled||Values(File.ReadAllText(ConfigPath))["frame.base_fps"]!=((string[])fps.Tag)[next])
+                throw new Exception("Native FPS not persisted");
+            foreach(string locale in new[]{"en","zh-CN"}){
+                if(launchSettings.language!=locale)((Button)find("language")).PerformClick();
+                if(find("play").Text!=(locale=="en"?"Play":"启动游戏")||
+                   !((ComboBox)find("rate")).Items.Contains(locale=="en"?"Off":"关闭"))throw new Exception("Native locale "+locale);
+                foreach(int width in new[]{870,445}){
+                    ClientSize=new System.Drawing.Size(width,560);
+                    await Task.Delay(100);
+                    if(basic.HorizontalScroll.Visible||!find("log").Enabled||!find("share").Enabled)
+                        throw new Exception("Native layout "+locale+" "+width+" "+basic.DisplayRectangle);
+                    using(var bitmap=new System.Drawing.Bitmap(ClientSize.Width,ClientSize.Height)){
+                        basic.DrawToBitmap(bitmap,basic.ClientRectangle);
+                        bitmap.Save(Path.Combine(Root,"native-"+locale+"-"+width+".png"),System.Drawing.Imaging.ImageFormat.Png);
+                    }
+                }
+            }
+            basic.Scale(new System.Drawing.SizeF(1.5f,1.5f));
+            ClientSize=new System.Drawing.Size(760,550);
+            await Task.Delay(100);
+            if(basic.HorizontalScroll.Visible||!find("play").Enabled)throw new Exception("Native scaled layout");
+            string edited=File.ReadAllText(ConfigPath)+"\r\n; externally updated\r\n";
+            File.WriteAllText(ConfigPath,edited);
+            fps.SelectedIndex=next==0?1:0;
+            await wait();
+            if(find("play").Enabled||File.ReadAllText(ConfigPath)!=edited)throw new Exception("Native stale write");
+            Console.WriteLine("Native: first run, invalid folder, scan gate, auto-save, locales, layout and stale write OK");
+        }finally{
+            Close();
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",dir);
+            launchSettings.Save(model,trainer,lang);
+            File.WriteAllBytes(ConfigPath,before);
+        }
+    }
+    internal void AssertGenerator(string rate,string provider=null){
         var report=CheckSetup("auto");
-        var env=LaunchCommand(resolvedGenerator:report.generator).EnvironmentVariables;
+        var env=LaunchCommand(resolvedGenerator:report.generator,ghost:"75").EnvironmentVariables;
         if(!report.ready||env["LARP_FRAME_GENERATION"]!=rate||env["LARP_FRAME_GENERATOR"]!=report.generator)throw new Exception("Native generator translation");
+        if(provider!=null&&provider!=report.generator)throw new Exception("Unexpected generator");
+        if(provider=="goosefg"&&(env["LARP_MVFG_GHOST"]!="0"||env["LARP_XESS_FG"]!=null))throw new Exception("Other FG settings leaked into GooseFG");
     }
     internal string TestReport(){return BuildRuntimeLog(true);}
     internal int openedLinks,openedFolders,openedConfigs;
@@ -99,6 +165,26 @@ internal static class WebViewChecks {
                     }
                     try{Launcher.LaunchCommand(model:"series-x --other");throw new Exception("Invalid model accepted");}
                     catch(InvalidDataException){}
+                    var alerts=Launcher.AdvancedFile.Fields.Single(f=>f.key=="perf_alerts");
+                    if(alerts.Parse("0")!="off"||alerts.Parse("1")!="auto"||alerts.Parse("2")!="always"||alerts.Parse("3")!=null||
+                       Launcher.AdvancedFile.Fields.Single(f=>f.key=="left_stick_sensitivity").Parse("1.75")!="175%")
+                        throw new Exception("Numeric setting aliases");
+                    var profileValues=Launcher.FactoryGraphics.ToDictionary(p=>p.Key,p=>p.Value);
+                    profileValues["paths.game_dir"]="PRIVATE";
+                    profileValues["trainer"]="on";
+                    var profileText=Launcher.EncodeGraphics("series-x",profileValues);
+                    string profileModel;
+                    var decodedProfile=Launcher.DecodeGraphics(System.Text.Encoding.ASCII.GetBytes(profileText),out profileModel);
+                    if(profileModel!="series-x"||profileText.Contains("PRIVATE")||profileText.Contains("trainer")||
+                       decodedProfile.Count!=12||Launcher.FactoryGraphics.Any(p=>decodedProfile[p.Key]!=p.Value))
+                        throw new Exception("Portable graphics allowlist");
+                    foreach(var corrupt in new[]{profileText.Replace("frame.reflex=off","trainer=on"),
+                        profileText.Replace("frame.reflex=off","frame.generator=default"),
+                        profileText.Replace("frame.generator=default","frame.generator=library.dll"),
+                        profileText.Replace("series-x","series-x --other"),profileText+new string('x',4097)}){
+                        try{Launcher.DecodeGraphics(System.Text.Encoding.ASCII.GetBytes(corrupt),out profileModel);throw new Exception("Invalid graphics accepted");}
+                        catch(InvalidDataException){}
+                    }
                     var path=Path.Combine(root,"launch-choice-test.ini");
                     var savedChoice=new Launcher.LaunchSettings(path);
                     if(savedChoice.trainer||savedChoice.model!="series-s")throw new Exception("Unexpected first run preference");
@@ -153,7 +239,9 @@ internal static class WebViewChecks {
                         }
                         throw new Exception("Failed to reload UI");
                     };
-                    await web.ExecuteScriptAsync("localStorage.removeItem(languageKey);localStorage.removeItem(setupKey)");
+                    // Keep real GitHub checks off across reloads. The synthetic
+                    // responses below never download or execute an update.
+                    await web.ExecuteScriptAsync("localStorage.removeItem(languageKey);localStorage.removeItem(setupKey);localStorage.setItem(preference('daily-updates'),'off')");
                     await reload();
                     await check(@"if($('trainer-enabled').checked||$('presets')||state.profiles||$('components'))throw Error('legacy profiles or trainer default');
                       if(!$('welcome').open||$('setup').open||checking)throw Error('language first');
@@ -223,13 +311,111 @@ internal static class WebViewChecks {
                        return 'cancel, stop, malformed, failure, retry, empty results, stale revision and recovery';
                       }finally{call=original;}");
 
-                    await check(@"await $('finish').onclick();if(needsSetup||page!=='home'||localStorage.getItem(setupKey)!==pKey())throw Error('setup completion');
-                      if($('launch').disabled)throw Error('launch unavailable');return [state.adapter?.name,$('target-fps').textContent];");
+                    await check(@"const original=call,toggle=$('update-auto');let count=0;
+                      if(toggle.checked)throw Error('update preference lost');
+                      call=async(op,arg)=>{
+                        if(op!=='updateCheck')return original(op,arg);
+                        if(needsSetup||arg.manual)throw Error('early update check');
+                        count++;return {status:'available',current:'2.1.0.7',version:'2.1.1',size:12582912,notes:{zh:'发现更新',en:'Ready'}};
+                      };
+                      try{
+                        toggle.click();
+                        await $('finish').onclick();if(needsSetup||page!=='home'||localStorage.getItem(setupKey)!==pKey())throw Error('setup completion');
+                        if($('launch').disabled)throw Error('launch unavailable');
+                        await launcherUpdates.automatic();
+                        if(count!==1||$('update-sheet').open||!$('launcher-updates').classList.contains('has-update'))throw Error('silent update check');
+                        return [state.adapter?.name,$('target-fps').textContent];
+                      }finally{call=original;if(toggle.checked)toggle.click();}");
                     await reload();
                     await check(@"if($('setup').open||$('welcome').open||needsSetup)throw Error('onboarding repeated');
                       if(['quality','distance','generation','texture','stream','ghost','workers','base'].some(id=>!$(id+'-range'))||tracks.has($('generator'))||$('save')||$('save-keys')||$('heap-apply')||$('review'))throw Error('selector threshold');
                       if(state.adapter?.dlssMultiplier===0&&!$('generator').querySelector('[value=dlss]').disabled)throw Error('DLSS gating');
                       return 'remembered setup and selector threshold';");
+                    await check(@"const original=call,sheet=$('update-sheet'),prior=state,lang=language;
+                      let reply='current',download='failed',installs=0,downloads=0,cancel,opened=0,checks=0;
+                      const local={zh:'本版说明',en:'Installed build notes'},next={zh:'更新说明\n<em>纯文本</em>',en:'<img src=x> Plain release notes'};
+                      const picker=tracks.get($('update-language')).children;
+                      let notes=local;
+                      const expectNotes=text=>{
+                        const field=$('update-notes');
+                        if($('update-changes').hidden!==!text||field.textContent!==text||field.children.length)throw Error('update notes '+language+' '+sheet.dataset.stage);
+                      };
+                      call=async(op,arg)=>{
+                        if(op==='updateCheck'){
+                          if(!arg?.manual)throw Error('opt-out ignored');
+                          checks++;
+                          if(reply==='offline')throw Error('offline');
+                          return {status:reply,current:'2.1.0.7',version:'2.1.1',size:12582912,notes,body:'Ignored GitHub text'};
+                        }
+                        if(op==='updateDownload'){downloads++;if(download==='wait')return new Promise(r=>cancel=r);return {status:download};}
+                        if(op==='updateCancel'){cancel({status:'cancelled'});return;}
+                        if(op==='updateInstall'){installs++;return {status:'busy'};}
+                        if(op==='updateRelease'){opened++;return {opened:true};}
+                        return original(op,arg);
+                      };
+                      try{
+                        if($('update-auto').checked||!commandList().some(x=>x.alias.includes('release')))throw Error('update command or preference');
+                        setLanguage('zh-CN',false);
+                        await $('launcher-updates').onclick();
+                        if(!sheet.open||sheet.dataset.stage!=='current'||!$('update-download').hidden)throw Error('installed build');
+                        expectNotes(local.zh);
+                        picker[1].click();expectNotes(local.en);
+                        if(checks!==1||$('language').value!=='en'||savedLanguage()!=='en')throw Error('language preference mismatch');
+                        reply='offline';await $('update-check').onclick();
+                        if(sheet.dataset.stage!=='offline'||$('launch').disabled)throw Error('offline launch');
+                        expectNotes('');
+                        notes={zh:next.zh};
+                        reply='manual';await $('update-check').onclick();await $('update-release').onclick();
+                        if(!$('update-download').hidden||opened!==1)throw Error('release page only');
+                        expectNotes('');picker[0].click();expectNotes(next.zh);
+                        reply='available';
+                        for(const missing of ['Legacy GitHub body',null,{en:next.en},{zh:42},{zh:'  '}]){
+                         notes=missing;await $('update-check').onclick();expectNotes('');
+                        }
+                        notes=next;
+                        const requested=$('update-check').onclick(),before=checks;
+                        picker[1].click();picker[0].click();picker[1].click();await requested;expectNotes(next.en);
+                        setLanguage('zh-CN',false);expectNotes(next.zh);
+                        if($('update-language').value!=='zh-CN')throw Error('update picker out of sync');
+                        picker[1].click();expectNotes(next.en);
+                        if(checks!==before||downloads||$('update-download').hidden||
+                           !$('update-version').textContent.includes('12.0 MiB')||!$('update-title').textContent.includes('Launcher'))throw Error('update offer');
+                        await $('update-download').onclick();
+                        if(sheet.dataset.stage!=='failed'||!$('update-install').hidden)throw Error('failed verification');
+                        download='wait';const pending=$('update-download').onclick();
+                        await closeSheet(sheet);await $('launcher-updates').onclick();
+                        if($('update-progress').hidden||$('update-cancel').hidden)throw Error('background download');
+                        picker[0].click();expectNotes(next.zh);
+                        await $('update-cancel').onclick();await pending;
+                        if(sheet.dataset.stage!=='cancelled'||!$('update-install').hidden)throw Error('cancellation');
+                        download='ready';await $('update-download').onclick();state={...prior,busy:true};home();await $('update-install').onclick();
+                        if(!$('update-install').disabled||installs||downloads!==3)throw Error('install while busy');
+                        state=prior;home();await $('update-install').onclick();
+                        if(installs!==1||sheet.dataset.stage!=='busy')throw Error('explicit install');
+                        return 'updates offline, manual, current, localized notes, missing language, text safety, retry, cancel, busy and restart confirmation';
+                      }finally{sheet.close();state=prior;call=original;setLanguage(lang,true);}");
+                    await reload();
+                    // Use the real serialized installed notes without depending on
+                    // the current public release, then switch the open panel.
+                    var installed=new UpdateFeed.Result(new Version(System.Diagnostics.FileVersionInfo.GetVersionInfo(
+                        Application.ExecutablePath).FileVersion),"current"){notes=UpdateFeed.InstalledNotes()};
+                    var notePayload=new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(installed);
+                    await check("const installed="+notePayload+@";
+                      const original=call;
+                      try{
+                        setLanguage('zh-CN',false);
+                        call=async(op,arg)=>op==='updateCheck'?installed:original(op,arg);
+                        await $('launcher-updates').onclick();
+                        if(!$('update-sheet').open||$('update-notes').textContent!==installed.notes.zh.trim())throw Error('embedded Chinese');
+                        return 'embedded Chinese release notes';
+                      }finally{call=original;}");
+                    await capture("update-zh");
+                    await check("const installed="+notePayload+@";
+                      setLanguage('en',false);
+                      if($('update-notes').textContent!==installed.notes.en.trim()||$('update-changes').hidden)throw Error('embedded English');
+                      return 'embedded English release notes';");
+                    await capture("update-en");
+                    await check(@"$('update-sheet').close();setLanguage(savedLanguage(),false);return 'restored language';");
                     await check(@"const model=$('console-model'),selector=tracks.get(model);
                       if(model.value!=='series-s'||!selector||selector.children.length!==2||$('overlay').value!=='off'||$('trainer-enabled').checked)throw Error('launch defaults');
                       const base=graphicsFit(fitInputs()).estimate;
@@ -344,7 +530,7 @@ internal static class WebViewChecks {
                       if(!await persistGraphics())throw Error('VRAM fixture restore');
                       show('home');return 'reversible VRAM recommendation';");
                     await check(@"window.snapshot75=Object.fromEntries(Object.keys(fields).map(id=>[id,$(id).value]));
-                      if($('resolution').options.length!==11||$('upscaler').options.length!==4)throw Error('preset count');
+                      if($('resolution').options.length!==15||$('upscaler').options.length!==4)throw Error('preset count');
                       for(const [m,s] of [['quality','1280 × 720'],['balanced','1120 × 624'],['performance','960 × 544'],['ultra performance','640 × 368'],['ultra quality','1472 × 832']]){
                         if(pictureSize('xess',m,'1920x1080')!==s)throw Error('grid '+m);
                       }
@@ -384,13 +570,50 @@ internal static class WebViewChecks {
                        setRates(window.snapshot75.generation,true);await persistGraphics();
                        if(value('display.upscaler')!==window.snapshot75.upscaler)throw Error('restore');
                        show('display');await loadAdvanced();
-                       if(!$('adv-status')||document.querySelectorAll('#advanced details').length!==9)throw Error('advanced missing '+$('adv-status')?.textContent);
-                       if($('device-options').querySelectorAll('select').length!==19||!$('device-shadowSync')||!$('device-motionGuard')||!$('device-urgentReads'))throw Error('missing launch preferences');
+                       if(!$('adv-status')||document.querySelectorAll('#advanced details').length!==10)throw Error('advanced missing '+$('adv-status')?.textContent);
+                       if($('device-options').querySelectorAll('select').length!==21||!$('device-shadowSync')||!$('device-motionGuard')||!$('device-urgentReads')||!$('device-lowMemory'))throw Error('missing launch preferences');
+                       const audio=$('device-audioTiming'),prior=audio.value;
+                       try{
+                        for(const mode of ['on','off','']){
+                         audio.value=mode;audio.onchange();
+                         if((readDeviceOptions().audioTiming||'')!==mode)throw Error('audio timing override');
+                        }
+                       }finally{audio.value=prior;audio.onchange();}
                        const search=$('adv-search');search.value='frame_warp';search.oninput();
                        if(!$('adv-frame_warp')||!$('adv-frame_warp_reach'))throw Error('advanced search');
                        search.value='';search.oninput();
                        return 'advanced panel present';");
                     await capture("graphics");
+                    await check(@"const keys={hdr_peak_brightness:'2500',hdr_black_level:'45',hdr_brightness:'75',hdr_paper_white:'203',
+                         perf_alerts:'always',left_stick_sensitivity:'175%',left_stick_curve:'quadratic',
+                         right_stick_sensitivity:'60%',right_stick_curve:'linear'};
+                       const original=(await call('advanced')).values;
+                       for(const name of ['display','sticks']){
+                         const group=$('adv-group-'+name);
+                         if(!group.open)group.querySelector('summary').click();
+                       }
+                       try{
+                         for(const [k,v] of Object.entries(keys)){
+                           const sel=$('adv-'+k),range=$(sel.id+'-range'),index=Array.from(sel.options).findIndex(o=>o.value===v);
+                           if(index<0)throw Error('missing '+k+' choice '+v);
+                           if(k==='perf_alerts'||k.endsWith('_curve'))tracks.get(sel).children[index].click();
+                           else{if(!range)throw Error('missing slider '+k);range.value=index;range.onchange();}
+                         }
+                         if(!await flushAdvanced())throw Error('advanced write');
+                         const saved=(await call('advanced')).values;
+                         for(const [k,v] of Object.entries(keys))if(saved[k]!==v)throw Error('advanced mismatch '+k);
+                       }finally{
+                         for(const k of Object.keys(keys)){
+                           const sel=$('adv-'+k);sel.value=original[k]||'default';sel.onchange();
+                         }
+                         if(!await flushAdvanced())throw Error('restore advanced settings');
+                         await loadAdvanced();
+                         for(const name of ['display','sticks']){
+                           const group=$('adv-group-'+name);
+                           if(group.open)group.querySelector('summary').click();
+                         }
+                       }
+                       return 'HDR, alerts and controller sticks through native settings.ini';");
                     await check(@"const key=preference('prefetch'),old=localStorage.getItem(key),picker=$('prefetch'),current=picker.value;
                        try{
                          for(const [mode,match] of [['off','启动可能更久'],['auto','保留基础管线和阴影']]){
@@ -407,6 +630,75 @@ internal static class WebViewChecks {
                     await capture("advanced");
                     await check(@"$('adv-group-render').querySelector('summary').click();$('device-options').querySelector('details').open=true;$('device-options').scrollIntoView({block:'start'});return 'host';");
                     await capture("devices");
+                    await check(@"const history=$('settings-history'),key=preference('history-v1'),oldHistory=localStorage.getItem(key);
+                       const baseline=await call('settingsSnapshot'),folder=config().directory,lang=language;
+                       const run=async id=>{
+                         const button=$(id);
+                         if(!button||button.disabled||button.hidden)throw Error('unavailable '+id);
+                         await button.onclick();
+                       };
+                       const verify=async defaults=>{
+                         const saved=await call('settingsSnapshot'),fresh=await call('state'),options=renderOptions();
+                         const model=defaults?'series-s':'series-x',base=defaults?'30':'40',memory=defaults?'':'on';
+                         const mode=defaults?'default':'windowed',overlay=defaults?'off':'mini';
+                         if(!folder||config().directory!==folder||fresh.config.directory!==folder||language!==lang||saved.title!==baseline.title)
+                           throw Error('reset changed the game directory, title or language');
+                         if(saved.model!==model||fresh.consoleModel!==model||options.consoleModel!==model||
+                            saved.trainer!==!defaults||$('trainer-enabled').checked!==!defaults||$('overlay').value!==overlay)
+                           throw Error('launch state after '+(defaults?'reset':'undo'));
+                         if((options.deviceOptions.lowMemory||'')!==memory||$('device-lowMemory').value!==memory)
+                           throw Error('low memory after '+(defaults?'reset':'undo'));
+                         if(saved.graphics['frame.base_fps']!==base||$('base').value!==base||
+                            (saved.advanced.display_mode||'default')!==mode||advancedEditor.setting('display_mode')!==mode||
+                            $('fullscreen').checked!==defaults)throw Error('graphics after '+(defaults?'reset':'undo'));
+                       };
+                       for(let i=0;i<51;i++){
+                         $('settings-name').value='saved-'+i;
+                         await run('capture-settings');
+                       }
+                       const recent=JSON.parse(localStorage.getItem(key));
+                       if(recent.length!==50||history.options.length!==50||recent[0].name!=='saved-50'||recent[49].name!=='saved-1')
+                         throw Error('latest 50 settings snapshots');
+                       $('settings-name').value='1080p custom';
+                       await run('capture-settings');
+                       const original=history.options[0]?.value;
+                       if(!original||!history.options[0].textContent.startsWith('1080p custom'))throw Error('missing named snapshot');
+                       $('settings-name').value='工作室';await run('rename-settings');
+                       if(!history.options[0].textContent.startsWith('工作室'))throw Error('renaming snapshot');
+                       try{
+                         $('console-model').value='series-x';$('trainer-enabled').checked=true;await $('console-model').onchange();
+                         $('device-lowMemory').value='on';$('device-lowMemory').onchange();
+                         $('overlay').value='mini';$('overlay').onchange();
+                         $('base').value='40';if(!await persistGraphics())throw Error('configure base FPS');
+                         $('fullscreen').checked=false;$('fullscreen').onchange();
+                         if(!await flushAdvanced())throw Error('configure display mode');
+                         await verify(false);
+                         const realCall=call;
+                         try{
+                           // Substitute only the native file picker. All writes go through the real bridge.
+                           call=async(op,payload)=>op==='readGraphicsShare'?{model:'series-s',graphics:{
+                             ...(await realCall('settingsSnapshot')).graphics,'frame.base_fps':'30','display.upscaler':'fsr',
+                             'display.mode':'balanced','frame.generator':'default','frame.generation':'off'}}:realCall(op,payload);
+                           await run('import-graphics');
+                           if(!$('graphics-preview').open||!$('share-diff').children.length)throw Error('no import preview');
+                           await verify(false);
+                           await run('apply-graphics');
+                           const imported=await realCall('settingsSnapshot');
+                           if(imported.model!=='series-s'||imported.graphics['frame.base_fps']!=='30'||!imported.trainer||
+                              imported.advanced.display_mode!=='windowed'||$('overlay').value!=='mini'||config().directory!==folder)
+                             throw Error('graphics import boundaries');
+                           await run('undo-settings');await verify(false);
+                         }finally{call=realCall;}
+                         await run('reset-settings');await verify(true);
+                         if(history.hidden||!history.value||history.value===original||history.selectedIndex!==0||$('settings-actions').querySelector('.segments'))throw Error('missing automatic undo snapshot');
+                         await run('undo-settings');await verify(false);
+                       }finally{
+                         history.value=original;await run('undo-settings');
+                         if(oldHistory===null)localStorage.removeItem(key);else localStorage.setItem(key,oldHistory);
+                       }
+                       return 'defaults and undo restore launch, low RAM and graphics while preserving game folder';");
+                    await reload();
+                    await check(@"show('display');await loadAdvanced();return 'reload original settings history';");
                     await check(@"const checkOptions=extra=>call('check',{input:'auto',...extra});
                        const ok=await checkOptions({workers:'8',fsr:'3.1',prefetch:'lazy'});
                        if(!ok.runtimeOk)throw Error(ok.runtime);
@@ -552,7 +844,7 @@ internal static class WebViewChecks {
                               await loadAdvanced();
                               for(const group of document.querySelectorAll('#advanced details'))if(!group.open)group.querySelector('summary').click();
                               for(const group of document.querySelectorAll('#device-options details'))group.open=true;
-                              if(document.querySelectorAll('#advanced select').length!==108)throw Error('incomplete advanced controls');
+                              if(document.querySelectorAll('#advanced select').length!==117)throw Error('incomplete advanced controls');
                             }
                             if(name==='keymap'&&$('key-preferences'))$('key-preferences').open=true;
                             const p=code+' '+name+' ';
@@ -567,6 +859,15 @@ internal static class WebViewChecks {
                            test($('setup').querySelector('.sheet-body'),code+' sheet');
                            for(const el of $('setup').querySelectorAll('.system-overview,.check,.sheet-actions'))test(el,code+' '+el.className);
                            await closeSheet($('setup'));
+                           const original=call,sheet=$('update-sheet');
+                           call=async(op,arg)=>op==='updateCheck'?
+                            {status:'available',current:'2.1.0.7',version:'2.1.1',size:12582912,notes:{zh:'更'.repeat(900),en:'x'.repeat(900)}}:original(op,arg);
+                           try{
+                            await $('launcher-updates').onclick();
+                            if(!sheet.open||sheet.dataset.stage!=='available'||$('update-changes').hidden||$('update-notes').textContent.length!==900)throw Error('update sheet');
+                            for(const el of sheet.querySelectorAll('.sheet-title,.sheet-body,.sheet-actions,#update-card,#update-notes'))test(el,code+' updates '+(el.id||el.className));
+                            if(sheet.querySelector('.sheet-actions').getBoundingClientRect().bottom>innerHeight)errors.push(code+' update actions clipped');
+                           }finally{call=original;sheet.close();}
                           }
                           setLanguage('zh-CN',true);show('home');
                           if(errors.length)throw Error(innerWidth+'x'+innerHeight+' '+[...new Set(errors)].slice(0,6).join(', '));
@@ -629,6 +930,15 @@ internal static class WebViewChecks {
                         await check(@"await refresh();const r=await call('check',{input:'auto'});
                           if(!r.ready||state.components.xess.ready||!$('generator').querySelector('[value=xess]').disabled)throw Error('optional library gate');
                           return 'unused XeSS missing still ready';");
+                        await check(@"$('generator').value='mvfg';setRates('6x');await persistGraphics();
+                          $('generator').value='goosefg';await $('generator').onchange();await refresh();
+                          if(value('frame.generator')!=='goosefg'||value('frame.generation')!=='2x'||!$('ghost-row').hidden||
+                             $('generation-range').max!=='1'||Array.from($('generation').options,o=>o.value).join()!=='off,2x')
+                            throw Error('GooseFG selection or rate');
+                          return 'GooseFG capped at 2x without XeSS FG';");
+                        form.AssertGenerator("2x","goosefg");
+                        await check(@"$('generator').value='default';await $('generator').onchange();
+                          return 'restored automatic generator';");
                     }finally{File.Move(optional+".test",optional);}
                     var sdl=Path.Combine(root,"SDL3.dll");
                     File.Move(sdl,sdl+".test");
@@ -692,7 +1002,14 @@ internal static class WebViewChecks {
                       const links=Array.from(document.querySelectorAll('aside [data-link],#home .hero [data-link]'),b=>b.dataset.link).sort().join(' ');
                       if(links!=='baidu bilibili douyin quark')throw Error(links);
                       const callOriginal=call;let exports=0;
-                      try{call=async op=>{if(op!=='exportLog')throw Error(op);exports++;return true;};await $('export-log').onclick();}
+                      try{
+                        call=async op=>{if(op!=='exportLog')throw Error(op);exports++;return true;};
+                        await $('export-log').onclick(new Event('click'));
+                        let feedback=0;
+                        call=async op=>{if(op!=='exportFeedback'||!$('export-log').disabled)throw Error(op);feedback++;return false;};
+                        await $('export-feedback').onclick();
+                        if(feedback!==1||$('export-feedback').disabled)throw Error('feedback cancel');
+                      }
                       finally{call=callOriginal;}
                       if(exports!==1||$('export-log').disabled)throw Error('export click');
                       return 'links, native export dispatch, no test surfaces';");
@@ -711,7 +1028,14 @@ internal static class WebViewChecks {
                         File.WriteAllText(runlog,sample.ToString());
                         await check(@"await readStats();const same=await call('stats',{stamp:statsData.stamp});
                         if(!same.unchanged||statsData.fps.length!==60||statsData.p95!==36.5||statsData.pending!==0||$('stat-fps').textContent!=='29.0 FPS'||$('stat-memory').textContent!=='5.50 GiB'||JSON.stringify(statsData).includes('HiddenUser')||$('logs').querySelector('pre'))throw Error('counters '+JSON.stringify(statsData));
-                        return 'bounded FPS and memory trend with no raw text';");
+                        const initial=statsData;
+                        try{
+                          statsData={...initial,used:8694,budget:7289};paintStats();
+                          if(!$('stat-note').textContent.includes('1405 MiB')||!$('stat-memory').classList.contains('over-budget'))throw Error('over budget');
+                          statsData={...initial,used:8694,budget:0};paintStats();
+                          if($('stat-note').textContent.includes('1405')||$('stat-memory').classList.contains('over-budget'))throw Error('stale warning');
+                        }finally{statsData=initial;paintStats();}
+                        return 'bounded FPS and memory trend, VRAM pressure and no raw text';");
                         File.WriteAllText(runlog,"2026-12-15T08:12:44Z WARN larp_gpu::host: Hitch REPORT [abc.+] 断行\n2026-12-15T08:12:45Z ERROR larp_gpu::pipeline: shader [abc.+] <img src=x>\n2026-12-15T08:12:46Z INFO larp_gpu::host: frame complete\n");
                         await check(@"show('logs');const wait=ms=>new Promise(r=>setTimeout(r,ms));
                            const buttons=$('log-filters').children,out=$('log-rows'),q=$('log-search');
@@ -831,6 +1155,9 @@ internal static class WebViewChecks {
                         if(form.WindowState!=FormWindowState.Normal||web.CoreWebView2.IsSuspended||!web.Visible)
                             throw new Exception("Browser did not resume");
                         await check("await refresh();if(state.busy)throw Error('exited process');return 'restored after isolated process exit';");
+                    }
+                    if(!args.Contains("--launch")){
+                        using(var fallback=new Launcher())await fallback.CheckNativeDesk();
                     }
                     if(args.Contains("--launch")) {
                         await check(@"show('home');$('prefetch').value='lazy';$('prefetch').onchange();await operate('launch');

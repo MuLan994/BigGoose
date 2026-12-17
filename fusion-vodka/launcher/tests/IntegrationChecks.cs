@@ -70,6 +70,8 @@ internal static class IntegrationChecks {
         Check(!ampere.ResolveGraphics(old)&&!turing.ResolveGraphics(old)&&old["frame.generator"]=="dlss","preserve RTX choices");
         old["frame.generator"]="mvfg";
         Check(amd.ResolveGraphics(old)&&old["frame.generator"]=="mvfg"&&old["frame.generation"]=="4x","keep valid manual generator");
+        old["display.upscaler"]="dlss";old["frame.generator"]="goosefg";old["frame.generation"]="2x";
+        Check(amd.ResolveGraphics(old)&&old["frame.generator"]=="goosefg"&&old["frame.generation"]=="2x","keep explicit GooseFG when replacing DLSS upscaling");
         Check(!amd.mfgCompatible && !amd.int8Compatible,"no NVIDIA extensions on Radeon");
         Check(new Adapter("NVIDIA GeForce RTX 4070",0x10de,12UL<<30).dlssMultiplier==2,"Ada preset");
         Check(new Adapter("NVIDIA GeForce RTX 5080",0x10de,16UL<<30).dlssMultiplier==6,"Blackwell preset");

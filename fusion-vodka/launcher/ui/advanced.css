@@ -24,5 +24,7 @@
 .adv-row small{display:block;margin-top:4px;font-weight:400}
 .adv-set label{color:var(--mint)}
 .adv-row select{min-height:38px}
+.adv-row .step-rail .stops i::before{width:4px;height:4px;box-shadow:none}
+.adv-row .step-range output{min-width:52px}
 .adv-empty{text-align:center;padding:20px}
 @media(max-width:890px){.adv-row{grid-template-columns:1fr;gap:10px}.adv-head,.adv-tools{gap:8px}.adv-head,.adv-tools,.adv-body,.adv-note,.adv-group summary{padding-inline:14px}}

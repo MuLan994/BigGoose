@@ -1,8 +1,10 @@
-[CmdletBinding()]param()
+[CmdletBinding()]param([string]$Distribution)
 $ErrorActionPreference='Stop'
 $project=(Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $bin=Join-Path $project 'upstream/target/release/vodka.exe'
-$base=Get-Content -LiteralPath (Join-Path $project 'dist/config/fusion.ini') -Raw
+if(!$Distribution){$Distribution=Join-Path $project 'dist'}
+else{$bin=Join-Path $Distribution 'vodka.exe'}
+$base=Get-Content -LiteralPath (Join-Path $Distribution 'config/fusion.ini') -Raw
 $before=$env:FUSION_CONFIG
 $test=Join-Path $project ('build-temp/sr-matrix-'+[guid]::NewGuid().ToString('N')+'.ini')
 $checks=0
@@ -11,7 +13,7 @@ try {
     $modes=@('native','ultra quality','quality','balanced','performance','ultra performance')
     foreach($sr in 'dlss','xess','fsr','off'){
         $n=0
-        foreach($size in '1280x720','1280x800','1664x936','1680x1050','1920x1080','1920x1200','2560x1440','2560x1600','3440x1440','3840x2160','3840x2400'){
+        foreach($size in '1280x720','1280x800','1664x936','1680x1050','1920x1080','1920x1200','2560x1080','2560x1440','2560x1600','3440x1440','3840x1600','3840x2160','3840x2400','5120x1440','5120x2160'){
             $preset=$modes[($n%6)]
             $n++
             $fg=if($sr -eq 'off'){'off'}else{'2x'}

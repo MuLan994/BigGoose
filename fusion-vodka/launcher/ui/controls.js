@@ -12,7 +12,7 @@ const rangeOrder={
  ghost:["0","25","50","75","100"],workers:["auto","5","6","7","8"]
 };
 function syncRange(sel,opts,group){
- const order=rangeOrder[sel.id];
+ const order=sel.dataset?.ordered==="true"?opts.map(o=>o.value):rangeOrder[sel.id];
  if(!order||opts.length<2||opts.some(o=>!order.includes(o.value)))return false;
  const choices=order.map(v=>opts.find(o=>o.value===v)).filter(o=>o&&!o.disabled);
  if(choices.length<2)return false;
@@ -104,7 +104,8 @@ function syncRange(sel,opts,group){
  return true;
 }
 function syncControls(){
- for(const sel of document.querySelectorAll("select")){
+ // A time-ordered history stays a dropdown even with two snapshots.
+ for(const sel of document.querySelectorAll("select:not([data-dropdown])")){
   const choices=Array.from(sel.options);
   let group=tracks.get(sel);
   if(syncRange(sel,choices,group))continue;
@@ -215,6 +216,7 @@ function automaticGenerator(n){
 }
 function maxGeneration(backend){
  if(backend==="default")return 6;
+ if(backend==="goosefg")return 2;
  if(backend==="dlss"&&state.adapter?.dlssUnavailable)return 0;
  if(backend==="mvfg"||!native)return backend==="fsr"?2:backend==="xess"?4:6;
  if(backend==="dlss")return state.components.streamline?.ready?dlssLimit():0;
@@ -230,23 +232,28 @@ function setRates(requested,restore=false){
  }
  const choices=backend==="default"?{default:"沿用游戏",off:"关闭"}:{off:"关闭"};
  for(let n=2;n<=max;n++)choices[n+"x"]=n+"×";
+ if(backend==="goosefg")requested=/^[2-6]x$/.test(requested)?"2x":"off";
  if(restore&&requested&&!(requested in choices))choices[requested]=requested==="default"?"沿用游戏":requested.replace("x","×");
  const next=Object.hasOwn(choices,requested)?requested:backend==="default"?"default":requested==="default"||!max?"off":"2x";
  sel.replaceChildren(...Object.entries(choices).map(([key,label])=>new Option(label,key)));
  sel.value=next;
- $("generator-help").textContent=dlssUnsupported&&state.adapter?.mfgCompatible?localText("DLSS 插帧需要第三方扩展","DLSS FG requires an extension"):dlssUnsupported?localText("此显卡可选其他帧生成器","Select another frame generator"):"与超分方式独立选择";
+ $("generator-help").textContent=backend==="goosefg"?"内置帧生成器，无需额外下载":dlssUnsupported&&state.adapter?.mfgCompatible?localText("DLSS 插帧需要第三方扩展","DLSS FG requires an extension"):dlssUnsupported?localText("此显卡可选其他帧生成器","Select another frame generator"):"与超分方式独立选择";
 }
 function activeGenerator(gen,rate){
  return gen==="default"&&/^[2-6]x$/.test(rate)?automaticGenerator(Number(rate[0])):gen;
+}
+function generatorName(backend){
+ return backend==="goosefg"?"GooseFG":backend==="xess"?"XeSS":backend.toUpperCase();
 }
 function generationValue(){
  const mode=value("frame.generation")||"default",backend=activeGenerator(value("frame.generator")||"default",mode);
  if(mode==="off")return "关闭";
  if(mode==="default")return "沿用游戏";
- return (backend==="default"?"":backend.toUpperCase()+" ")+mode.replace("x","×");
+ return (backend==="default"?"":generatorName(backend)+" ")+mode.replace("x","×");
 }
 function generationValid(){
  const gen=$("generator").value,rate=$("generation").value;
+ if(gen==="goosefg")return rate==="off"||rate==="2x"&&$("upscaler").value!=="off";
  if($("upscaler").value==="off")return rate==="default"||rate==="off";
  return rate==="off"||rate==="default"||gen==="default"||Number(rate[0])<=maxGeneration(gen);
 }
@@ -268,7 +275,10 @@ function graphicsFit(p){
  const rate=p.sr!=="off"&&/^[2-6]x$/.test(p.rate)?Number(p.rate[0]):0;
  const extra=(p.rr?90:0)+(p.nr?80:0)+(p.warp&&(!rate||p.generator==="dlss")?25:0);
  const estimate=(p.model==="series-x"?570:540)+output+extra+scale+(rate?45+(rate-2)*15:0);
- const risk=estimate>=budget?"over":estimate+55>=budget?"tight":"fits";
+ // Do not label a high-resolution interpolated frame as comfortable on
+ // smaller Radeons. The model excludes transient, scene-dependent allocations.
+ const caution=limitedRadeon({amd:p.amd,gib:p.total})&&pixels>2073600&&rate>0;
+ const risk=estimate>=budget?"over":estimate+55>=budget||caution?"tight":"fits";
  return {estimate,budget,dxgi,limit,risk,scale,rate,extra};
 }
 function fitInputs(){
@@ -276,7 +286,7 @@ function fitInputs(){
  const sr=$("upscaler").value,rate=$("generation").value;
  const rtx=card?.upscaler==="dlss"&&sr!=="off";
  const enabled=(key,component)=>rtx&&lib?.[component]?.ready&&advancedEditor.setting(key)==="on";
- return {total:card?.gib,budget:audit?.budgetGiB??card?.budgetGiB,
+ return {total:card?.gib,amd:card?.amd,budget:audit?.budgetGiB??card?.budgetGiB,
   sr,rate,model:$("console-model").value,resolution:$("resolution").value,
   quality:$("quality").value==="native"&&!allowsNative()?"quality":$("quality").value,
   rr:sr==="dlss"&&enabled("ray_reconstruction","rr"),
@@ -360,6 +370,7 @@ function updateGeneration(){
  $("reflex-row").hidden=native&&!state.adapter?.nvidia;
  $("fg-help").textContent=invalid?"当前配置不可用，请重新选择":({
   default:"帧生成倍率会自动匹配可用的生成器",mvfg:"运动矢量插帧，高倍率会增加负载和延迟",
+  goosefg:"仅支持 2×，需开启超分",
   xess:"非 Arc 显卡最高 2×",fsr:"跨显卡 2×，与超分方案独立",dlss:"以驱动上报的实际倍率为准"
  })[gen]||"请重新选择帧生成器";
  if($("upscaler").value==="off")$("fg-help").textContent=localText("启用超分后可用","Enable upscaling to use this");
@@ -415,7 +426,7 @@ function connectControls(){
  // here would shrink the slider after release and move its thumb again.
  for(const btn of $("heap").querySelectorAll("[data-mb]"))btn.onclick=()=>setHeap(btn.dataset.mb);
  $("welcome-logo").append(document.querySelector(".brand svg").cloneNode(true));
- $("language").onchange=()=>setLanguage($("language").value,true);
+ for(const picker of [$("language"),$("update-language")])picker.onchange=()=>setLanguage(picker.value,true);
  $("first-language").onchange=()=>setLanguage($("first-language").value,false);
  $("next").onclick=()=>{
   setLanguage($("first-language").value,true);

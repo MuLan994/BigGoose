@@ -223,7 +223,7 @@ async function copyData(){
  finally{copyTarget=null;copying=false;working=false;home();renderSources();result.scrollIntoView({block:"nearest"});}
 }
 async function openDesktop(op,button,name){
- const L=transferText,link=op==="link";
+ const L=transferText,link=op==="link"||op==="updateRelease";
  if(!native){notify(L("请用 Biggoose.exe 打开","Open Biggoose.exe"));return;}
  if(button.disabled)return;
  button.disabled=true;
@@ -231,7 +231,7 @@ async function openDesktop(op,button,name){
   const r=await call(op,name?{name}:{});
   if(!r?.target||r.opened&&(!link||!["douyin","bilibili"].includes(name)))return;
   if(r.opened)notify(L("已发送到默认浏览器","Sent to default browser"));
-  else notify(L("系统未能打开","Could not open")+" ("+r.code+")");
+  else notify(L("系统未能打开","Could not open")+(r.code?" ("+r.code+")":""));
   const copy=node("button","link",link?L("复制链接","Copy link"):L("复制路径","Copy path"));
   copy.type="button";
   copy.onclick=async()=>{

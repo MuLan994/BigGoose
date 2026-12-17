@@ -19,6 +19,7 @@ internal sealed partial class Launcher {
         public int pid;
         public long endMs;
         public string exitCode;
+        public string gpuEvidence;
         public bool? hadFg;
         bool bound;
         public void Bind(System.Diagnostics.ProcessStartInfo command){
@@ -48,6 +49,106 @@ internal sealed partial class Launcher {
         lock(recentIssues)latestRun=new RunTrace();
     }
 
+    // Retain just normalized names and numeric timings. Neither quoted paths
+    // nor additional fields from a previous process should leave the machine.
+    sealed class RenderEvidence {
+        const string Stamp=@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,16}Z\s+)?";
+        static readonly Regex Upscaler=new Regex(Stamp+@"INFO\s+larp_gpu::dlss: upscaler: the title made its FidelityFX context upscaler=""(DLSS|FSR|XeSS)""(?:\s|$)");
+        static readonly Regex Generation=new Regex(Stamp+@"INFO\s+larp_gpu::dlssfg: (?:(GooseFG|DLSS|MVFG|FSR) frame generation: on, [1-5] generated to each frame of the title \(([2-6])x\)|(?:DLSS )?frame generation: off[; ])");
+        static readonly Regex Midpoint=new Regex(Stamp+@"INFO\s+larp_gpu::dlssfg: GooseFG frame generation: first midpoint submitted\b");
+        static readonly Regex Compile=new Regex(Stamp+@"INFO\s+larp_gpu::mvfg: GooseFG frame generation: [0-9]{1,2} passes compiled ms=([0-9]{1,9})(?:\s|$)");
+        static readonly Regex Slow=new Regex(Stamp+@"(?:WARN|INFO)\s+larp_gpu::host::slow: Biggoose: slow stage\s");
+        static readonly Regex Stage=new Regex(@"(?:^|\s)stage=(dlss_create|dlss_lock|dlss_sr|dlss_rr|dlss_dispatch|dlss_release|fg_lock|fg_catchup|fg_generate|fg_present|fg_pacer|fg_backlog|texture_wait|frame_gap)(?=\s|$)");
+        static readonly Regex Timing=new Regex(@"(?:^|\s)(elapsed_ms|pending|pc_ram_free_mb|pc_commit_free_mb|card_mb|budget_mb)=([0-9]{1,10})(?=\s|$)");
+        static readonly Regex Request=new Regex(@"^LARP_(?:UPSCALER=(dlss|fsr|xess|off)|FRAME_GENERATOR=(dlss|fsr|xess|mvfg|goosefg)|FRAME_GENERATION=([2-6]x|off))\z");
+        readonly Dictionary<string,Dictionary<string,long>> peaks=new Dictionary<string,Dictionary<string,long>>();
+        string sr,fg,requestedSR,requestedFG,rate,compile;
+        bool submitted;
+        public void Observe(string line){
+            if(line.StartsWith("LARP_",StringComparison.Ordinal)){
+                var r=Request.Match(line);
+                if(r.Groups[1].Success)requestedSR=r.Groups[1].Value;
+                if(r.Groups[2].Success)requestedFG=r.Groups[2].Value;
+                if(r.Groups[3].Success)rate=r.Groups[3].Value;
+            }else if(line.Contains("Biggoose: slow stage")){
+                if(!Slow.IsMatch(line))return;
+                var stages=Stage.Matches(line);
+                if(stages.Count!=1)return;
+                string name=stages[0].Groups[1].Value;
+                var sample=new Dictionary<string,long>();
+                foreach(Match m in Timing.Matches(line)){
+                    string field=m.Groups[1].Value;
+                    if(sample.ContainsKey(field))return;
+                    sample[field]=Int64.Parse(m.Groups[2].Value,CultureInfo.InvariantCulture);
+                }
+                long ms;
+                Dictionary<string,long> previous;
+                if(sample.TryGetValue("elapsed_ms",out ms)&&ms>0&&
+                    (!peaks.TryGetValue(name,out previous)||ms>previous["elapsed_ms"]))peaks[name]=sample;
+            }else if(line.Contains("FidelityFX context")){
+                var m=Upscaler.Match(line);
+                if(m.Success)sr=m.Groups[1].Value;
+            }else if(line.Contains("frame generation:")){
+                var m=Generation.Match(line);
+                if(m.Success)fg=m.Groups[1].Success?m.Groups[1].Value+" "+m.Groups[2].Value+"x":"off";
+                if(Midpoint.IsMatch(line))submitted=true;
+                var c=Compile.Match(line);
+                if(c.Success)compile=c.Groups[1].Value;
+            }
+        }
+        public void Append(StringBuilder output,bool en){
+            if(sr!=null||fg!=null)output.AppendLine((en?"Last observed context and FG mode":"最近观察到的超分上下文与帧生成模式")+
+                " | SR="+(sr??"-")+" | FG="+(fg??"-"));
+            if((sr==null&&requestedSR!=null)||(fg==null&&(requestedFG!=null||rate!=null)))
+                output.AppendLine((en?"Requested only":"仅为请求值")+" | SR="+(requestedSR??"-")+" | FG="+(requestedFG??"-")+" "+(rate??"-"));
+            if(submitted)output.AppendLine(en?"GooseFG submitted a midpoint.":"GooseFG 已提交过中间帧。");
+            if(compile!=null)output.AppendLine("GooseFG | compile_ms="+compile);
+            if(peaks.Count==0)return;
+            output.AppendLine(en?"Peak elapsed time per stage (includes waits, intervals may overlap)":"各阶段采样最长耗时（可能重叠，含线程等待）");
+            foreach(var p in peaks.OrderByDescending(p=>p.Value["elapsed_ms"]))
+                output.AppendLine("stage="+p.Key+" | "+String.Join(" | ",p.Value.Select(v=>v.Key+"="+v.Value.ToString(CultureInfo.InvariantCulture))));
+        }
+    }
+
+    // The archive is produced before last.log is reset. Keep it entirely
+    // separate from the current exit, crash evidence and suggested actions.
+    static void AddPreviousLog(StringBuilder output,bool en,RunTrace run){
+        string folder=Path.Combine(Root,"logs"),path=Path.Combine(folder,"previous.log");
+        try{
+            if(!File.Exists(path)||((File.GetAttributes(folder)|File.GetAttributes(path))&FileAttributes.ReparsePoint)!=0)return;
+            string block;
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete)){
+                if(f.Length==0||f.Length>4*1024*1024)return;
+                block=ReadLogBlock(f,0,(int)f.Length);
+            }
+            string label=RunTrace.HistoricalLabel(block);
+            if(label==null||run!=null&&label==run.label)return;
+            string current=Path.Combine(folder,"last.log");
+            if(run==null&&File.Exists(current)){
+                using(var f=new FileStream(current,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete))
+                    if(RunTrace.HistoricalLabel(ReadLogBlock(f,0,(int)Math.Min(128,f.Length)))==label)return;
+            }
+            var window=new RuntimeWindow();
+            bool clipped=false;
+            for(int start=0;start<block.Length;){
+                int end=block.IndexOf('\n',start);
+                if(end<0)break;
+                if(end-start>0&&end-start<=2048){
+                    string line=block.Substring(start,end-start).Trim();
+                    if(start>0&&line.StartsWith("Biggoose session ",StringComparison.Ordinal))return;
+                    if(line=="[Biggoose: middle omitted]")clipped=true;
+                    window.render.Observe(line);
+                    if(line.Contains("larp_gpu::host: hitch:"))window.Observe(line);
+                }
+                start=end+1;
+            }
+            output.AppendLine().AppendLine((en?"[Archived session | previous.log | run=":"[上次留存的会话 | previous.log | run=")+label+"]");
+            if(clipped)output.AppendLine(en?"First and last sections only.":"仅含日志开头及末尾的采样。");
+            window.render.Append(output,en);
+            window.AppendHitches(output,en);
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+    }
+
     // The loader persists its fault before terminating the child. last.log is
     // buffered, so the corresponding stderr line may never reach that file.
     // Only consider the first line after an exact record boundary. Never copy
@@ -59,12 +160,34 @@ internal sealed partial class Launcher {
         static readonly Regex QueueDepth=new Regex(@"^larp: host GPU failure: host GPU device removed after ([0-9]{1,8}) submissions sent ahead of ([0-9]{1,8}) lists\b");
         bool gpu,reset,prelude,hung,removed,driver,deviceReset,noDred,pageFault,freed,noPageFault,panic;
         string exception,queue,lastOp;
+        static readonly Regex Relay=new Regex(@"^larp: host GPU failure: card wait for the relay exceeded LARP_CARD_WAIT_BOUND_S after ([1-9][0-9]{0,5}) s, submissions started ([0-9]{1,19}), finished ([0-9]{1,19})(?:;|,|\s|$)",RegexOptions.CultureInvariant);
+        string relay;
+        static readonly Regex Fence=new Regex(@"\bqueue=(graphics|compute) target=([0-9]{1,20}) graphics_done=([0-9]{1,20}) compute_done=([0-9]{1,20}) outstanding=([0-9]{1,20})(?: entries=([0-9]{1,10}) lists=([0-9]{1,10})| line=busy)(?:[; \r\n]|$)",RegexOptions.CultureInvariant);
+        string fence;
+        // 0x887A0005 by itself is the common host fatal exit, not a device diagnosis.
+        public string Kind {
+            get {
+                return pageFault?"pageFault":hung?"hung":deviceReset?"reset":driver?"driver":
+                    removed?"removed":relay!=null?"relay":null;
+            }
+        }
         public void Observe(string body){
             var ex=ExceptionCode.Match(body);
             if(ex.Success)exception=ex.Groups[1].Value;
             panic|=body.StartsWith("larp: panic on thread ",StringComparison.Ordinal);
             if(!body.StartsWith("larp: host GPU failure: ",StringComparison.Ordinal))return;
             gpu=true;
+            var timeout=Relay.Match(body);
+            if(timeout.Success){
+                ulong started=UInt64.Parse(timeout.Groups[2].Value,CultureInfo.InvariantCulture);
+                ulong finished=UInt64.Parse(timeout.Groups[3].Value,CultureInfo.InvariantCulture);
+                relay="wait_s="+timeout.Groups[1].Value+" | started="+started+" | finished="+finished+
+                    (finished<=started?" | pending="+(started-finished):"");
+                var sample=Fence.Match(body,timeout.Length-1);
+                if(sample.Success)fence="queue="+sample.Groups[1].Value+" | target="+sample.Groups[2].Value+
+                    " | graphics_done="+sample.Groups[3].Value+" | compute_done="+sample.Groups[4].Value+
+                    (sample.Groups[7].Success?" | lists="+sample.Groups[7].Value:" | line=busy");
+            }
             reset|=body.Contains("a host command list did not reset");
             prelude|=body.Contains("no host list for the submission prelude");
             var depth=QueueDepth.Match(body);
@@ -113,6 +236,11 @@ internal sealed partial class Launcher {
             if(deviceReset)output.AppendLine("DXGI_ERROR_DEVICE_RESET (0x887A0007)");
             if(driver)output.AppendLine("DXGI_ERROR_DRIVER_INTERNAL_ERROR (0x887A0020)");
             if(removed)output.AppendLine("DXGI_ERROR_DEVICE_REMOVED (0x887A0005)");
+            if(relay!=null){
+                output.AppendLine((en?"GPU relay timeout | ":"GPU 提交等待超时 | ")+relay);
+                if(fence!=null)output.AppendLine((en?"GPU fences | ":"GPU 围栏 | ")+fence);
+                if(Kind=="relay")output.AppendLine(en?"No explicit device removal reason in this record.":"此条记录未报告设备移除原因。");
+            }
             if(reset)output.AppendLine(en?"Command list reset failed.":"命令列表重置失败。");
             if(prelude)output.AppendLine(en?"Submission prelude list unavailable.":"提交前置命令列表不可用。");
             if(queue!=null)output.AppendLine((en?"In flight | ":"在途提交 | ")+queue);
@@ -127,8 +255,44 @@ internal sealed partial class Launcher {
     // A bounded sample of the newest block only. Wait counters can overlap.
     // Keep their original units and never infer a cause by adding them up.
     sealed class RuntimeWindow {
+        static readonly Regex WhiteSample=new Regex(@"^([0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:.]{8,26}Z)\s+WARN\s+larp_gpu::hdr::white_probe: Biggoose white probe: bright or non-finite scene samples frame=([0-9]{1,20}) [^\r\n]{0,270}?\bsamples=160 white=([0-9]{1,3}) invalid=([0-9]{1,3}) streak=([0-9]{1,10})(?:\s|$)",RegexOptions.CultureInvariant);
+        string whiteSummary;
+        public void SceneSample(string line){
+            var m=WhiteSample.Match(line);
+            if(!m.Success||Int32.Parse(m.Groups[3].Value)+Int32.Parse(m.Groups[4].Value)>160)return;
+            whiteSummary=m.Groups[1].Value+" | frame="+m.Groups[2].Value+" | white="+m.Groups[3].Value+
+                "/160 | invalid="+m.Groups[4].Value+" | streak="+m.Groups[5].Value;
+        }
         static readonly Regex Source=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?(?:WARN|INFO)\s+larp_gpu::(?:host: hitch: frame interval(?: exceeded threshold)? |cardmem: card memory summary )");
-        static readonly Regex Counter=new Regex(@"(?:^|\s)(dt_ms|gpu_wait_ms|thin_wait_ms|frame_wait_ms|pso_wait_ms|card_mb|budget_mb|budget_samples|at_budget_samples|min_headroom_mb|window_refused|pc_ram_free_mb|pc_commit_free_mb|committed_mb)=(-?[0-9]{1,10}(?:\.[0-9]{1,3})?)(?=\s|$)");
+        static readonly Regex Counter=new Regex(@"(?:^|\s)(dt_ms|gpu_wait_ms|thin_wait_ms|frame_wait_ms|pso_wait_ms|reflex_ms|present_ms|dlssfg_ms|prep_ms|card_mb|budget_mb|budget_samples|at_budget_samples|min_headroom_mb|window_refused|pc_ram_free_mb|pc_commit_free_mb|committed_mb)=(-?[0-9]{1,10}(?:\.[0-9]{1,3})?)(?=\s|$)");
+        public readonly RenderEvidence render=new RenderEvidence();
+        const string InfoStamp=@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+";
+        static readonly Regex Lows=new Regex(InfoStamp+@"larp_gpu::host: frame lows: samples=([0-9]{3,5}) span_us=([0-9]{1,8}) low1_mfps=([0-9]{1,10}) low01_mfps=([0-9]{1,10})$");
+        static readonly Regex Audio=new Regex(InfoStamp+@"larp_hle::modules::apu::workers: audio: worker timing since last report pool=""?(apu|dsp)""? worker=[0-9]{1,3} window_ms=[0-9]{1,13} jobs=([0-9]{1,10}) max_queue_us=([0-9]{1,13}) max_work_us=([0-9]{1,13}) max_total_us=[0-9]{1,13} queue_ge_5ms=([0-9]{1,10}) work_ge_5ms=([0-9]{1,10})$");
+        static readonly Regex TimerReset=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?WARN\s+larp_gpu::streamline: Streamline: .{0,300}dlfgPresent\.cpp:\d{1,6}\[presentCommon\] Frame rate over 100\.00ms, rese[t]{1,2}ing frame timer\b");
+        static readonly Regex Producer=new Regex(InfoStamp+@"larp_hle::modules::apu::workers::producer: audio: short title sleeps on a recent queue producer producer=ThreadId\([0-9]{1,20}\) window_ms=[0-9]{1,13} calls=([0-9]{1,10}) late_ge_1ms=([0-9]{1,10}) elapsed_ge_block=([0-9]{1,10}) worst_excess_us=([0-9]{1,13}) requested_ms=[0-9]{1,10} site=\+0x[0-9a-f]{1,8}$");
+        static readonly Regex ReflexMode=new Regex(InfoStamp+@"larp_gpu::reflex: Reflex: (?:through Streamline|low latency mode on); [^=\r\n]{1,112} (mode=(?:On|Boost|Off)|boost=(?:true|false)) optimize_markers=(true|false)$");
+        string lows,reflexMode;
+        long producerCalls,producerLate,producerBlocks,producerWorst;
+        int reflexWaits,presentWaits,timerResets,overlappingPso;
+        long minFree=Int64.MaxValue;
+        sealed class AudioStats {
+            long jobs,maxQueue,maxWork,slowQueue,slowWork;
+            public void Add(Match m) {
+                long count=Field(m,2),queued=Field(m,5),worked=Field(m,6);
+                if(count==0||queued>count||worked>count)return;
+                jobs+=count;slowQueue+=queued;slowWork+=worked;
+                maxQueue=Math.Max(maxQueue,Field(m,3));maxWork=Math.Max(maxWork,Field(m,4));
+            }
+            public bool HasData {get{return jobs!=0;}}
+            public void Append(StringBuilder output,bool en,string pool) {
+                if(!HasData)return;
+                output.AppendLine((en?"Audio worker samples | ":"音频线程采样 | ")+pool+" | jobs="+jobs+
+                    " | max_queue_us="+maxQueue+" | max_work_us="+maxWork+" | queue_ge_5ms="+slowQueue+" | work_ge_5ms="+slowWork);
+            }
+        }
+        readonly AudioStats apu=new AudioStats(),dsp=new AudioStats();
+        static long Field(Match m,int i){return Int64.Parse(m.Groups[i].Value,CultureInfo.InvariantCulture);}
         double worst;
         int hitches;
         string waits,vram;
@@ -138,6 +302,10 @@ internal sealed partial class Launcher {
         static readonly Regex SkipPresent=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?WARN\s+larp_gpu::streamline: Streamline: .{0,300}dlfgPresent\.cpp:\d{1,6}\[presentFrame\] (Out of order frame|Couldn't lock the mutex on sync present) - will skip the present\.$");
         static readonly Regex DrawSample=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+larp_gpu::host: [0-9.]{1,12} fps, .{1,512} draws/frame; dropped per frame: ([0-9]{1,10}) without a host pipeline \([0-9]{1,10} being made\), ([0-9]{1,10}) indirect executions$");
         int orderSkips,lockSkips,drawReports,pipelineDrops,indirectDrops,memoryReports,overBudget;
+        // list.rs emits this warning once per signature. A single mesh dispatch
+        // (draw.rs, argument 10) may disappear in the rounded frame averages.
+        static readonly Regex MeshDispatchWarning=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S{9,22}\s+)?WARN\s+larp_gpu::list: indirect execution: dropped \(said once per signature\) stride=[0-9]{1,10} args=\[\[10, [0-9]{1,10}, [0-9]{1,10}, [0-9]{1,10}\]\] max=[0-9]{1,10}(?: |$)");
+        long? lastMeshWarning;
         double largestExcess;
         string budgetHits;
         static readonly Regex PipelineSample=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+larp_gpu::pipeline::make: pipelines: startup summary ");
@@ -149,7 +317,33 @@ internal sealed partial class Launcher {
         static readonly Regex CardWait=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?WARN\s+larp_gpu::host::cardwait: card wait ended .*?\bms=([0-9]{1,10})(?:\s|$)");
         static readonly Regex ScopeRecord=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+larp_gpu::pipeline::blobs: pipeline blobs: cache scope scope=""(windows|windows-pix|memory)""$");
         static readonly Regex FsrContext=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?INFO\s+larp_gpu::dlssfg: AMD FSR interpolation: requesting first context deferred_frames=([1-3])$");
-        string reuse,drain,workers,limit,recovered,scope,deferred;
+        string reuse,packed,drain,workers,limit,recovered,scope,deferred;
+        string resolution,markedHitch;
+        static readonly Regex Resolution=new Regex(@"^[1-9][0-9]{2,4}x[1-9][0-9]{2,4}\z",RegexOptions.IgnoreCase);
+        public void ObserveResolution(string line){
+            const string key="LARP_RESOLUTION=";
+            if(resolution!=null||!line.StartsWith(key,StringComparison.Ordinal))return;
+            string size=line.Substring(key.Length);
+            if(Resolution.IsMatch(size))resolution=size;
+        }
+        public void CompareResolution(StringBuilder output,bool en,string saved){
+            if(resolution==null||saved==null||!Resolution.IsMatch(saved)||String.Equals(resolution,saved,StringComparison.OrdinalIgnoreCase))return;
+            output.AppendLine((en?"Resolution mismatch | saved ":"分辨率不一致 | 当前保存 ")+saved+
+                (en?" | logged launch ":" | 日志中的启动值 ")+resolution);
+            output.AppendLine(en?"Exit the game, start from this launcher and export again after reproducing the issue.":
+                "请完全退出游戏，从此启动器重新启动，复现后立即导出。本次样本不能验证当前设置的效果。");
+        }
+        static readonly Regex Marker=new Regex(@"^[0-9T:.\-]{19,27}Z\s+INFO\s+larp_hle::modules::gameinput: Biggoose: user marker\z");
+        // Captures are accepted only next to a genuine marker, never from arbitrary title text.
+        static readonly Regex FrameSnapshot=new Regex(
+            @"^[0-9T:.\-]{19,27}Z\s+INFO\s+larp_hle::modules::gameinput: Biggoose: frame snapshot v1 "+
+            @"(frames=([0-9]{1,3}) span_ms=[0-9]{1,8}\.[0-9] fps=(?:-1|[0-9]{1,7})\.[0-9] "+
+            @"p99_ms=(?:-1|[0-9]{1,5})\.[0-9] worst_ms=(?:-1|[0-9]{1,5})\.[0-9] over50=([0-9]{1,3}) over100=([0-9]{1,3}) "+
+            @"fg=(?:Off|XeSS|GooseFG|MVFG|FSR|DLSS) fg_mult=[1-9] gpu_pct=(?:-1|100|[0-9]{1,2}) "+
+            @"vram_used_mib=(?:-1|[0-9]{1,7}) vram_target_mib=(?:-1|[0-9]{1,7}) vram_budget_mib=(?:-1|[0-9]{1,7}))\z");
+        string snapshot;
+        long markerMs,lastHitchMs;
+        string lastHitch;
         bool stalled;
         long cardWait;
         readonly long endMs;
@@ -175,6 +369,7 @@ internal sealed partial class Launcher {
             if(!entry.Success)return;
             switch(entry.Groups[1].Value){
                 case "pipelines: startup cache reuse":
+                    packed=Counters(line,"packed_reads","packed_writes","packed_failures")??packed;
                     reuse=Counters(line,"loaded_with_blob","made_without","no_entry","damaged","refused","write_failed","shader_hits","shader_misses")??reuse;break;
                 case "pipelines: startup queue drained, switching to steady workers":
                     drain=Counters(line,"made","skipped_with_blob","manifest_skipped","preload_ram_skipped")??drain;break;
@@ -188,31 +383,41 @@ internal sealed partial class Launcher {
             }
         }
         public void ObserveStartupBlock(string block){
-            // Skip both cut edges and ignore everything except pipeline markers.
+            // Skip both cut edges. Peak timings tolerate the overlap with head and tail.
             int start=block.IndexOf('\n')+1;
             while(start>0&&start<block.Length){
                 int end=block.IndexOf('\n',start);
                 if(end<0)break;
                 if(end-start<=2048&&(block.IndexOf("larp_gpu::pipeline::",start,end-start,StringComparison.Ordinal)>=0||
-                    block.IndexOf("larp_gpu::dlssfg:",start,end-start,StringComparison.Ordinal)>=0))
+                    block.IndexOf("larp_gpu::dlss",start,end-start,StringComparison.Ordinal)>=0||
+                    block.IndexOf("larp_gpu::mvfg:",start,end-start,StringComparison.Ordinal)>=0||
+                    block.IndexOf("Biggoose: slow stage",start,end-start,StringComparison.Ordinal)>=0))
                     ObserveDetails(block.Substring(start,end-start).TrimEnd('\r'),false);
                 start=end+1;
             }
         }
-        bool InWindow(string line,out long timestamp){
+        static bool ReadStamp(string line,out long timestamp){
             timestamp=0;
-            if(endMs<=0)return true;
             int index=line.IndexOf(' ');
             DateTimeOffset stamp;
             if(index<20||index>28||line[index-1]!='Z'||!DateTimeOffset.TryParseExact(line.Substring(0,index),
                 "yyyy-MM-dd'T'HH:mm:ss.FFFFFFF'Z'",CultureInfo.InvariantCulture,DateTimeStyles.AssumeUniversal,out stamp))return false;
             timestamp=stamp.ToUnixTimeMilliseconds();
-            return timestamp>=endMs-60000&&timestamp<=endMs;
+            return true;
+        }
+        bool InWindow(string line,out long timestamp){
+            if(endMs<=0){timestamp=0;return true;}
+            return ReadStamp(line,out timestamp)&&timestamp>=endMs-60000&&timestamp<=endMs;
         }
 
         // Only forward complete sets of engine counters, never trailing text.
         // A submission is one call. The hitch line sums calls across a frame.
         public void ObserveDetails(string line,bool recent){
+            render.Observe(line);
+            if(line.Contains("optimize_markers=")){
+                var setting=ReflexMode.Match(line);
+                if(setting.Success)reflexMode=setting.Groups[1].Value+" | optimize_markers="+setting.Groups[2].Value;
+            }
             if(line.Contains("larp_gpu::pipeline::"))ObserveStartup(line);
             if(line.Contains("AMD FSR interpolation:")){
                 var context=FsrContext.Match(line);
@@ -272,6 +477,49 @@ internal sealed partial class Launcher {
         }
         public void Observe(string line){
             long timestamp;
+            if(line.EndsWith("Biggoose: user marker",StringComparison.Ordinal)){
+                if(Marker.IsMatch(line)&&ReadStamp(line,out timestamp)&&timestamp>markerMs&&(endMs<=0||timestamp<=endMs)){
+                    markerMs=timestamp;
+                    snapshot=null;
+                    markedHitch=lastHitchMs<=timestamp&&timestamp-lastHitchMs<=5000?lastHitch:null;
+                }
+                return;
+            }
+            if(line.Length<=420&&markerMs>0&&snapshot==null&&line.Contains("Biggoose: frame snapshot v1 ")){
+                var match=FrameSnapshot.Match(line);
+                if(match.Success&&ReadStamp(line,out timestamp)&&timestamp>=markerMs&&timestamp-markerMs<=1000&&
+                    (endMs<=0||timestamp<=endMs)&&Field(match,2)<=120&&Field(match,3)<=Field(match,2)&&Field(match,4)<=Field(match,3))
+                    snapshot=match.Groups[1].Value;
+                return;
+            }
+            if(line.Contains("audio: short title sleeps")){
+                if(!InWindow(line,out timestamp))return;
+                var p=Producer.Match(line);
+                if(p.Success&&Field(p,2)<=Field(p,1)&&Field(p,3)<=Field(p,1)){
+                    producerCalls+=Field(p,1);producerLate+=Field(p,2);producerBlocks+=Field(p,3);
+                    producerWorst=Math.Max(producerWorst,Field(p,4));
+                }
+                return;
+            }
+            if(line.Contains("frame lows:")||line.Contains("audio: worker timing")||line.Contains("[presentCommon] Frame rate over")){
+                if(!InWindow(line,out timestamp))return;
+                var low=Lows.Match(line);
+                if(low.Success){
+                    long samples=Field(low,1),span=Field(low,2),one=Field(low,3),tenth=Field(low,4);
+                    if(samples>=100&&samples<=16384&&span>0&&span<=60000000&&one>=tenth&&tenth>0&&one<=1000000000)
+                        lows=String.Format(CultureInfo.InvariantCulture,"{0:0.000} s | samples={1} | 1% Low={2:0.00} FPS | 0.1% Low={3:0.00} FPS",span/1000000.0,samples,one/1000.0,tenth/1000.0);
+                    return;
+                }
+                var audio=Audio.Match(line);
+                if(audio.Success)(audio.Groups[1].Value=="apu"?apu:dsp).Add(audio);
+                else if(TimerReset.IsMatch(line))timerResets++;
+                return;
+            }
+            if(line.Contains("indirect execution: dropped")){
+                if(MeshDispatchWarning.IsMatch(line)&&InWindow(line,out timestamp))
+                    lastMeshWarning=Math.Max(lastMeshWarning??0,timestamp);
+                return;
+            }
             if(line.Contains("will skip the present.")||line.Contains("dropped per frame:")){
                 if(!InWindow(line,out timestamp))return;
                 var skip=SkipPresent.Match(line);
@@ -300,13 +548,27 @@ internal sealed partial class Launcher {
             if(line.Contains("larp_gpu::host: hitch:")){
                 double dt;
                 if(!values.TryGetValue("dt_ms",out dt)||dt<=0)return;
+                if(timestamp!=0||ReadStamp(line,out timestamp)){
+                    lastHitchMs=timestamp;
+                    lastHitch=String.Join(" | ",new[]{"dt_ms","gpu_wait_ms","thin_wait_ms","pso_wait_ms"}
+                        .Where(k=>values.ContainsKey(k)).Select(k=>k+"="+values[k].ToString("0.###",CultureInfo.InvariantCulture)));
+                }
                 hitches++;
+                // These are separate signals. Concurrent PSO waits can exceed
+                // elapsed time. Never turn their sum into a frame duration.
+                double timer;
+                if(dt>=65&&values.TryGetValue("reflex_ms",out timer)&&timer>=dt/2&&timer<=dt)reflexWaits++;
+                if(values.TryGetValue("present_ms",out timer)&&timer>=100&&timer<=dt)presentWaits++;
+                if(values.TryGetValue("pso_wait_ms",out timer)&&timer>dt)overlappingPso++;
                 ObserveWaits(dt,values);
                 if(dt<worst)return;
                 worst=dt;
-                waits=String.Join(" | ",values.Where(p=>p.Key.EndsWith("_wait_ms",StringComparison.Ordinal))
+                waits=String.Join(" | ",values.Where(p=>p.Key.EndsWith("_wait_ms",StringComparison.Ordinal)||p.Key=="present_ms"||p.Key=="reflex_ms"||p.Key=="dlssfg_ms"||p.Key=="prep_ms")
                     .OrderByDescending(p=>p.Value).Select(p=>p.Key+"="+p.Value.ToString("0.###",CultureInfo.InvariantCulture)));
-            }else if(values.ContainsKey("card_mb")&&values.ContainsKey("budget_mb")&&values["budget_mb"]>0){
+            }else{
+                double free;
+                if(values.TryGetValue("pc_ram_free_mb",out free))minFree=Math.Min(minFree,(long)free);
+                if(!values.ContainsKey("card_mb")||!values.ContainsKey("budget_mb")||values["budget_mb"]<=0)return;
                 memoryReports++;
                 double excess=values["card_mb"]-values["budget_mb"];
                 if(excess>0){overBudget++;largestExcess=Math.Max(largestExcess,excess);}
@@ -316,7 +578,16 @@ internal sealed partial class Launcher {
                     .Select(p=>p.Key+"="+p.Value.ToString(CultureInfo.InvariantCulture)));
             }
         }
+        public void AppendHitches(StringBuilder output,bool en){
+            if(hitches==0)return;
+            output.AppendLine((en?"Hitch reports ":"卡顿记录 ")+hitches+(en?" | longest interval ":" | 最长间隔 ")+
+                worst.ToString("0.###",CultureInfo.InvariantCulture)+" ms");
+            if(!String.IsNullOrEmpty(waits))output.AppendLine((en?"Waits for that interval (may overlap) | ":"该间隔等待项（可能重叠） | ")+waits);
+        }
         public void Append(StringBuilder output,bool en){
+            render.Append(output,en);
+            if(whiteSummary!=null)output.AppendLine((en?"Scene brightness sample (possible flash) | ":"场景亮度异常采样（可能为正常闪光） | ")+whiteSummary);
+            if(reflexMode!=null)output.AppendLine((en?"Last observed Reflex configuration | ":"最近采样到的 Reflex 设置 | ")+reflexMode);
             if(scope!=null)output.AppendLine((en?"Driver cache scope | ":"驱动缓存范围 | ")+scope);
             if(deferred!=null)output.AppendLine((en?"AMD FSR first interpolation context requested | ":"AMD FSR 首次请求插帧上下文 | ")+"deferred_frames="+deferred);
             if(workers!=null)output.AppendLine((en?"Initial pipeline workers | ":"初始管线线程 | ")+workers);
@@ -324,40 +595,67 @@ internal sealed partial class Launcher {
             if(recovered!=null)output.AppendLine((en?"Last sampled worker recovery | ":"采样中最近一次恢复并发 | ")+recovered);
             if(stalled)output.AppendLine(en?"Pipeline queue reported no progress for 30 s.":"管线队列报告连续 30 秒无进展。");
             if(reuse!=null)output.AppendLine((en?"Startup driver cache and shader translations | ":"启动时驱动缓存与着色器翻译 | ")+reuse);
+            if(packed!=null)output.AppendLine((en?"Packed PSO cache | ":"聚合管线缓存 | ")+packed);
+            if(markerMs>0){
+                output.AppendLine((en?"Latest sampled Ctrl+F12 marker | ":"最近一次采样到的 Ctrl+F12 标记 | ")+
+                    DateTimeOffset.FromUnixTimeMilliseconds(markerMs).ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture));
+                if(snapshot!=null)output.AppendLine((en?"Real frames before marker (-1 unavailable) | ":"标记前真实帧（-1 表示无数据） | ")+snapshot);
+                if(markedHitch!=null)output.AppendLine((en?"Last sampled hitch up to 5 s before marker | ":"标记前 5 秒内最近一次采样到的卡顿 | ")+markedHitch);
+            }
             if(drain!=null)output.AppendLine((en?"Startup queue (skipped does not mean loaded) | ":"启动队列（跳过不代表已加载） | ")+drain);
             if(startup!=null)output.AppendLine((en?"Pipeline startup (worker times overlap) | ":"管线启动（线程累计时间有重叠） | ")+startup);
             if(endMs>0)output.AppendLine(en?"[Timestamped samples from the final 60 s before exit]":"[退出前 60 秒内带时间戳的采样]");
             if(cardWait>0)output.AppendLine((en?"Longest completed GPU wait | ":"已结束的最长 GPU 等待 | ")+cardWait+" ms");
             if(submission!=null)output.AppendLine((en?"Slowest sampled list submission (µs) | ":"采样中最慢的一次命令列表提交（微秒） | ")+submission);
-            if(hitches==0&&vram==null&&drawReports==0&&orderSkips+lockSkips==0){
+            if(hitches==0&&vram==null&&drawReports==0&&!lastMeshWarning.HasValue&&orderSkips+lockSkips==0&&lows==null&&!apu.HasData&&!dsp.HasData&&timerResets==0&&minFree==Int64.MaxValue&&producerCalls==0){
                 if(endMs>0&&cardWait==0&&submission==null)output.AppendLine(en?"No matching performance samples.":"未找到匹配的性能采样。");
                 return;
             }
             if(endMs<=0)output.AppendLine(en?"[Performance in recent log sample]":"[近期日志片段的性能摘要]");
+            if(lows!=null)output.AppendLine((en?"Latest base-frame window | ":"最新基础帧窗口 | ")+lows);
+            apu.Append(output,en,"APU");dsp.Append(output,en,"DSP");
+            if(producerCalls>0)output.AppendLine((en?"Audio producer sleep samples":"音频任务提交线程休眠采样")+
+                " | calls="+producerCalls+" | late_ge_1ms="+producerLate+" | elapsed_ge_block="+producerBlocks+" | worst_excess_us="+producerWorst);
+            if(apu.HasData||dsp.HasData||producerCalls>0)output.AppendLine(en?"Worker times cannot establish an audio output underrun.":"音频线程耗时无法单独证明播放设备发生了断音。");
+            if(minFree!=Int64.MaxValue)output.AppendLine((en?"Minimum sampled free RAM | ":"采样中最低可用物理内存 | ")+minFree+" MiB");
+            if(reflexWaits+presentWaits+timerResets+overlappingPso>0)
+                output.AppendLine((en?"Separate counts, may overlap":"各项独立计数，可能重叠")+" | reflex_half_interval="+reflexWaits+
+                    " | present_ge_100ms="+presentWaits+" | dlss_timer_resets="+timerResets+" | pso_sum_gt_interval="+overlappingPso);
             if(orderSkips+lockSkips>0)output.AppendLine((en?"DLSS FG skip warnings":"DLSS 帧生成跳过显示警告")+
                 " | out_of_order="+orderSkips+" | sync_lock="+lockSkips);
             if(drawReports>0)output.AppendLine((en?"Reports with nonzero rounded drops per frame":"每帧平均丢弃量取整后非零的报告数")+
                 " | missing_pipeline="+pipelineDrops+"/"+drawReports+" | indirect="+indirectDrops+"/"+drawReports);
+            if(lastMeshWarning.HasValue){
+                output.Append(en?"Skipped mesh dispatch warning (once per signature)":"网格调度被跳过的警告（每种指令签名只记录一次）");
+                if(lastMeshWarning.Value>0)output.Append(" | last_utc="+DateTimeOffset.FromUnixTimeMilliseconds(lastMeshWarning.Value)
+                    .ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'",CultureInfo.InvariantCulture));
+                output.AppendLine();
+            }
             if(overBudget>0)output.AppendLine((en?"Above VRAM budget ":"显存超预算采样 ")+overBudget+"/"+memoryReports+
                 " | peak_excess_mb="+largestExcess.ToString("0.###",CultureInfo.InvariantCulture));
-            if(hitches>0){
-                output.AppendLine((en?"Hitch reports ":"卡顿记录 ")+hitches+(en?" | longest interval ":" | 最长间隔 ")+
-                    worst.ToString("0.###",CultureInfo.InvariantCulture)+" ms");
-                if(!String.IsNullOrEmpty(waits))output.AppendLine((en?"Waits for that interval (may overlap) | ":"该间隔等待项（可能重叠） | ")+waits);
-            }
+            AppendHitches(output,en);
             if(vram!=null)output.AppendLine((en?"Latest VRAM window (_mb in MiB) | ":"最近显存窗口（_mb 单位为 MiB） | ")+vram);
             if(memoryMs>0)output.AppendLine((en?"Memory sample age at exit | ":"内存采样距退出 | ")+(endMs-memoryMs)+" ms");
             int hits=Math.Max(pipelineHeavy,Math.Max(gpuHeavy,submitHeavy));
             bool recurring=hits>=3&&hits*2>longFrames;
-            if(!recurring&&budgetHits==null)return;
+            if(!recurring&&budgetHits==null&&reflexWaits<3&&presentWaits<3&&overlappingPso<3)return;
             output.AppendLine(en?"[Checks to try | same scene, one change at a time | cause unconfirmed]":
                 "[排查建议 | 在同一场景逐项对照，原因尚未确认]");
+            if(reflexWaits>=3)output.AppendLine(en?"Repeated Reflex waits. With FSR frame generation, try switching only Reflex off. DLSS frame generation requires Reflex.":
+                "多次长帧伴随 Reflex 等待。若使用 FSR 帧生成，先单独关闭 Reflex 对比。DLSS 帧生成需要 Reflex。");
+            if(presentWaits>=3)output.AppendLine(en?"Repeated long presents. Keep upscaling and compare with frame generation off.":
+                "多次画面提交耗时超过或达到 100 毫秒。保留超分，单独关闭帧生成对比。");
+            if(overlappingPso>=3&&!(recurring&&hits==pipelineHeavy))output.AppendLine(en?"Overlapping pipeline waits. Keep the cache and repeat the route after warmup.":
+                "多次出现并行管线等待。保留缓存，热身后重走同一路线。");
             if(recurring){
                 string evidence=en?hits+"/"+longFrames+" intervals ≥100 ms had a wait ≥50% | ":
                     "长帧（≥100 ms）共 "+longFrames+" 次，其中 "+hits+" 次该项计时占比 ≥50% | ";
                 if(hits==pipelineHeavy)output.AppendLine(evidence+"pso_wait_ms | "+(en?
                     "Keep the cache and repeat the route after pipeline compilation. Compare pipeline waits.":
                     "保留缓存，等管线编译完成后重走同一路线，对比管线等待时间。"));
+                else if(hits==gpuHeavy&&overBudget>0)output.AppendLine(evidence+"gpu_wait_ms | "+(en?
+                    "VRAM also exceeded budget in this sample. Keep the cache. Test with frame generation off first. If output exceeds 1080p, compare at 1920×1080.":
+                    "采样中还出现了显存超预算。保留缓存，先关闭帧生成对比。若输出高于 1080p，再改为 1920×1080 复测。"));
                 else if(hits==gpuHeavy)output.AppendLine(evidence+"gpu_wait_ms | "+(en?
                     "Lower Render quality one step if available. Compare GPU waits.":
                     "若有更低档位，将「渲染质量」调低一档，对比 GPU 等待时间。"));

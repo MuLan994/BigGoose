@@ -34,11 +34,17 @@ function paintStats(){
  $("stat-tail").textContent="P95  "+metric(s.p95," ms")+"  ·  P99  "+metric(s.p99," ms");
  $("stat-memory").textContent=metric(s.used==null?null:s.used/1024," GiB",2);
  $("stat-budget").textContent=s.budget?L("可用预算 ","Budget ")+metric(s.budget/1024," GiB"):tr("专用显存")+"  "+$("vram").textContent;
+ const excess=Number.isFinite(s.used)&&Number.isFinite(s.budget)&&s.budget>0?s.used-s.budget:0;
+ $("stat-memory").classList.toggle("over-budget",excess>0);
  $("stat-pending").textContent=s.pending==null?"—":s.pending.toLocaleString(language);
  $("stat-speed").textContent=s.throughput!=null?metric(s.throughput,L(" 条/秒"," / s")):L("编译队列","Compile queue");
  $("stat-range").textContent=list.length?L("最低 ","Min ")+metric(Math.min(...list))+L("   ·   最高 ","   ·   Max ")+metric(Math.max(...list))+" FPS":"";
  $("stat-count").textContent=list.length?L("最近 "+list.length+" 组，每组约 5 秒","Last "+list.length+" intervals, about 5 s each"):"";
- $("stat-note").textContent=s.pending>0?L("包含管线编译时的画面","Includes pipeline compilation"):L("按游戏渲染帧统计","Based on rendered frames");
+ $("stat-note").classList.toggle("over-budget",excess>0);
+ $("stat-note").textContent=excess>0?
+  L("最近一次显存采样超出预算 "+Math.ceil(excess)+" MiB，可先关闭帧生成对比。",
+    "Last VRAM sample exceeded budget by "+Math.ceil(excess)+" MiB. Try turning off frame generation."):
+  s.pending>0?L("包含管线编译时的画面","Includes pipeline compilation"):L("按游戏渲染帧统计","Based on rendered frames");
  $("stat-empty").hidden=list.length>0;
  $("stat-empty").textContent=s.unavailable?L("记录暂不可用","Temporarily unavailable"):L("等待首组帧率数据","Waiting for frame statistics");
  drawTrend();

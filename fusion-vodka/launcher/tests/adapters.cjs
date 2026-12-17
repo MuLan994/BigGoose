@@ -20,6 +20,15 @@ async function exercise(page,code){
   };
   const current=()=>[$("upscaler").value,$("generator").value,$("generation").value,sr().disabled];
   const data={};
+  init(amd,{"display.resolution":"2560x1440","display.mode":"quality","frame.generator":"fsr","frame.generation":"2x","memory.texture_detail":"full","memory.stream_percent":"50"});
+  data.caution=[graphicsFit(fitInputs()).risk,window.writes.length];
+  await recommend();
+  data.conservative=["resolution","quality","base","generation","texture","stream"].map(id=>$(id).value);
+  for(const [gib,size] of [[8,"1280x720"],[8,"3440x1440"],[12,"2560x1440"]]){
+   init({...amd,gib},{"display.resolution":size});
+   await recommend();
+   if($("resolution").value!==size)throw Error("unexpected resolution change "+size);
+  }
   data.low=storageWarning({freeGiB:20,systemFreeGiB:3.5,profileFreeGiB:-1},english());
   data.okSpace=storageWarning({freeGiB:20,profileFreeGiB:null},english());
   init(amd,{"display.upscaler":"xess","frame.generator":"mvfg","frame.generation":"4x"});
@@ -29,6 +38,29 @@ async function exercise(page,code){
   data.amdLabel=sr().title;
   $("generation").value="4x";await persistGraphics();
   data.optIn=current();
+  $("generator").value="goosefg";await $("generator").onchange();
+  data.gooseWrite=window.writes.at(-1);
+  fillForm();home();
+  await Promise.resolve();
+  data.goose=current();
+  data.gooseUI=[Array.from($("generation").options,o=>o.value),$("generation-range").max,$("ghost-row").hidden,
+   $("generator").selectedOptions[0].textContent,$("generator-help").textContent,$("fg-help").textContent,
+   generationValid(),$("render-summary").textContent.includes("GooseFG 2×")];
+  setLanguage(lang==="en"?"zh-CN":"en",false);await Promise.resolve();
+  data.gooseLanguage=[$("generator").selectedOptions[0].textContent,$("generator-help").textContent];
+  setLanguage(lang,false);
+  for(const key of ["streamline","xess","fg"])state.components[key].ready=false;
+  setRates("6x",true);updateActions();
+  data.gooseNoLib=[maxGeneration("goosefg"),$("generator").selectedOptions[0].disabled,automaticGenerator(2),$("generation").value];
+  for(const key of ["streamline","xess","fg"])state.components[key].ready=true;
+  $("generator").value="mvfg";await $("generator").onchange();
+  data.gooseLeave=[window.writes.at(-1),$("ghost-row").hidden];
+  init(amd,{"frame.generation":"default"});
+  $("generator").value="goosefg";await $("generator").onchange();
+  data.gooseDefault=current();
+  $("generation").value="2x";await persistGraphics();
+  $("upscaler").value="off";await persistGraphics();
+  data.gooseOff=[...current(),$("generation").disabled,generationValid()];
   init(amd,{},true);
   data.notice=$("setup-fsr").textContent;
   data.noImplicitSave=window.writes.length===0&&!Object.keys(changes()).length;
@@ -92,7 +124,20 @@ async function exercise(page,code){
  assert.equal(results.okSpace,"");
  assert.deepEqual(results.manual,["xess","mvfg","4x",true]);
  assert.deepEqual(results.amd,["fsr","mvfg","off",true]);
+ assert.deepEqual(results.caution,["tight",0]);
+ assert.deepEqual(results.conservative,["1920x1080","balanced","30","off","1 level down","40"]);
  assert.deepEqual(results.optIn,["fsr","mvfg","4x",true]);
+ assert.deepEqual(results.gooseWrite,{"frame.generator":"goosefg","frame.generation":"2x"});
+ assert.deepEqual(results.goose,["fsr","goosefg","2x",true]);
+ assert.deepEqual(results.gooseUI,[["off","2x"],"1",true,
+  code==="en"?"GooseFG (Preview)":"GooseFG（实验版）",
+  code==="en"?"Built in. No extra FG files.":"内置帧生成器，无需额外下载",
+  code==="en"?"2× only. Requires upscaling.":"仅支持 2×，需开启超分",true,true]);
+ assert.deepEqual(results.gooseNoLib,[2,false,"mvfg","2x"]);
+ assert.deepEqual(results.gooseLanguage,code==="en"?["GooseFG（实验版）","内置帧生成器，无需额外下载"]:["GooseFG (Preview)","Built in. No extra FG files."]);
+ assert.deepEqual(results.gooseLeave,[{"frame.generator":"mvfg","frame.generation":"2x"},false]);
+ assert.deepEqual(results.gooseDefault,["fsr","goosefg","off",true]);
+ assert.deepEqual(results.gooseOff,["off","goosefg","off",true,true,true]);
  assert.match(results.amdLabel,code==="en"?/unavailable/:/不支持/);
  assert.match(results.notice,code==="en"?/without overwriting/:/未改写/);
  assert.equal(results.noImplicitSave,true);
@@ -134,9 +179,10 @@ async function exercise(page,code){
   page.on("pageerror",e=>errors.push(e.message));
   await page.addInitScript(()=>{
    localStorage.setItem(location.pathname+":language","en");
-   let reply;
+   // The settings bridge and updater both subscribe to WebView messages.
+   const listeners=new Set();
    window.chrome.webview={
-    addEventListener(_,fn){reply=fn;},
+    addEventListener(event,fn){if(event==="message")listeners.add(fn);},
     postMessage({op,ticket,changes}){
      if(op==="save"){
       window.writes.push(changes);
@@ -145,7 +191,7 @@ async function exercise(page,code){
      const initial={config:{exists:true,game:true,values:{...preview.values}},engine:true,confirmed:true,
       components:Object.fromEntries(["bindings","dlss","fsr","fg","streamline","xess","xessSR","mfg","int8"].map(k=>[k,{ready:true}]))};
      const data=op==="open"?initial:op==="advanced"?null:state;
-     queueMicrotask(()=>reply({data:{ticket,ok:true,data}}));
+     queueMicrotask(()=>listeners.forEach(reply=>reply({data:{ticket,ok:true,data}})));
     }
    };
   });

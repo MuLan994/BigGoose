@@ -22,6 +22,7 @@ const deviceOptionsUI=(()=>{
    ["allowTearing","允许画面撕裂","Allow tearing","垂直同步开启时此项暂停生效","Inactive while VSync is on"]
   ]],
   ["渲染与诊断","Rendering and diagnostics",[
+   ["lowMemory","低内存模式","Low RAM mode","限制编译并发和后台预取，减少内存峰值。首次编译可能更久。","Limits compilation and background prefetch to reduce peak memory. Initial compilation may take longer."],
    ["reflectionFix","反光拖影修正","Reflection trails","车漆、镜面和湿地面重影时用兼容模式。默认已启用，外部设置优先。","Use Safe for trails on cars, mirrors and wet roads. Default is safe unless overridden externally.",
     [["safe","兼容","Safe"],["original","原路径","Original"]]],
    ["shoreFix","海滩与水面闪烁","Shoreline flicker","默认仅修正特定图块。海岸仍有黑块时试全局兼容，可能降低帧率。","Default targets specific tiles. For black patches try broad compatibility. May reduce FPS.",
@@ -37,7 +38,8 @@ const deviceOptionsUI=(()=>{
    ["mipBias","纹理采样偏移","Sampler mip bias","与游戏内偏移叠加。值越低，闪烁风险越高","Adds to in-game bias. Lower values may shimmer.",
     [["auto","按缩放自动","Auto by scale"],["auto-soft","柔和自动","Auto soft"],
      ...["-2","-1.5","-1","-0.75","-0.5","-0.25","0","0.25","0.5","0.75","1","1.5","2"].map(v=>[v,Number(v)>0?"+"+v:v])]],
-   ["gpuCrashDiagnostics","显卡崩溃诊断","GPU crash details","详细模式可能降低性能","Full diagnostics may reduce performance",
+   ["audioTiming","音频卡顿诊断","Audio timing","重启游戏后记录解码、混响的排队和处理耗时。不会录音，排查后可关闭。","Restart the game to log queue and processing times for decoding and reverb. No audio is recorded."],
+   ["gpuCrashDiagnostics","显卡崩溃诊断","GPU crash details","开启后检查场景白屏和异常亮度，只写统计值。详细模式可能降低性能。","Samples the scene for abnormal brightness. Only statistics are logged. Full mode may reduce performance.",
     [["off","关","Off"],["hw","基础","Basic"],["on","详细","Full"]]]
   ]],
   ["DualSense 手柄","DualSense controller",[
@@ -141,7 +143,7 @@ const deviceOptionsUI=(()=>{
   if(root.firstChild&&root.dataset.language===language){update();return;}
   const expanded=[...root.querySelectorAll("details")].map(d=>d.open);
   const panel=node("section","panel integration");
-  const header=node("div","card-head"),status=node("small"),reset=node("button","link",label("恢复默认","Reset"));
+  const header=node("div","card-head"),status=node("small"),reset=node("button","link",label("仅重置本组","Reset this group"));
   reset.type="button";reset.id="device-reset";status.id="device-status";
   reset.onclick=()=>{
    saved={};
@@ -190,7 +192,12 @@ const deviceOptionsUI=(()=>{
  document.addEventListener("change",e=>{
   if(e.target.id==="input-mode"||e.target.id==="upscaler")update();
  });
- return {read,render,update};
+ function reload(){
+  saved=null;previous=undefined;
+  $("device-options").replaceChildren();
+  render();
+ }
+ return {read,render,update,reload};
 })();
 function renderDeviceOptions(){deviceOptionsUI.render();}
 function readDeviceOptions(){return deviceOptionsUI.read();}

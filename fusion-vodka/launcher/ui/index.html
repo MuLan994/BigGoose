@@ -4,16 +4,19 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Biggoose 2.1</title>
+  <title>Biggoose 2.2</title>
   <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="integration.css">
+  <script src="updates.js" defer></script>
+  <script src="settings-history.js" defer></script>
   <script src="activity.js" defer></script><script src="workspace.js" defer></script><script src="desktop.js" defer></script><script src="keymap.js" defer></script><script src="language.js" defer></script><script src="controls.js" defer></script><script src="advanced.js" defer></script><script src="device-options.js" defer></script><script src="session-log.js" defer></script><script src="app.js" defer></script><link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="transfers.css"><link rel="stylesheet" href="keymap.css">
   <link rel="stylesheet" href="device.css"><link rel="stylesheet" href="advanced.css"><link rel="stylesheet" href="device-options.css"><link rel="stylesheet" href="session-log.css">
+  <link rel="stylesheet" href="updates.css">
 </head>
 <body>
   <aside class="rail">
     <div class="brand" data-drag>
       <svg viewBox="0 0 42 42" width="39" height="39" aria-hidden="true"><path fill="#88c7ff" d="M3 17c6 3 11 3 16 1-3-9 2-15 9-15 5 0 9 3 9 8l-8 2c-1 4 6 8 5 15-2 12-25 14-30-2l10 1Q7 25 3 17Z"/><path fill="#ffc087" d="m34 9 8 4-9 2z"/><circle cx="29" cy="8.5" r="1.7" fill="#101829"/><path fill="#142339" d="M10 22q7 2 15-2-2 10-15 2Z"/></svg>
-      <div><strong>Biggoose</strong><small>LAUNCHER &nbsp; 2.1</small></div>
+      <div><strong>Biggoose</strong><small>LAUNCHER &nbsp; 2.2</small></div>
     </div>
     <nav aria-label="主导航">
       <span class="section-label">游戏</span>
@@ -24,6 +27,7 @@
       <span class="section-label">工具</span>
       <button data-page="transfer"><b data-icon="folder"></b>数据迁移</button>
       <button type="button" data-page="logs"><b data-icon="pulse"></b>运行日志</button>
+      <button type="button" id="launcher-updates" aria-haspopup="dialog" aria-controls="update-sheet"><b data-icon="download"></b><span></span></button>
     </nav>
     <div class="author-links" role="group" aria-labelledby="follow-label">
       <span id="follow-label">关注作者</span>
@@ -88,6 +92,7 @@
             <button type="button" id="copy-diagnostic" class="secondary"><b data-icon="copy"></b>复制诊断信息</button>
             <button type="button" id="log-folder" class="secondary"><b data-icon="folder"></b>打开日志文件夹</button>
             <button type="button" id="export-log" class="secondary"><b data-icon="download"></b>导出运行日志</button>
+            <button type="button" id="export-feedback" class="secondary"><b data-icon="picture"></b>附图反馈</button>
           </div>
         </div>
         <details id="log-metrics"><summary><span class="metrics-label">性能详情</span>
@@ -187,13 +192,28 @@
           <button data-jump="device-options">设备与启动</button>
           <button data-jump="local-options">本机设置</button>
         </div>
+        <section id="settings-actions" aria-labelledby="profiles-title">
+          <div class="profiles-tools">
+            <h3 id="profiles-title"></h3>
+            <button class="link" type="button" id="import-graphics" aria-haspopup="dialog" aria-controls="graphics-preview"></button>
+            <button class="link" type="button" id="export-graphics"></button>
+            <button class="secondary" type="button" id="reset-settings"></button>
+          </div>
+          <div class="profiles-tools">
+            <input type="text" id="settings-name" maxlength="24" autocomplete="off" spellcheck="false">
+            <button class="link" type="button" id="capture-settings"></button>
+            <select id="settings-history" aria-label="Settings history" data-dropdown hidden></select>
+            <button class="link" type="button" id="rename-settings" hidden></button>
+            <button class="link" type="button" id="undo-settings" hidden></button>
+          </div>
+        </section>
         <div id="detail-slot"></div><div id="advanced"></div>
         <section class="panel integration" id="render-options">
           <div class="card-head"><h3>渲染与预取</h3><small>自动保存，下次启动生效</small></div>
           <div class="fields">
             <div class="form-row"><label for="workers">绘制指令录制线程<small>建议按 CPU 自动分配，增加线程可能加重争用</small></label><select id="workers"><option value="auto">自动分配</option><option value="5">5 · 原始值</option><option value="6">6 线程</option><option value="7">7 线程</option><option value="8">8 线程</option></select></div>
             <div class="form-row"><label for="prefetch">管线编译策略<small id="prefetch-help">额外预取会增加后台编译开销</small></label><select id="prefetch"><option value="auto">智能编译 · 参考绘制历史</option><option value="off">完整编译 · 保留全部遮罩预测</option><option value="related">预取关联管线</option><option value="both">预取关联与转场管线</option><option value="lazy">按需编译 · 回放绘制历史</option></select></div>
-            <div class="form-row"><label for="overlay">游戏内帧率<small>F9 切换显示，括号内为帧生成输出</small></label><select id="overlay"><option value="off">关闭</option><option value="mini">精简</option><option value="full">详细</option></select></div>
+            <div class="form-row"><label for="overlay">游戏内帧率<small>F9 切换显示，基础帧率与输出帧率分行显示</small></label><select id="overlay"><option value="off">关闭</option><option value="mini">精简</option><option value="full">详细</option></select></div>
             <div class="form-row" id="ghost-row"><label for="ghost">MVFG 拖影抑制<small>数值越高，对运动区域的检查越严格</small></label><select id="ghost"><option value="0">默认</option><option value="25">25%</option><option value="50">50%</option><option value="75">75%</option><option value="100">100%</option></select></div>
             <div class="form-row" id="fsr-row"><label for="fsr-version">FSR 超分版本<small>运行库未提供指定版本时自动选择</small></label><select id="fsr-version"><option value="auto">自动选择</option><option value="3.1">FSR 3.1</option><option value="4.0">FSR 4.0</option></select></div>
           </div>
@@ -207,7 +227,21 @@
         </section>
       </section>
       <section id="graphics" class="panel">
-        <div class="card-head"><h3 id="graphics-title">快捷画面设置</h3><span id="saved-state" role="status"></span><button id="recommend" class="link"><b data-icon="spark"></b>采用显卡推荐</button><button class="link" id="all-settings" data-go="display">全部设置 →</button></div>
+        <div class="card-head"><h3 id="graphics-title">快捷画面设置</h3><span id="saved-state" role="status"></span>
+          <div class="tune-tools">
+            <button id="recommend" class="link"><b data-icon="spark"></b>采用显卡推荐</button>
+            <button type="button" class="link" id="tune-light"></button>
+            <button type="button" class="link" id="tune-detail"></button>
+          </div>
+          <button class="link" id="all-settings" data-go="display">全部设置 →</button>
+        </div>
+        <div id="memory-fit" hidden>
+          <span id="fit-title"></span>
+          <div class="fit-track" aria-hidden="true"><i></i></div>
+          <span id="fit-summary"></span>
+          <button class="link" id="fit-apply" type="button" hidden></button>
+          <small id="fit-note" hidden></small>
+        </div>
         <div class="fields">
           <div class="form-row"><label for="resolution">输出分辨率<small>游戏窗口的输出尺寸</small></label><select id="resolution"></select></div>
           <div class="form-row"><label for="upscaler">超分方式<small id="sr-note">可与下面的帧生成方式独立选择</small></label><select id="upscaler"></select></div>
@@ -235,13 +269,6 @@
           <div class="form-row detail-only"><label for="stream">纹理流送预算<small>适用于低于 10 GiB 且未指定固定预算的显卡</small></label><select id="stream"></select></div>
           <div class="form-row detail-only"><label for="quad-wait">遮罩变体编译<small>光源附近闪块时可试同步等待，首次编译可能卡顿</small></label><select id="quad-wait"></select></div>
         </div>
-        <div id="memory-fit" hidden>
-          <span id="fit-title"></span>
-          <div class="fit-track" aria-hidden="true"><i></i></div>
-          <span id="fit-summary"></span>
-          <button class="link" id="fit-apply" type="button" hidden></button>
-          <small id="fit-note" hidden></small>
-        </div>
       </section>
     </div>
   </main>
@@ -250,12 +277,17 @@
     <div class="actions"><button class="icon-btn" id="audit" aria-label="启动核验" title="启动核验" data-go="setup"><b data-icon="shield"></b></button><button class="primary" id="launch"><b data-icon="play"></b>启动游戏</button></div>
         
   </footer>
+  <dialog class="sheet" id="graphics-preview" aria-labelledby="share-title">
+    <div class="sheet-title"><h2 id="share-title"></h2><button data-dismiss class="icon-btn" aria-label="关闭"><b data-icon="close"></b></button></div>
+    <div class="sheet-body"><p id="share-note"></p><div id="share-diff"></div><p id="share-warning" role="alert" hidden></p></div>
+    <div class="sheet-actions"><button class="link" type="button" data-dismiss id="share-cancel"></button><button class="primary" type="button" id="apply-graphics"></button></div>
+  </dialog>
   <dialog class="sheet" id="palette" aria-label="搜索设置和工具">
     <div class="query"><b data-icon="search"></b><input id="query" type="search" autocomplete="off" placeholder="搜索设置和工具" aria-label="搜索设置和工具"><button class="link" data-dismiss>Esc</button></div>
     <div id="results" class="sheet-body"></div>
   </dialog>
   <dialog id="welcome" class="sheet" aria-labelledby="welcome-title">
-    <div class="sheet-title" data-drag><span class="edition">BIGGOOSE &nbsp; / &nbsp; 2.1</span><button data-exit class="link">退出启动器</button></div>
+    <div class="sheet-title" data-drag><span class="edition">BIGGOOSE &nbsp; / &nbsp; 2.2</span><button data-exit class="link">退出启动器</button></div>
     <div class="sheet-body">
       <div id="welcome-logo"></div>
       <div class="steps"><b>1</b> 语言 / Language <i></i> <span>2</span> 启动核验</div>
@@ -296,6 +328,30 @@
     <div class="sheet-title"><h2 id="copy-title">确认复制</h2><button data-dismiss class="icon-btn" aria-label="取消复制"><b data-icon="close"></b></button></div>
     <div class="sheet-body"><p id="copy-source"></p><p id="copy-note"></p></div>
     <div class="sheet-actions"><button class="link" data-dismiss>取消</button><button class="primary" id="do-copy">确认复制</button></div>
+  </dialog>
+  <dialog id="update-sheet" class="sheet" aria-labelledby="update-title">
+    <div class="sheet-title">
+      <h2 id="update-title"></h2>
+      <select id="update-language" aria-label="语言 / Language"><option value="zh-CN">中文</option><option value="en">EN</option></select>
+      <button data-dismiss class="icon-btn" aria-label="关闭"><b data-icon="close"></b></button>
+    </div>
+    <div class="sheet-body">
+      <section id="update-card">
+        <b id="update-symbol" data-icon="download"></b>
+        <div><strong id="update-status" role="status"></strong><p id="update-version"></p></div>
+        <progress id="update-progress" max="100" value="0" aria-labelledby="update-status" hidden></progress>
+      </section>
+      <p id="update-hint"></p>
+      <section id="update-changes" hidden><h3 id="update-caption"></h3><div id="update-notes" tabindex="0"></div></section>
+      <label class="switch-row"><span id="update-auto-label"></span><input id="update-auto" type="checkbox" role="switch"></label>
+    </div>
+    <div class="sheet-actions">
+      <button class="link" id="update-release"></button>
+      <button class="secondary" id="update-check"></button>
+      <button class="secondary" id="update-cancel" hidden></button>
+      <button class="primary" id="update-download" hidden></button>
+      <button class="primary" id="update-install" hidden></button>
+    </div>
   </dialog>
   <div id="message" role="status" hidden></div>
 </body>

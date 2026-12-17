@@ -15,9 +15,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.1.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.1")]
+[assembly: System.Reflection.AssemblyVersion("2.2.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.2.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.2")]
 
 internal sealed partial class Launcher : Form {
     static readonly string Root = AppDomain.CurrentDomain.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar);
@@ -32,13 +32,13 @@ internal sealed partial class Launcher : Form {
         {"memory.texture_detail",new[]{"full","1 level down","2 levels down"}},
         {"frame.reflex",new[]{"off","on","boost"}},
         {"frame.base_fps", new[]{"20","30","40","60"}},
-        {"frame.generator", new[]{"default","fsr","dlss","mvfg","xess"}},
+        {"frame.generator", new[]{"default","fsr","dlss","mvfg","xess","goosefg"}},
         {"frame.generation", new[]{"default","off","2x","3x","4x","5x","6x"}},
         {"perf.quad_variant_wait", new[]{"off","on"}},
         {"display.upscaler", new[]{"dlss","fsr","xess","off"}},
         {"display.sharpening", new[]{"0","0.1","0.2","0.3","0.4","0.5","0.6","0.7","0.8","0.9","1"}},
         {"display.mode", new[]{"native","ultra quality","quality","balanced","performance","ultra performance"}},
-        {"display.resolution", new[]{"1280x720","1280x800","1664x936","1680x1050","1920x1080","1920x1200","2560x1440","2560x1600","3440x1440","3840x2160","3840x2400"}}
+        {"display.resolution", new[]{"1280x720","1280x800","1664x936","1680x1050","1920x1080","1920x1200","2560x1080","2560x1440","2560x1600","3440x1440","3840x1600","3840x2160","3840x2400","5120x1440","5120x2160"}}
     };
     static readonly Regex Setting = new Regex(@"^(\s*([\w]+)\s*=\s*)([^;#\r\n]*?)([ \t]*(?:[;#].*)?)$");
     WebView2 view;
@@ -55,12 +55,14 @@ internal sealed partial class Launcher : Form {
         Application.SetCompatibleTextRenderingDefault(false);
         bool first;
         using (var mutex = new System.Threading.Mutex(true, @"Local\FusionLauncher-" + InstallId, out first)) {
-            if (first) Application.Run(new Launcher());
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.1");
+            if (first) {
+                if(BeginUpdateSession())Application.Run(new Launcher());
+            }
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.2");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.1";
+        Text = "Biggoose 2.2";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -71,6 +73,11 @@ internal sealed partial class Launcher : Form {
         FormClosing+=(s,e)=>{ ++cacheRequest; if(copying){ e.Cancel=true; MessageBox.Show(this,"正在写入数据，完成后可关闭。","Biggoose"); } };
         Shown += Init;
         Resize += WindowActivity;
+        if(probeId!=null)Enabled=false;
+        FormClosed+=(s,e)=>{
+            if(checkUpdate!=null)checkUpdate.Cancel();
+            if(download!=null)download.Cancel();
+        };
     }
     async Task OpenView(string data) {
         var env = await CoreWebView2Environment.CreateAsync(null,data);
@@ -119,93 +126,256 @@ internal sealed partial class Launcher : Form {
         } catch (Exception ex) {
             if(IsDisposed || Disposing) return;
             if(view!=null) { view.Dispose(); view=null; }
+            if(probeId!=null){Close();return;}
             ShowBasicLauncher(ex);
         }
     }
+    NativeDesk basic;
     void ShowBasicLauncher(Exception failure) {
-        FormBorderStyle=FormBorderStyle.FixedSingle;
-        var panel=new FlowLayoutPanel { Dock=DockStyle.Fill, FlowDirection=FlowDirection.TopDown,
-            WrapContents=false, AutoScroll=true, Padding=new Padding(32), ForeColor=Color.WhiteSmoke };
-        Controls.Add(panel);
-        panel.Controls.Add(new Label {Text="Biggoose 2.1",AutoSize=true,Font=new Font(Font.FontFamily,20)});
-        panel.Controls.Add(new Label {Text="简易启动台    ·    WebView2 初始化失败（0x"+failure.HResult.ToString("X8")+"）",AutoSize=true});
-        var trainer=new CheckBox {Text="单人游戏 · 启用 WorldSmith（F4） · worldsmith by worldsmithh",AutoSize=true,Checked=launchSettings.trainer};
-        panel.Controls.Add(trainer);
-        panel.Controls.Add(new Label {Text="主机档位",AutoSize=true});
-        var model=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=250,AccessibleName="主机档位"};
-        model.Items.AddRange(new[]{"Series S","Series X"});
-        model.SelectedIndex=launchSettings.model=="series-x"?1:0;
-        panel.Controls.Add(model);
-        panel.Controls.Add(new Label {Text="基础帧率上限",AutoSize=true,Margin=new Padding(3,18,3,3)});
-        var fps=new ComboBox {DropDownStyle=ComboBoxStyle.DropDownList,Width=250,AccessibleName="基础帧率上限"};
-        panel.Controls.Add(fps);
-        var actions=new FlowLayoutPanel {AutoSize=true,Margin=new Padding(0,18,0,12)};
-        panel.Controls.Add(actions);
-        var status=new Label {AutoSize=true,MaximumSize=new Size(600,0)};
-        panel.Controls.Add(status);
-        EventHandler remember=(s,e)=>{
-            try{launchSettings.Save(model.SelectedIndex==1?"series-x":"series-s",trainer.Checked);}
-            catch(Exception ex){status.Text="无法保存启动选项。"+ex.Message;}
-        };
-        model.SelectedIndexChanged+=remember;
-        trainer.CheckedChanged+=remember;
-        string revision="";
-        Action reload=()=>{
-            try {
-                var bytes=File.ReadAllBytes(ConfigPath);
-                var vals=Values(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
-                string current;
-                vals.TryGetValue("frame.base_fps",out current);
-                fps.Items.Clear();fps.Items.AddRange(Choices["frame.base_fps"]);
-                if(current!=null && !fps.Items.Contains(current)) fps.Items.Add(current);
-                fps.SelectedItem=current;
-                revision=Fingerprint(bytes);
-                status.Text=GameFiles.HasExe(EffectiveDirectory())?"可启动":"请打开 INI 检查游戏目录。";
-            } catch(Exception ex) { revision="";fps.Items.Clear();status.Text=ex.Message; }
-        };
-        Action<string,Action> button=(label,action)=>{
-            var b=new Button {Text=label,AutoSize=true,ForeColor=Color.Black,UseVisualStyleBackColor=true};
-            b.Click+=(s,e)=>{try{action();}catch(Exception ex){status.Text=ex.Message;}};
-            actions.Controls.Add(b);
-        };
-        button("保存帧率",()=>{
-            if(fps.SelectedItem==null) throw new InvalidDataException("请先选择基础帧率。");
-            Save(new Dictionary<string,object>{{"revision",revision},{"changes",new Dictionary<string,object>{{"frame.base_fps",fps.SelectedItem}}}});
-            reload();status.Text="基础帧率已保存。";
-        });
-        button("打开 INI",OpenConfig);
-        button("刷新配置",reload);
         RecordIssue("WebView2",failure.Message+" (0x"+failure.HResult.ToString("X8")+")");
-        button("导出运行日志",()=>ExportRuntimeLog(false));
-        if(adapter!=null&&adapter.nvidia)button("设置 1024 MiB（需管理员权限）",()=>{
-            if(!HeapSufficient(DriverHeap("")))DriverHeap("1024");
-            status.Text="着色器堆已达标，请重新核验。";
-        });
-        var checkButton=new Button { Text="重新核验",AutoSize=true,ForeColor=Color.Black,UseVisualStyleBackColor=true };
-        var playButton=new Button { Text="启动游戏",Enabled=false,AutoSize=true,ForeColor=Color.Black,UseVisualStyleBackColor=true };
-        actions.Controls.Add(checkButton);actions.Controls.Add(playButton);
-        checkButton.Click+=async (sender,args)=>{
-            playButton.Enabled=false;actions.Enabled=false;fps.Enabled=false;
-            status.Text="正在核验文件、运行组件并查找旧存档和管线…";
+        FormBorderStyle=FormBorderStyle.Sizable;
+        var bounds=Screen.FromControl(this).WorkingArea;
+        using(var graphics=CreateGraphics()){
+            float scale=graphics.DpiX/96f;
+            MinimumSize=new Size(Math.Min(bounds.Width,420),Math.Min(bounds.Height,340));
+            ClientSize=new Size(Math.Min(bounds.Width-24,(int)(810*scale)),Math.Min(bounds.Height-64,(int)(460*scale)));
+        }
+        CenterToScreen();
+        basic=new NativeDesk(this,failure.HResult);
+        Controls.Add(basic);
+        basic.BeginChecks();
+    }
+    // The fallback is a view over the same INI, profile, driver and setup gates.
+    // It never reads browser storage or enables third-party extensions.
+    sealed class NativeDesk : FlowLayoutPanel {
+        readonly Launcher host;
+        readonly List<Action> translate=new List<Action>();
+        readonly ComboBox model=new ComboBox(),fps=new ComboBox(),sr=new ComboBox(),rate=new ComboBox();
+        readonly CheckBox trainer=new CheckBox();
+        readonly Label status=new Label {AutoSize=true},game=new Label {AutoSize=true};
+        readonly Button browse,check,play,heap,share;
+        readonly FlowLayoutPanel options;
+        readonly ToolTip directoryTip=new ToolTip();
+        string revision,noticeEn="",noticeZh="",generator="";
+        bool filling,waiting,running,verified;
+        bool English {get{return host.launchSettings.language=="en";}}
+        string L(string en,string zh){return English?en:zh;}
+        void Bind(Control control,string en,string zh){
+            translate.Add(()=>control.Text=L(en,zh));
+        }
+        FlowLayoutPanel Row(){
+            var row=new FlowLayoutPanel {AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,Margin=new Padding(0,4,0,4)};
+            Controls.Add(row);return row;
+        }
+        Button ActionButton(FlowLayoutPanel row,string id,string en,string zh){
+            var b=new Button {Name=id,AutoSize=true,AutoSizeMode=AutoSizeMode.GrowAndShrink,FlatStyle=FlatStyle.Flat,
+                Padding=new Padding(9,4,9,4),BackColor=Color.FromArgb(37,53,80),ForeColor=Color.WhiteSmoke};
+            b.FlatAppearance.BorderColor=Color.FromArgb(64,91,128);
+            Bind(b,en,zh);row.Controls.Add(b);return b;
+        }
+        void Picker(ComboBox box,string id,string en,string zh){
+            var cell=new FlowLayoutPanel {FlowDirection=FlowDirection.TopDown,WrapContents=false,AutoSize=true,
+                AutoSizeMode=AutoSizeMode.GrowAndShrink,Padding=new Padding(8),BackColor=Color.FromArgb(26,35,53)};
+            var label=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
+            Bind(label,en,zh);translate.Add(()=>box.AccessibleName=label.Text);
+            box.Name=id;box.Width=Font.Height*8;box.DropDownStyle=ComboBoxStyle.DropDownList;
+            box.FlatStyle=FlatStyle.Flat;box.ForeColor=ForeColor;box.BackColor=Color.FromArgb(40,57,84);
+            cell.Controls.Add(label);cell.Controls.Add(box);options.Controls.Add(cell);
+        }
+        void FitRows(){
+            int width=Math.Max(160,ClientSize.Width-Padding.Horizontal-SystemInformation.VerticalScrollBarWidth-8);
+            foreach(Control row in Controls)row.MaximumSize=new Size(width,0);
+        }
+        internal NativeDesk(Launcher owner,int error){
+            host=owner;
+            Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
+            ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
+            var header=Row();
+            var name=new Label {AutoSize=true,Text="Biggoose  2.2",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            header.Controls.Add(name);
+            var language=ActionButton(header,"language","简体中文","English");
+            var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
+            string code=" · WebView2  0x"+error.ToString("X8");
+            Bind(cause,"Basic mode · Web interface unavailable"+code,"简易模式 · 网页界面未能加载"+code);
+            Controls.Add(cause);
+            var folder=Row();
+            browse=ActionButton(folder,"directory","Choose game folder","选择游戏目录");
+            game.Margin=new Padding(5,10,3,4);game.ForeColor=Color.LightSteelBlue;game.UseMnemonic=false;
+            folder.Controls.Add(game);
+            Disposed+=(s,e)=>directoryTip.Dispose();
+            options=Row();
+            Picker(model,"model","Console","主机机型");
+            Picker(fps,"fps","Base FPS cap","基础帧率上限");
+            Picker(sr,"sr","Upscaling","超分方式");
+            Picker(rate,"rate","Frame generation","帧生成倍率");
+            model.Items.AddRange(new[]{"Series S","Series X"});
+            var preference=Row();
+            trainer.AutoSize=true;trainer.Name="trainer";Bind(trainer,"WorldSmith · Single player (F4)","WorldSmith · 单人修改器（F4）");
+            preference.Controls.Add(trainer);
+            var hint=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue,Margin=new Padding(13,4,0,0)};
+            Bind(hint,"Changes save automatically","选择后自动保存");preference.Controls.Add(hint);
+            var tools=Row();
+            var config=ActionButton(tools,"config","Open INI","打开 INI");
+            share=ActionButton(tools,"share","Export graphics","导出画面");
+            var log=ActionButton(tools,"log","Export log","导出运行日志");
+            var footer=Row();
+            check=ActionButton(footer,"check","Refresh and check","刷新并核验");
+            heap=ActionButton(footer,"heap","Set 1024 MiB (admin)","设为 1024 MiB（需管理员权限）");
+            heap.Visible=false;
+            play=ActionButton(footer,"play","Play","启动游戏");
+            play.BackColor=Color.FromArgb(255,185,142);play.ForeColor=Color.FromArgb(37,25,32);
+            play.FlatAppearance.BorderSize=0;play.Enabled=false;
+            status.Margin=new Padding(4,8,0,6);status.Name="status";Controls.Add(status);
+            Resize+=(sender,e)=>FitRows();
+            language.Click+=(sender,e)=>{
+                try{
+                    var p=host.launchSettings;
+                    p.Save(p.model,p.trainer,English?"zh-CN":"en");
+                    RefreshLabels();
+                }catch(Exception ex){Failure(ex);}
+            };
+            config.Click+=(s,e)=>{try{host.OpenConfig();}catch(Exception ex){Failure(ex);}};
+            log.Click+=(s,e)=>{try{host.ExportRuntimeLog(English);}catch(Exception ex){Failure(ex);}};
+            share.Click+=(s,e)=>{try{host.ShareGraphics(true,English);}catch(Exception ex){Failure(ex);}};
+            browse.Click+=async(s,e)=>{
+                try{if(host.PickGameDirectory(revision,English))await Verify(false);}
+                catch(Exception ex){Failure(ex);}
+            };
+            model.SelectedIndexChanged+=Changed;trainer.CheckedChanged+=Changed;
+            fps.SelectedIndexChanged+=Changed;sr.SelectedIndexChanged+=Changed;rate.SelectedIndexChanged+=Changed;
+            check.Click+=async(s,e)=>await Verify(false);
+            play.Click+=async(s,e)=>await Verify(true);
+            heap.Click+=async(s,e)=>{
+                if(waiting||running||host.Busy()||host.adapter==null||!host.adapter.nvidia||!IsProcessorFeaturePresent(40))return;
+                SetWaiting(true);host.changingHeap=true;
+                Say("Checking the NVIDIA driver profile…","正在核对 NVIDIA 驱动设置…");
+                try{await Task.Run(()=>{if(!HeapSufficient(DriverHeap("")))DriverHeap("1024");});}
+                catch(Exception ex){Failure(ex);return;}
+                finally{host.changingHeap=false;if(!IsDisposed)SetWaiting(false);}
+                if(!IsDisposed)await Verify(false);
+            };
+            RefreshLabels();
+        }
+        void RefreshLabels(){
+            foreach(var action in translate)action();
+            if(rate.Tag!=null){
+                filling=true;
+                try{
+                    int index=rate.SelectedIndex;
+                    string[] keys=(string[])rate.Tag;
+                    for(int i=0;i<keys.Length;i++)rate.Items[i]=RateCaption(keys[i]);
+                    rate.SelectedIndex=index;
+                }finally{filling=false;}
+            }
+            status.Text=L(noticeEn,noticeZh);FitRows();
+        }
+        string RateCaption(string v){
+            if(v=="off")return L("Off","关闭");
+            if(v=="default")return L("Game default","沿用游戏");
+            string label=generator=="default"?L("Auto","自动"):generator=="goosefg"?"GooseFG":generator=="xess"?"XeSS":generator.ToUpperInvariant();
+            return label+"  "+v.Replace('x','×');
+        }
+        void Say(string en,string zh,bool error=false){
+            noticeEn=en;noticeZh=zh;
+            status.ForeColor=error?Color.LightSalmon:Color.Aquamarine;status.Text=L(en,zh);
+        }
+        void Failure(Exception ex){
+            if(IsDisposed)return;
+            host.RecordIssue("native",ex.Message);verified=false;play.Enabled=false;
+            Say("Action failed. Refresh and retry, or export the log. (0x"+ex.HResult.ToString("X8")+")",
+                "操作失败，请刷新后重试或导出日志。"+ex.Message,true);
+        }
+        void SetWaiting(bool busy){
+            waiting=busy;
+            bool idle=!busy&&!running;
+            options.Enabled=trainer.Enabled=share.Enabled=idle&&revision!=null;
+            browse.Enabled=idle&&revision!=null&&Environment.GetEnvironmentVariable("LARP_GAME_DIR")==null;
+            check.Enabled=heap.Enabled=idle;
+            play.Enabled=idle&&verified;
+        }
+        static void SelectValue(ComboBox box,IEnumerable<string> choices,string selected,Func<string,string> caption){
+            var keys=choices.ToArray();box.Tag=keys;
+            box.Items.Clear();box.Items.AddRange(keys.Select(caption).ToArray());box.SelectedIndex=Array.IndexOf(keys,selected);
+        }
+        void LoadSettings(){
+            revision=null;filling=true;
             try{
-                var report=await InspectSetup("auto");
-                if(IsDisposed||Disposing)return;
-                if(report.ready){
-                    string game=EffectiveDirectory();
-                    await ScanForSetup(game,GameFiles.Title(game));
-                    if(IsDisposed||Disposing)return;
-                    ConfirmSetup(checkedRevision,"auto");
-                    playButton.Enabled=true;
+                var bytes=File.ReadAllBytes(ConfigPath);
+                var values=GraphicsValues(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+                if(host.adapter!=null)host.adapter.ResolveGraphics(values);
+                Func<string,string> get=key=>values.ContainsKey(key)?values[key]:"";
+                // Long installation paths can occupy the entire small window.
+                // Keep them available on hover, never in the summary or a screenshot.
+                string dir=EffectiveDirectory();
+                browse.Visible=Environment.GetEnvironmentVariable("LARP_GAME_DIR")==null;
+                game.Text=(browse.Visible?"":"LARP_GAME_DIR   ·   ")+(GameFiles.HasExe(dir)?"":"…  ")+"game_scarlett_master.exe";
+                directoryTip.SetToolTip(game,dir);
+                model.SelectedIndex=host.launchSettings.model=="series-x"?1:0;trainer.Checked=host.launchSettings.trainer;
+                SelectValue(fps,Choices["frame.base_fps"],get("frame.base_fps"),v=>v+" FPS");
+                var srKeys=Choices["display.upscaler"].Where(v=>v!="dlss"||host.adapter==null||!host.adapter.dlssUnavailable);
+                SelectValue(sr,srKeys,get("display.upscaler"),v=>v=="xess"?"XeSS":v=="off"?"TAAU":v.ToUpperInvariant());
+                string gen=get("frame.generator"),limit=get("frame.generation");
+                int cap=gen=="goosefg"||gen=="fsr"?2:gen=="dlss"?DlssCap(host.adapter,"stock"):
+                    gen=="xess"?(host.adapter==null?2:host.adapter.xessMultiplier):6;
+                var rates=Choices["frame.generation"].Where(v=>v=="off"||v==limit||v=="default"&&gen=="default"||v.EndsWith("x")&&v[0]-'0'<=cap);
+                generator=gen;
+                SelectValue(rate,rates,limit,RateCaption);
+                rate.Enabled=get("display.upscaler")!="off";
+                revision=Fingerprint(bytes);
+            }finally{filling=false;}
+        }
+        async void Changed(object sender,EventArgs e){
+            if(filling||waiting||running)return;
+            try{
+                if(sender==model||sender==trainer)host.launchSettings.Save(model.SelectedIndex==1?"series-x":"series-s",trainer.Checked);
+                else {
+                    var box=(ComboBox)sender;
+                    string key=box==fps?"frame.base_fps":box==sr?"display.upscaler":"frame.generation";
+                    string value=((string[])box.Tag)[box.SelectedIndex];
+                    host.Save(new Dictionary<string,object>{{"revision",revision},{"changes",new Dictionary<string,object>{{key,value}}}});
                 }
-                status.Text=report.game+"  "+report.runtime+"  "+report.storage+"  "+report.heapError;
-            }catch(Exception ex){RecordIssue("check",ex.Message);status.Text=ex.Message;}
-            finally{if(!IsDisposed){actions.Enabled=true;fps.Enabled=true;}}
-        };
-        playButton.Click+=(sender,args)=>{
-            try{Launch("auto",trainer:trainer.Checked,model:model.SelectedIndex==1?"series-x":"series-s");status.Text=activity;}
-            catch(Exception ex){RecordIssue("launch",ex.Message);status.Text=ex.Message;}
-        };
-        reload();checkButton.PerformClick();
+                await Verify(false);
+            }catch(Exception ex){try{LoadSettings();}catch{}Failure(ex);}
+        }
+        internal async void BeginChecks(){await Verify(false);}
+        internal void SessionEnded(){running=false;BeginChecks();}
+        async Task Verify(bool launch){
+            if(waiting||running||IsDisposed||launch&&!verified)return;
+            verified=false;host.approvedDirectory=null;SetWaiting(true);
+            try{
+                if(host.Busy())throw new IOException("请先退出游戏。");
+                string displayed=revision;
+                LoadSettings();
+                if(launch&&revision!=displayed)throw new IOException("配置已更改，请重新核验。");
+                Say("1 / 2   Checking files, runtime and storage…","1 / 2   正在核验游戏文件、运行组件和存储…");
+                var report=await host.InspectSetup("auto");
+                if(IsDisposed)return;
+                heap.Visible=!report.heapOk&&report.heapBytes>=0;
+                if(!report.ready){
+                    string reason=!report.gameOk?"Choose the folder containing game_scarlett_master.exe and all game files.":
+                        !report.runtimeOk?"Check the installation, graphics options and INI. Export a log for details.":
+                        !report.storageOk?"The settings, cache, saves and log folders must be writable.":
+                        "NVIDIA shader heap requires at least 1024 MiB. Check your driver or set it as administrator.";
+                    Say(reason,report.problem,true);return;
+                }
+                if(host.checkedRevision!=revision)throw new IOException("配置已更改，请重新核验。");
+                string folder=EffectiveDirectory();
+                if(host.scannedDirectory!=folder){
+                    Say("2 / 2   Looking for saves and pipeline caches…","2 / 2   正在查找存档和管线缓存…");
+                    await host.ScanForSetup(folder,GameFiles.Title(folder));
+                    if(IsDisposed)return;
+                }
+                host.ConfirmSetup(revision,"auto");
+                verified=true;
+                if(launch){
+                    host.BeginLaunch();
+                    host.Launch("auto",trainer:host.launchSettings.trainer,report:report,model:host.launchSettings.model,language:host.launchSettings.language);
+                    running=true;
+                    Say("Game running · F9 stats / F10 settings","游戏运行中 · F9 性能显示 / F10 设置");
+                }else Say("Ready · Files, runtime, storage and cache scan checked.","核验通过 · 游戏文件、运行组件、存储与缓存查找已确认。");
+            }catch(Exception ex){Failure(ex);}
+            finally{if(!IsDisposed)SetWaiting(false);}
+        }
     }
     static string Fingerprint(byte[] bytes) {
         using(var sha=SHA256.Create()) return BitConverter.ToString(sha.ComputeHash(bytes)).Replace("-","");
@@ -229,11 +399,27 @@ internal sealed partial class Launcher : Form {
         Visit(content,(key,m)=>{values[key]=m.Groups[3].Value.Trim();return m.Value;});
         return values;
     }
+    // A profile copied from another provider may still request 3–6x.
+    // Show and launch the same effective rate, retaining raw values in diagnostics.
+    static bool ApplyGooseRate(Dictionary<string,string> values) {
+        string backend,rate,upscale;
+        if(!values.TryGetValue("frame.generator",out backend)||!String.Equals(backend,"goosefg",StringComparison.OrdinalIgnoreCase))return false;
+        values["frame.generator"]="goosefg";
+        if(!values.TryGetValue("frame.generation",out rate))return false;
+        bool disabled=values.TryGetValue("display.upscaler",out upscale)&&String.Equals(upscale,"off",StringComparison.OrdinalIgnoreCase);
+        values["frame.generation"]=!disabled&&Regex.IsMatch(rate,"^[2-6]x$",RegexOptions.IgnoreCase)?"2x":"off";
+        return values["frame.generation"]!=rate;
+    }
+    static Dictionary<string,string> GraphicsValues(string content) {
+        var values=Values(content);
+        ApplyGooseRate(values);
+        return values;
+    }
     // Keep both launcher windows in sync without changing the game's configuration
     // revision or including personal preferences in the distribution.
     internal sealed class LaunchSettings {
         readonly string path;
-        internal string model="series-s";
+        internal string model="series-s",language="en";
         internal bool trainer;
         internal LaunchSettings(string file){
             path=file;
@@ -242,18 +428,22 @@ internal sealed partial class Launcher : Form {
                 var prefs=Values(File.ReadAllText(file));
                 string value;
                 if(prefs.TryGetValue("launch.model",out value)&&value=="series-x")model=value;
+                if(prefs.TryGetValue("launch.language",out value)&&value=="zh-CN")language=value;
                 trainer=prefs.TryGetValue("launch.trainer",out value)&&value=="on";
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        internal void Save(string selected,bool enabled){
+        internal void Save(string selected,bool enabled,string locale=null){
             if(selected!="series-s"&&selected!="series-x")throw new InvalidDataException("Invalid console model.");
+            locale=locale??language;
+            if(locale!="en"&&locale!="zh-CN")throw new InvalidDataException("Invalid language.");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
-                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\n");
+                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\nlanguage="+locale+"\r\n");
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
                 model=selected;
                 trainer=enabled;
+                language=locale;
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
     }
@@ -268,7 +458,7 @@ internal sealed partial class Launcher : Form {
         string path=ConfigPath;
         if(!File.Exists(path)) return new {exists=false};
         var bytes=File.ReadAllBytes(path);
-        var vals=Values(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
+        var vals=GraphicsValues(Encoding.UTF8.GetString(bytes).TrimStart('\uFEFF'));
         string dir;
         if(!vals.TryGetValue("paths.game_dir",out dir)) dir="";
         dir=Environment.GetEnvironmentVariable("LARP_GAME_DIR") ?? dir.Trim('"');
@@ -309,7 +499,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 and 2.1.
+        // The completed setup schema is shared by 2.0, 2.1 and 2.2.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -341,6 +531,7 @@ internal sealed partial class Launcher : Form {
         return new {
             consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
+            gpuEvidence=run==null?null:run.gpuEvidence,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
             busy=Busy(),activity=activity,components=Libraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
         };
@@ -448,7 +639,7 @@ internal sealed partial class Launcher : Form {
             CheckPackage();packageVerified=true;
             var libs=Libraries();
             var required=new List<string>{"d3d","bindings"};
-            var settings=Values(File.ReadAllText(ConfigPath));
+            var settings=GraphicsValues(File.ReadAllText(ConfigPath));
             if(adapter!=null)adapter.ResolveGraphics(settings);
             Func<string,string> read=key=>settings.ContainsKey(key)?settings[key].ToLowerInvariant():"";
             string upscale=read("display.upscaler");
@@ -494,10 +685,12 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.1-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.2-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
+                if(report.generator=="goosefg"&&(!switches.Contains("LARP_FRAME_GENERATOR=goosefg")||!switches.Contains("LARP_FRAME_GENERATION=2x")))
+                    throw new InvalidDataException("启动参数核验失败 · GooseFG 2×");
                 foreach(string key in new[]{"LARP_SUBRENDER_WORKERS","LARP_FSR_VERSION","LARP_LAZY_PIPELINES","LARP_WARM_SIBLINGS","LARP_CUT_PSO_PRELOAD"}){
                     var expected=config.EnvironmentVariables[key];
                     if(!String.IsNullOrEmpty(expected)&&!switches.Contains(key+"="+expected))
@@ -573,7 +766,18 @@ internal sealed partial class Launcher : Form {
                         run.exitCode="0x"+game.ExitCode.ToString("X8");
                         RecordIssue("exit",run.exitCode+" | run="+run.label);
                     }
+                    if(run.exitCode.StartsWith("0x887A00",StringComparison.Ordinal)){
+                        var ended=run.Snapshot();
+                        System.Threading.Tasks.Task.Run(()=>{
+                            var evidence=new CrashEvidence();
+                            evidence.Read(Path.Combine(Root,"data","7952987A","crashes.log"),ended);
+                            lock(recentIssues){
+                                if(latestRun==run)run.gpuEvidence=evidence.Kind;
+                            }
+                        });
+                    }
                     activity="";
+                    if(basic!=null&&!basic.IsDisposed)basic.SessionEnded();
                     if(autoMinimized && WindowState==FormWindowState.Minimized)
                         WindowState=FormWindowState.Normal;
                     autoMinimized=false;
@@ -606,7 +810,7 @@ internal sealed partial class Launcher : Form {
     static readonly string GraphicsBackup=Path.Combine(Root,"config","previous-graphics.ini");
     static Dictionary<string,string> PreviousGraphics() {
         if(!File.Exists(GraphicsBackup))return new Dictionary<string,string>();
-        var previous=Values(File.ReadAllText(GraphicsBackup));
+        var previous=GraphicsValues(File.ReadAllText(GraphicsBackup));
         return previous.Where(p=>Choices.ContainsKey(p.Key)&&Choices[p.Key].Contains(p.Value))
             .ToDictionary(p=>p.Key,p=>p.Value);
     }
@@ -643,7 +847,7 @@ internal sealed partial class Launcher : Form {
             if(trainerReset)cmd.EnvironmentVariables["BIGGOOSE_TRAINER_KEYS"]="reset";
         }
         cmd.EnvironmentVariables["LARP_PRELOAD"]="0";
-        var active=Values(File.ReadAllText(config));
+        var active=GraphicsValues(File.ReadAllText(config));
         // In a launcher child, an explicit selection in fusion.ini wins over
         // stale shell overrides. Let Fusion translate the preset to a scale.
         string upscale;
@@ -664,6 +868,11 @@ internal sealed partial class Launcher : Form {
         if(gpu!=null&&gpu.ResolveGraphics(active,cmd.EnvironmentVariables))
             active.TryGetValue("display.upscaler",out upscale);
         string provider,rate=null;
+        // Preview is opt-in. A parent shell must not select it for automatic profiles.
+        if(String.Equals(cmd.EnvironmentVariables["LARP_FRAME_GENERATOR"],"goosefg",StringComparison.OrdinalIgnoreCase))
+            cmd.EnvironmentVariables.Remove("LARP_FRAME_GENERATOR");
+        if(!active.ContainsKey("frame.generation")&&active.TryGetValue("frame.generator",out provider)&&provider=="goosefg")
+            active["frame.generation"]="off";
         if(upscale=="off"){
             cmd.EnvironmentVariables["LARP_FRAME_GENERATION"]="off";
             cmd.EnvironmentVariables.Remove("LARP_FRAME_GENERATOR");
@@ -683,7 +892,7 @@ internal sealed partial class Launcher : Form {
         }
         ApplyDlssExtension(cmd,extension,upscale,rate);
         cmd.EnvironmentVariables["LARP_PERF_OVERLAY"]=overlay=="mini"||overlay=="full"?overlay:"off";
-        cmd.EnvironmentVariables["LARP_MVFG_GHOST"]=Regex.IsMatch(ghost,"^(25|50|75|100)$")?ghost:"0";
+        cmd.EnvironmentVariables["LARP_MVFG_GHOST"]=cmd.EnvironmentVariables["LARP_FRAME_GENERATOR"]!="goosefg"&&Regex.IsMatch(ghost,"^(25|50|75|100)$")?ghost:"0";
         return cmd;
     }
     void Launch(string input,string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,Report report=null,string ghost="0",string overlay="off",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",Dictionary<string,object> req=null,string model="series-s") {
@@ -693,6 +902,7 @@ internal sealed partial class Launcher : Form {
         var check=report??CheckSetup(input);
         if(!check.ready) throw new InvalidDataException(check.problem);
         var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter,model);
+        ghost=cmd.EnvironmentVariables["LARP_MVFG_GHOST"];
         ApplyDeviceOptions(cmd,req);
         EnsureDefaultBindings();
         lock(recentIssues){
@@ -701,7 +911,19 @@ internal sealed partial class Launcher : Form {
         if(child!=null) child.Dispose();
         transfer.PauseScan();
         child=Process.Start(cmd); activity="游戏运行中";WatchSession(child);
-        RecordIssue("launch","Started | run="+latestRun.label+" | console="+model+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer);
+        RecordIssue("launch","Started | run="+latestRun.label+" | console="+model+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer+" | audioTiming="+(cmd.EnvironmentVariables["LARP_AUDIO_TIMING"]=="1"));
+    }
+    bool PickGameDirectory(string revision,bool en){
+        if(copying)throw new IOException("正在复制数据。");
+        if(Environment.GetEnvironmentVariable("LARP_GAME_DIR")!=null)throw new InvalidOperationException("游戏目录由环境变量 LARP_GAME_DIR 指定。");
+        using(var dialog=new FolderBrowserDialog {Description=en?"Choose the folder containing game_scarlett_master.exe":"选择包含 game_scarlett_master.exe 的目录",ShowNewFolderButton=false,SelectedPath=EffectiveDirectory()}) {
+            if(dialog.ShowDialog(this)!=DialogResult.OK)return false;
+            if(!GameFiles.HasExe(dialog.SelectedPath))throw new InvalidDataException("所选目录缺少非空的游戏主程序。");
+            if(dialog.SelectedPath.IndexOfAny(new[]{';','#'})>=0)throw new InvalidDataException("当前 INI 不支持目录名包含 ; 或 #。");
+            Save(new Dictionary<string,object>{{"revision",revision},{"changes",new Dictionary<string,object>{{"paths.game_dir",dialog.SelectedPath}}}},true);
+            if(approvedDirectory!=SetupKey())approvedDirectory=null;
+            return true;
+        }
     }
     void Save(Dictionary<string,object> req,bool pickedDirectory=false) {
         string path=ConfigPath;
@@ -717,6 +939,11 @@ internal sealed partial class Launcher : Form {
         }
         if(!pickedDirectory && change.ContainsKey("display.upscaler") && (string)change["display.upscaler"]=="off")
             change["frame.generation"]="off";
+        if(change.ContainsKey("frame.generator")||change.ContainsKey("frame.generation")){
+            var settings=Values(Encoding.UTF8.GetString(original).TrimStart('\uFEFF'));
+            foreach(var pair in change)settings[pair.Key]=(string)pair.Value;
+            if(ApplyGooseRate(settings))change["frame.generation"]=settings["frame.generation"];
+        }
         var seen=new HashSet<string>();
         var text=Visit(Encoding.UTF8.GetString(original).TrimStart('\uFEFF'),(key,m)=>{
             if(!change.ContainsKey(key)) return m.Value;
@@ -789,8 +1016,17 @@ internal sealed partial class Launcher : Form {
         try {
             var req=json.Deserialize<Dictionary<string,object>>(e.WebMessageAsJson);
             ticket=Read(req,"ticket");op=Read(req,"op");
+            if(updateExit)return;
             object data=null;
             switch(op) {
+                case "updateCheck":
+                    object manual;
+                    data=await CheckForUpdate(req.TryGetValue("manual",out manual)&&Object.Equals(manual,true));break;
+                case "updateDownload":data=await DownloadUpdate();break;
+                case "updateCancel":if(download!=null)download.Cancel();break;
+                case "updateRelease":data=await OpenExternal("link","releases");break;
+                case "updateInstall":data=InstallUpdate(Read(req,"language")=="en");break;
+                case "updateHealthy":UpdateHealthy();break;
                 case "open":
                     ++checkSerial;checkedRevision=null;
                     string remembered=Read(req,"remembered");
@@ -800,12 +1036,26 @@ internal sealed partial class Launcher : Form {
                         catch(Exception ex){RecordIssue("heap",ex.Message);approvedDirectory=null;}
                     }
                     data=State();break;
-                case "finishSetup":ConfirmSetup(Read(req,"revision"),Read(req,"input"));break;
+                case "finishSetup":
+                    ConfirmSetup(Read(req,"revision"),Read(req,"input"));
+                    string chosenLocale=Read(req,"language");
+                    if(chosenLocale!=launchSettings.language&&(chosenLocale=="en"||chosenLocale=="zh-CN")){
+                        try{launchSettings.Save(launchSettings.model,launchSettings.trainer,chosenLocale);}
+                        catch(Exception ex){RecordIssue("locale",ex.Message);}
+                    }
+                    break;
                 case "state":data=State();break;
                 case "saveLaunch":
                     launchSettings.Save(Read(req,"consoleModel"),Read(req,"trainer")=="on");
                     break;
                 case "previousGraphics":data=PreviousGraphics();break;
+                case "settingsSnapshot":data=SettingsSnapshot();break;
+                case "readGraphicsShare":
+                case "exportGraphicsShare":
+                    await Task.Yield();
+                    data=ShareGraphics(op=="exportGraphicsShare",Read(req,"language")=="en");break;
+                case "restoreDefaults":data=RestoreSettings(req,true);break;
+                case "restoreSnapshot":data=RestoreSettings(req,false);break;
                 case "collapse":
                     if(child!=null && !child.HasExited){autoMinimized=true;WindowState=FormWindowState.Minimized;}
                     break;
@@ -842,17 +1092,7 @@ internal sealed partial class Launcher : Form {
                     finally {changingHeap=false;}
                     break;
                 case "directory":
-                    if(copying)throw new IOException("正在复制数据。");
-                    if(Environment.GetEnvironmentVariable("LARP_GAME_DIR")!=null) throw new InvalidOperationException("游戏目录由环境变量 LARP_GAME_DIR 指定。");
-                    using(var dialog=new FolderBrowserDialog {Description=Read(req,"language")=="en"?"Choose the folder containing game_scarlett_master.exe":"选择包含 game_scarlett_master.exe 的目录",ShowNewFolderButton=false,SelectedPath=EffectiveDirectory()}) {
-                        if(dialog.ShowDialog(this)==DialogResult.OK) {
-                            if(!GameFiles.HasExe(dialog.SelectedPath)) throw new InvalidDataException("所选目录缺少非空的游戏主程序。");
-                            if(dialog.SelectedPath.IndexOfAny(new[]{';','#'})>=0) throw new InvalidDataException("当前 INI 不支持目录名包含 ; 或 #。");
-                            req["changes"]=new Dictionary<string,object>{{"paths.game_dir",dialog.SelectedPath}};
-                            Save(req,true);
-                            if(approvedDirectory!=SetupKey())approvedDirectory=null;
-                        }
-                    }
+                    PickGameDirectory(Read(req,"revision"),Read(req,"language")=="en");
                     data=State();break;
                 case "minimize":WindowState=FormWindowState.Minimized;break;
                 case "close":BeginInvoke(new Action(Close));break;
@@ -921,6 +1161,7 @@ internal sealed partial class Launcher : Form {
                     Clipboard.SetText(excerpt,TextDataFormat.UnicodeText);data=true;break;
                 case "stats":data=await Task.Run(()=>RunStats(Read(req,"stamp")));break;
                 case "exportLog":data=ExportRuntimeLog(Read(req,"language")=="en");break;
+                case "exportFeedback":data=ExportFeedback(Read(req,"language")=="en");break;
                 case "edit":OpenConfig();break;
                 default:throw new InvalidOperationException("未知操作。");
             }

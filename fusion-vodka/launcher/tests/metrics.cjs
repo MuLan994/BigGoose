@@ -8,6 +8,13 @@ assert.equal(counters.cards[0][1],"—");
 assert.equal(summarize({samples:pacing.replace("startup=0","startup=1")}).rows.length,0);
 assert.equal(summarize({samples:pacing+"\nBiggoose pacing v1 ms=5000 startup=0 mvfg=0 fsr=0 calls=0 discarded=0"}).rows.length,0);
 assert.ok(summarize({samples:pacing.replace("mvfg=409 fsr=0","mvfg=0 fsr=120")}).rows.some(r=>r[0]==="FSR 生成帧速率"&&r[1].startsWith("24.0 ")));
+const gooseSamples=pacing.replace("mvfg=409","mvfg=0")+" goosefg=150";
+const gooseRows=summarize({samples:gooseSamples}).rows;
+assert.ok(gooseRows.some(([key,value])=>key==="GooseFG 生成帧速率"&&value==="30.0 帧/秒 · 未扣除丢帧"));
+assert.ok(!gooseRows.some(([key])=>key.includes("MVFG")));
+assert.ok(summarize({samples:"GooseFG sample generated_per_second=18.25 failed=0"}).rows.some(([key])=>key==="GooseFG 生成帧速率"));
+assert.equal(summarize({samples:gooseSamples.replace("startup=0","startup=1")}).rows.length,0);
+assert.equal(summarize({samples:gooseSamples.replace("goosefg=150","goosefg=bad")}).rows.length,0);
 const psoBatch='pipelines: bulk throughput elapsed_ms=15020 finished=62 waiting=87455 per_second=4.1278 workers=12 slots=10 busy=10 loaded=20 compiled=42 skipped=0 shader_hits=220 shader_misses=15 translation_ms=2999 driver_make_ms=12345 writer_wait_ms=0';
 const compileScreen=summarize({samples:psoBatch+"\nBiggoose timing v1 batch=65 part=1/1 startup=1 us=[33333]"});
 assert.deepEqual(compileScreen.cards.map(c=>c[1]),["87,455","4.1 / s","—","10 / 12"]);
@@ -41,6 +48,12 @@ console.log("Frame timing, memory windows, hitch correlation and empty-log check
 assert.ok(summarize({startup:"Biggoose trainer: started"}).rows.some(r=>r[0]==="WorldSmith"&&r[1].includes("F4")));
 
 assert.ok(summarize({startup:"frame generation by MVFG at the start, 5 generated to each frame (6x)"}).rows.some(r=>r[1]==="MVFG 6×"));
+const gooseSettings="LARP_FRAME_GENERATOR=goosefg\nLARP_FRAME_GENERATION=2x\n";
+for(const [status,label] of [
+ ["frame generation by GooseFG available","GooseFG 2× · 请求值"],
+ ["frame generation by GooseFG not there","GooseFG 2× · 初始化失败"],
+ ["GooseFG frame generation: on, 1 generated to each frame of the title (2x)","GooseFG 2×"]
+])assert.ok(summarize({startup:gooseSettings+status}).rows.some(r=>r[1]===label));
 assert.ok(summarize({startup:"LARP_FRAME_GENERATOR=xess\nLARP_FRAME_GENERATION=2x\nframe generation off at the start"}).rows.some(r=>r[1]==="XeSS 2× · 请求值"));
 
 // Chronological individual intervals are separate from legacy summaries and
@@ -104,6 +117,7 @@ assert.equal(trace([batch(1,repeated(99,303031))]).ready,false);
 assert.equal(trace([batch(1,[1000000,...repeated(300,99000)])]).ready,false);
 const name=pm.suggestion("  LARP_UPSCALER=dlss\nLARP_FRAME_RATE=30\nLARP_RESOLUTION=1920x1080\nLARP_FRAME_GENERATOR=mvfg\nLARP_FRAME_GENERATION=2x");
 assert.equal(name,"1920×1080 · DLSS · 30 FPS · MVFG 2×");
+assert.equal(pm.suggestion(gooseSettings),"GooseFG 2×");
 assert.equal(pm.suggestion("LARP_UPSCALER=E:\\private\nLARP_FRAME_RATE=0.5\nLARP_FRAME_GENERATOR=path"),"");
 const saved=pm.snapshot(a,"  city  ");
 assert.equal(saved.name,"city");

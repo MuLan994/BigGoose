@@ -22,7 +22,7 @@ function summarizeLog(log) {
  ];
  if(startup.includes("Biggoose trainer: started"))rows.push(["WorldSmith","已加载 · 默认 F4 打开"]);
  if(startup.includes("Biggoose trainer: unsupported"))rows.push(["WorldSmith","游戏版本不匹配，已跳过"]);
- const fg=startup.match(/frame generation by (FSR|DLSS|XeSS|MVFG) at the start, .*?\((\d+)x(?:; asked (\d+)x)?\)/i);
+ const fg=startup.match(/frame generation by (FSR|DLSS|XeSS|MVFG|GooseFG) at the start, .*?\((\d+)x(?:; asked (\d+)x)?\)/i);
  const gpu=startup.match(/selected hardware adapter name="([^"]+)"/);
  if(gpu)rows.push(["运行时显卡",gpu[1]]);
  const draws=lines.find(l=>l.includes(" draws/frame;"));
@@ -52,29 +52,38 @@ function summarizeLog(log) {
  const running=lines.find(l=>l.includes("FSR: the title's upscaler context made"))?.match(/\bruns="?([0-9.]+)/);
  if(versions)rows.push(["运行库提供的 FSR 超分版本",versions[1]+(running?" · 已选 "+running[1]:"")]);
  const xe=/LARP_FRAME_GENERATOR=xess\b/i.test(startup)&&startup.match(/LARP_FRAME_GENERATION=([234])x\b/i);
- if(xe){
+ const goose=/LARP_FRAME_GENERATOR=goosefg\b/i.test(startup)&&/LARP_FRAME_GENERATION=2x\b/i.test(startup);
+ if(goose){
+  const failed=/frame generation by GooseFG not there/i.test(startup);
+  const enabled=/GooseFG frame generation: on, .*?\(2x\)/i.test(startup)||fg?.[1]==="GooseFG";
+  rows.push(["启动时的帧生成设置","GooseFG 2×"+(failed?" · 初始化失败":enabled?"":" · 请求值")]);
+ }else if(xe){
   const failed=/XeSS frame generation: (?:not loaded|not supported|XeLL could not be made)/i.test(startup);
   rows.push(["启动时的帧生成设置","XeSS "+xe[1]+"×"+(failed?" · 初始化失败":" · 请求值")]);
  }else if(fg)rows.push(["启动时的帧生成设置",fg[1]+" "+fg[2]+"×"+(fg[3]?" · 请求 "+fg[3]+"×":"")]);
  else if(/frame generation off at the start|LARP_FRAME_GENERATION=off/.test(startup))rows.push(["启动时的帧生成设置","关闭"]);
- // The internal pacer serves MVFG and FSR. Count attempts separately
+ // The internal pacer serves MVFG, FSR and GooseFG. Count attempts separately
  // from generated pictures and never infer display FPS from these counters.
  const pacer=lines.find(line=>line.includes("Biggoose pacing v1 "));
  const span=field(pacer,"ms"),mvfg=field(pacer,"mvfg"),fsr=field(pacer,"fsr"),
        calls=field(pacer,"calls"),discarded=field(pacer,"discarded");
  if(pacer){
-  if(field(pacer,"startup")===0&&span>0&&[mvfg,fsr,calls,discarded].every(Number.isSafeInteger)&&
-     (mvfg||fsr||calls||discarded)){
+  // Older v1 records have no GooseFG counter.
+  const goosefg=/\bgoosefg=/.test(pacer)?field(pacer,"goosefg"):0;
+  if(field(pacer,"startup")===0&&span>0&&[mvfg,fsr,goosefg,calls,discarded].every(Number.isSafeInteger)&&
+     (mvfg||fsr||goosefg||calls||discarded)){
    const seconds=span/1000;
-   for(const [provider,count] of [["MVFG",mvfg],["FSR",fsr]]){
+   for(const [provider,count] of [["MVFG",mvfg],["FSR",fsr],["GooseFG",goosefg]]){
     if(count)rows.push([provider+" 生成帧速率",(count/seconds).toFixed(1)+" 帧/秒 · 未扣除丢帧"]);
    }
    rows.push(["插帧队列 · 最近一批",seconds.toFixed(1)+" s · Present "+calls+" 次 · 队列丢弃 "+discarded+" 次"]);
   }
  }else{
-  const motion=lines.find(line=>line.includes("MVFG sample"));
-  const rate=field(motion,"generated_per_second");
-  if(rate!=null)rows.push(["MVFG 生成帧速率",rate.toFixed(1)+" 帧/秒 · 未扣除丢帧"]);
+  for(const provider of ["MVFG","GooseFG"]){
+   const motion=lines.find(line=>line.includes(provider+" sample"));
+   const rate=field(motion,"generated_per_second");
+   if(rate!=null)rows.push([provider+" 生成帧速率",rate.toFixed(1)+" 帧/秒 · 未扣除丢帧"]);
+  }
  }
  const workers=startup.match(/recording threads: (\d+) \(/)||lines.find(line=>/recording threads: \d+ \(/.test(line))?.match(/recording threads: (\d+)/);
  if(workers)rows.push(["绘制指令录制线程",workers[1]]);
@@ -172,7 +181,8 @@ const performanceMetrics=(()=>{
    /^\d{3,5}x\d{3,5}$/.test(res)?res.replace("x","×"):"",
    /^(dlss|fsr|xess)$/.test(sr)?sr.toUpperCase():"",
    /^\d{1,3}$/.test(cap)?cap+" FPS":"",
-   /^[2-6]x$/.test(rate)&&/^(fsr|dlss|xess|mvfg)$/.test(gen)?gen.toUpperCase()+" "+rate[0]+"×":""
+   gen==="goosefg"&&rate==="2x"?"GooseFG 2×":
+    /^[2-6]x$/.test(rate)&&/^(fsr|dlss|xess|mvfg)$/.test(gen)?gen.toUpperCase()+" "+rate[0]+"×":""
   ].filter(Boolean).join(" · ");
  }
  function label(value){return String(value||"").replace(/[\u0000-\u001f\u007f]/g," ").trim().slice(0,48);}

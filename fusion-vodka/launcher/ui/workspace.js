@@ -34,6 +34,7 @@ function commandList(){
  add(tr("启动核验"),tr("游戏目录与文件"),"shield",()=>show("setup"),"check setup verify folder 游戏路径 文件检查");
  add(tr("按键映射"),group,"keyboard",()=>show("keymap"),"bindings keyboard controls 按键 键位 鼠标");
  add(tr("运行日志"),"Biggoose","pulse",()=>show("logs"),"FPS 帧率 性能 统计 运行日志 performance stats");
+ add(localText("检查更新","Check for updates"),"Biggoose","download",()=>launcherUpdates.open(),"版本 发布 更新 version update release");
  add(tr("导出运行日志"),"Biggoose","log",exportLog,"日志 反馈 导出 log export");
  add(tr("数据迁移"),tr("缓存与存档"),"folder",()=>show("transfer"),"import saves pipeline render 导入 渲染管线 存档 备份");
  add(tr("修改器"),"WorldSmith","pad",()=>show("trainer"),"trainer mods F4 模组");
@@ -44,11 +45,12 @@ function commandList(){
   ["reflectionFix","反光拖影修正","Reflection trails","反射 镜面 车漆 重影 组合修复 ghosting pingpong"],
   ["shoreFix","海滩与水面闪烁","Shoreline flicker","沙滩 海水 水面 黑块 组合修复 beach black water tiles"],
   ["shadowSync","光影稳定性","Lighting stability","阴影 串行 光源 衣服 闪烁 物体闪烁 忽明忽暗 材质闪烁 lighting split shadow flickering objects"],
-  ["urgentReads","紧急纹理读取","Urgent texture reads","高速 驾驶 贴图 载入 streaming driving DirectStorage"]
+  ["urgentReads","紧急纹理读取","Urgent texture reads","高速 驾驶 贴图 载入 streaming driving DirectStorage"],
+  ["audioTiming","音频卡顿诊断","Audio timing","声音 断音 爆音 卡顿 audio sound stutter crackling"]
  ])add(localText(zh,en),group,"display",go("display","device-"+id),zh+" "+en+" "+alias);
  for(const id of [...Object.keys(fields),"dlss-addon","prefetch","input-mode","workers","overlay","ghost","fsr-version"]){
   if(id==="reflex"&&!state.adapter?.nvidia)continue;
-  const alias=({upscaler:"DLSS FSR XeSS TAAU 关闭 off", "dlss-addon":"MFG INT8 3060 DLSS 帧生成", generator:"DLSS FSR XeSS MVFG Streamline 后端",generation:"生成倍数 2x 6x multiplier",stream:"vram 显存",distance:"LOD 视距",prefetch:"PSO 卡顿 pipeline 管线",overlay:"FPS F9 帧率",base:"FPS cap 限帧",texture:"mip 显存",resolution:"1080p 4K", "quad-wait":"阴影 闪块 flicker", "input-mode":"controller SDL HID 手柄"})[id]||"";
+  const alias=({upscaler:"DLSS FSR XeSS TAAU 关闭 off", "dlss-addon":"MFG INT8 3060 DLSS 帧生成", generator:"DLSS FSR XeSS MVFG GooseFG Streamline 后端",generation:"生成倍数 2x 6x multiplier",stream:"vram 显存",distance:"LOD 视距",prefetch:"PSO 卡顿 pipeline 管线",overlay:"FPS F9 帧率",base:"FPS cap 限帧",texture:"mip 显存",resolution:"1080p 4K", "quad-wait":"阴影 闪块 flicker", "input-mode":"controller SDL HID 手柄"})[id]||"";
   add(settingName(id),group,"display",go("display",id),id+" "+alias);
  }
  return result;
@@ -134,7 +136,12 @@ function syncGpuRecovery(dirty){
  fg.hidden=$("generation").disabled||!(/^[2-6]x$/.test(rate)||rate==="default"&&state.lastHadFg===true);
  dred.hidden=["hw","on"].includes(readDeviceOptions().gpuCrashDiagnostics);
  fg.disabled=dred.disabled=working||checking||dirty||!!graphicsWrite||heapPending;
- $("recovery-title").textContent=localText("上次运行遇到显卡错误","GPU error on last run")+" · "+code;
+ const reason={
+  relay:["GPU 提交等待超时","GPU queue timed out"],pageFault:["GPU 页面错误","GPU page fault"],
+  hung:["驱动报告 GPU 挂起","Driver reported a GPU hang"],reset:["驱动报告设备重置","Driver reported a reset"],
+  removed:["驱动报告设备移除","Driver reported device removal"],driver:["驱动内部错误","Internal driver error"]
+ }[state.gpuEvidence];
+ $("recovery-title").textContent=(reason?localText(...reason):localText("上次运行遇到显卡错误","GPU error on last run"))+" · "+code;
  $("recovery-note").textContent=!fg.hidden&&state.lastHadFg!==false?
   localText("可先关闭帧生成，在同一场景复测。","Try the same scene with frame generation off."):
   localText("若问题再次出现，请导出运行日志。","If the error returns, export the log from that run.");
@@ -142,6 +149,8 @@ function syncGpuRecovery(dirty){
  dred.textContent=localText("开启基础诊断","Enable basic diagnostics");
 }
 function syncWorkspace(){
+ launcherUpdates.sync();
+ settingsHistory.sync();
  const count=Object.keys(changes()).length;
  syncGpuRecovery(count);
  $("saved-state").textContent=graphicsWrite?localText("保存中…","Saving…"):localText("自动保存","Auto-save");
@@ -156,11 +165,13 @@ function syncWorkspace(){
  const summary=[$("resolution").value.replace("x"," × "),name];
  const fg=$("generation").value,backend=activeGenerator($("generator").value,fg);
  const cap=$("base").value;
- if(sr!=="off"&&/^[2-6]x$/.test(fg))summary.push((backend==="default"?"FG":backend==="xess"?"XeSS":backend==="dlss"&&$("dlss-addon").value!=="stock"?($("dlss-addon").value==="mfg"?"DLSS MFG":"DLSS INT8"):backend.toUpperCase())+" "+fg[0]+"×");
+ if(cap)summary.push(localText("基础上限 ","Base cap ")+cap+" FPS");
+ if(sr!=="off"&&/^[2-6]x$/.test(fg))summary.push((backend==="default"?"FG":backend==="dlss"&&$("dlss-addon").value!=="stock"?($("dlss-addon").value==="mfg"?"DLSS MFG":"DLSS INT8"):generatorName(backend))+" "+fg[0]+"×");
  $("render-summary").replaceChildren(...summary.filter(Boolean).map(t=>node("span","",t)));
  if(count)$("target-fps").textContent=localText("基础上限 ","Base cap ")+cap+" FPS   /   "+localText("帧生成 ","FG ")+displayOption("generation",fg);
 }
 function connectWorkspace(){
+ settingsHistory.connect();
  connectSearch();
  const dismissKey=preference("dismissed-gpu-run");
  try{dismissedGpuRun=localStorage.getItem(dismissKey)||"";}catch{}

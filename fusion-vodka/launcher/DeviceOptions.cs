@@ -18,10 +18,12 @@ internal sealed partial class Launcher {
         {"reflectionFix","safe|original"},
         {"shoreFix","safe|targeted"},
         {"urgentReads","on|off"},
+        {"lowMemory","on|off"},
         {"motionGuard","adaptive|off"},
         {"dlssPreset","M|L|K|J|E|D|C|B|A"},
         {"mipBias","auto|auto-soft|-2|-1.5|-1|-0.75|-0.5|-0.25|0|0.25|0.5|0.75|1|1.5|2"},
         {"gpuCrashDiagnostics","off|hw|on"},
+        {"audioTiming","on|off"},
         {"dsTriggers","on|off"},
         {"dsTriggerStrength","weak|medium|strong"},
         {"dsLightbar","dynamic|off|blue|red|amber|magenta|white"},
@@ -74,6 +76,7 @@ internal sealed partial class Launcher {
                     else env.Remove("LARP_PROMOTE_BINDINGS");
                     break;
                 case "urgentReads": env["BIGGOOSE_URGENT_READS"]=on?"1":"0"; break;
+                case "lowMemory": env["BIGGOOSE_LOW_MEMORY"]=on?"1":"0"; break;
                 case "shadowSync":
                     if(value=="serial"){
                         env["LARP_LIGHTING_SPLIT"]="0";
@@ -90,8 +93,11 @@ internal sealed partial class Launcher {
                 case "motionGuard": env["LARP_FG_PAUSE_SPEED"]=value=="off"?"0":"10"; break;
                 case "dlssPreset": env["LARP_DLSS_PRESET"]=value; break;
                 case "mipBias": env["LARP_MIP_BIAS"]=value; break;
+                case "audioTiming": env["LARP_AUDIO_TIMING"]=on?"1":"0"; break;
                 case "gpuCrashDiagnostics":
                     // Even a value of 0 enables DRED. Remove it to turn it off.
+                    if(value=="off")env.Remove("BIGGOOSE_WHITE_PROBE");
+                    else env["BIGGOOSE_WHITE_PROBE"]="1";
                     if(value=="off") env.Remove("LARP_D3D12_DRED");
                     else env["LARP_D3D12_DRED"]=on?"1":"hw";
                     break;
