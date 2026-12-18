@@ -1,14 +1,28 @@
-BigGoose 2.3.2 — runtime source
-2026-12-18
+BigGoose 2.3.3 — runtime source
+2026-12-19
 
 This archive contains the sources used for the bundled vodka.exe and replacement
 shaders. BigGoose integrates the Fusion configuration layer and worldsmith by
 worldsmithh (art by Cavs). Changes include the in-game interface, rendering options,
 pipeline scheduling, cache reuse and activation through the desktop launcher.
-BigGoose 2.3.2 (Biggoose-2.3.2-vodka-0.7.7-release) builds on LARP and
+BigGoose 2.3.3 (Biggoose-2.3.3-vodka-0.7.7-release) builds on LARP and
 skuza-oss/vodka v0.7.7 (6a4f304a73eb96a7ba3504a956ec93f4d6527614).
 The Windows release targets x86-64-v3. It uses the standard build script
 and does not require a CPU-specific profile. See build steps below.
+
+2.3.3 adds a native Windows Arc policy for command-list boundaries,
+exposure ordering, coherent UAVs, BVH fences and removal of unused
+trailing pixel barycentric inputs. Prior work and reproduction reports
+include Alexofbulgaria's pruning experiment in
+https://github.com/skuza-oss/vodka/issues/2968 and the command-scope
+experiment in https://github.com/skuza-oss/vodka/issues/3313 plus
+LARP #1156 and #2246 (emil-011 and MaxiMaster3557). Other adapters
+retain the existing submission and translation policies.
+The eight replacement HLSL changes guard instance reads after a miss,
+from Vados2343's https://github.com/skuza-oss/vodka/pull/3699
+at 585c9b7c221f031c220348dd0210190ee95b09c9. The separate acceleration
+structure lifetime changes in that branch are not included. New sources
+invalidate older translation fingerprints. Keep driver scoping intact.
 
 2.3.2 limits optional prefetch and elastic streaming under low memory. A failed
 Windows page commit (1455) can reclaim unused pages and retry twice.

@@ -6,6 +6,15 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3.3](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.3) · 2026-12-18
+
+[Installation, verification and SHA-256](docs/release-v2.3.3.md)
+
+- On Windows, Intel Arc gets automatic compatibility changes for pipeline creation and command submission during scene loading. Frame rates may drop in some scenes.
+- Eight ray tracing shaders now check for a hit before reading the instance index. This targets a loading hang reported on Radeon.
+- Settings, saves and caches stay in place. Updated translation rules may require a longer first launch to rebuild shaders. Keep your cache.
+- Arc A750 and RX 9070 GRE still need hardware retests. If the issue persists, select Full under GPU crash details, restart and export the log immediately after reproducing it.
+
 ## [2.3.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.2) · 2026-12-18
 
 [Installation, verification and SHA-256](docs/release-v2.3.2.md)
