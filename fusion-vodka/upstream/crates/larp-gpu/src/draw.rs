@@ -7820,6 +7820,7 @@ impl State {
             DROPPED.fetch_add(1, Ordering::Relaxed);
             return;
         }
+        self.order_arc_exposure(list, p);
         self.observe_rr_dispatch(p);
         let asked = [x, y, z];
         let [x, y, z] = if threads { groups_of(p, asked) } else { asked };
@@ -8768,6 +8769,18 @@ impl State {
         match view {
             View::Shader(r, _) | View::Unordered(r, ..) => Some(r),
             _ => None,
+        }
+    }
+
+    // The histogram sum consumes UAV writes from a different dispatch
+    // on the same list. Separate queue submissions alone cannot order it.
+    // LARP #1156 / #2246, emil-011 and MaxiMaster3557.
+    fn order_arc_exposure(&self, list: &HostList, p: &HostPipeline) {
+        if crate::vendor::policy().arc_windows && p.stages.first().is_some_and(|s| {
+            matches!(s.shader.hash.as_str(), "214cae4f6e1ef745" | "e622b718b6d9b057")
+        }) {
+            crate::barriers::sync_on(&list.list7);
+            list.bump_indirect_epoch();
         }
     }
 
@@ -12410,6 +12423,7 @@ impl State {
             return false;
         }
         if exec_kind == DISPATCH {
+            self.order_arc_exposure(list, p);
             self.observe_rr_dispatch(p);
         }
         // Any dispatch/mesh or storing draw could modify indirect buffers read later.

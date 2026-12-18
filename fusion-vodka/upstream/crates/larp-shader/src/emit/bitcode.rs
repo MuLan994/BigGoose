@@ -482,6 +482,27 @@ impl Module {
         self.constant(ty, Const::Aggregate(ids))
     }
 
+    /// Inspect only surviving instructions. The pre-optimization usage mask
+    /// and the arena may still include loads that have been eliminated.
+    pub(super) fn only_reads_inputs_before(&self, end: usize) -> bool {
+        for block in &self.blocks {
+            for &id in &block.body {
+                let Op::Call(function, args) = &self.insts[id as usize].op else { continue };
+                let name = &self.funcs[*function as usize].name;
+                if name.starts_with("dx.op.eval") || name.starts_with("dx.op.attributeAtVertex.") {
+                    return false;
+                }
+                if name.starts_with("dx.op.loadInput.") {
+                    let Some(index) = args.get(1).and_then(|&v| self.int_value(v)) else { return false };
+                    if index < 0 || index as usize >= end {
+                        return false;
+                    }
+                }
+            }
+        }
+        true
+    }
+
     /// Rewrite pixel signature IDs before metadata and PSV0 are emitted.
     /// Keep the original row, column and vertex operands of each read.
     pub(super) fn remap_pixel_inputs(&mut self, map: &[(u32, u8)]) -> Option<()> {

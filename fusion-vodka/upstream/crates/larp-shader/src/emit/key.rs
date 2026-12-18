@@ -49,6 +49,7 @@ pub const EMULATION: &[&str] = &[
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TranslatorFacts {
+    pub arc_windows: bool,
     pub wine: bool,
     pub join_edges: bool,
     pub loop_exit: bool,
@@ -57,6 +58,7 @@ pub struct TranslatorFacts {
     pub promoted_cbv_shift: bool,
 }
 static FACTS: RwLock<TranslatorFacts> = RwLock::new(TranslatorFacts {
+    arc_windows: false,
     wine: false,
     join_edges: false,
     loop_exit: false,
@@ -124,7 +126,7 @@ pub fn effective_settings() -> EffectiveSettings {
             float_bits: host_float_bits(),
             view_heap: view_heap_limit(),
             view_title: view_title_limit(),
-            facts: *FACTS.read().unwrap(),
+            facts: translator_facts(),
             loop_limit: loop_limit(),
             loop_report: loop_report(),
             shader_opt: shader_opt(),
@@ -194,6 +196,7 @@ impl EffectiveSettings {
             profile_file,
         } = self;
         let TranslatorFacts {
+            arc_windows,
             wine,
             join_edges,
             loop_exit,
@@ -201,6 +204,8 @@ impl EffectiveSettings {
             kill_exclusions,
             promoted_cbv_shift,
         } = facts;
+        // Keep existing profiles byte-identical. Arc prunes unused pixel
+        // inputs even if both ordering overrides are explicitly disabled.
         let mut out = 1u32.to_le_bytes().to_vec();
         out.push(u8::from(*diagnostics));
         out.extend(max_wave.to_le_bytes());
@@ -254,6 +259,9 @@ impl EffectiveSettings {
         if let Some(hash) = profile_file {
             out.extend(hash)
         }
+        if *arc_windows {
+            out.extend(b"arc-inputs-v1");
+        }
         out
     }
     pub fn text(&self) -> String {
@@ -270,6 +278,14 @@ pub fn signature_of(s: &EffectiveSettings) -> [u8; 16] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn arc_input_policy_has_a_distinct_cache_signature() {
+        let before = effective_settings();
+        let mut arc = before.clone();
+        arc.facts.arc_windows = true;
+        assert_ne!(signature_of(&before), signature_of(&arc));
+    }
 
     #[test]
     fn forced_wave_and_lean_scopes_never_enter_the_snapshot() {

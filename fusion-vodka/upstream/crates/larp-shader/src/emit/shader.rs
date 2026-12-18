@@ -1013,6 +1013,22 @@ impl Shader {
         self.op(block, "discard", Attr::NoUnwind, self.t.void, 82, &[kill]);
     }
 
+    /// Arc A-series can reject an unused barycentric feature declaration.
+    /// Adapted from Alexofbulgaria's experiment in skuza-oss/vodka #2968.
+    /// Only remove an entirely dead, unpacked suffix. Never remap live IDs.
+    fn prune_arc_inputs(&mut self) {
+        if !self.pixel || self.flags & flags::BARYCENTRICS == 0 || !super::translator_facts().arc_windows {
+            return;
+        }
+        let Some(end) = self.inputs.iter().position(|e| e.kind == 28) else { return };
+        if self.inputs[end..].iter().all(|e| e.kind == 28 && e.row.is_none())
+            && self.m.only_reads_inputs_before(end)
+        {
+            self.inputs.truncate(end);
+            self.flags &= !flags::BARYCENTRICS;
+        }
+    }
+
     /// The finished container.
     pub fn finish(mut self) -> Vec<u8> {
         let ud_size = (self.user_data * 4).next_multiple_of(16);
@@ -1079,6 +1095,7 @@ impl Shader {
                 self.flags |= flags::EARLY_DEPTH;
             }
         }
+        self.prune_arc_inputs();
         let mut resources = None;
         let mut bindings = Vec::new();
         let i32c = |s: &mut Self, v: u32| {
@@ -1752,6 +1769,45 @@ mod tests {
         let mut all = vec![s.m.i32(opcode)];
         all.extend(args);
         s.m.call(block, f, all)
+    }
+
+    #[test]
+    fn arc_trims_only_unread_unpacked_barycentric_suffixes() {
+        use crate::emit::{TranslatorFacts, with_facts};
+        let mut s = Shader::new(true);
+        s.flags |= flags::BARYCENTRICS;
+        let input = SigElement {
+            name: "SV_Barycentrics".into(), index: 0, kind: 28, comp: 9,
+            interp: 2, row: None, col: 0, cols: 3, usage: 7, half: false,
+        };
+        let normal = SigElement { name: "TEXCOORD".into(), kind: 0, row: Some(0), ..input.clone() };
+        s.inputs = vec![input.clone(), normal.clone()];
+        let arc = TranslatorFacts { arc_windows: true, ..Default::default() };
+        with_facts(arc, || s.prune_arc_inputs());
+        assert_eq!(s.inputs.len(), 2);
+        s.inputs = vec![normal.clone(), input.clone()];
+        with_facts(Default::default(), || s.prune_arc_inputs());
+        assert_eq!(s.inputs.len(), 2);
+        s.inputs[1].row = Some(1);
+        with_facts(arc, || s.prune_arc_inputs());
+        assert_eq!(s.inputs.len(), 2);
+        s.inputs[1].row = None;
+        let zero = s.m.i32(0);
+        s.op(s.entry, "loadInput.f32", Attr::ReadNone, s.t.f32, 4, &[zero]);
+        with_facts(arc, || s.prune_arc_inputs());
+        assert_eq!(s.inputs, [normal]);
+        assert_eq!(s.flags & flags::BARYCENTRICS, 0);
+
+        for name in ["loadInput.f32", "evalCentroid.f32", "attributeAtVertex.f32"] {
+            let mut s = Shader::new(true);
+            s.flags |= flags::BARYCENTRICS;
+            s.inputs.push(input.clone());
+            let zero = s.m.i32(0);
+            s.op(s.entry, name, Attr::ReadNone, s.t.f32, 4, &[zero]);
+            with_facts(arc, || s.prune_arc_inputs());
+            assert_eq!(s.inputs.len(), 1, "{name}");
+            assert_ne!(s.flags & flags::BARYCENTRICS, 0);
+        }
     }
 
     fn build_shader(use_fast: bool) -> Vec<u8> {

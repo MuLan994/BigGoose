@@ -174,6 +174,7 @@ pub(crate) struct HostPolicy {
     pub cbv_stride_word: bool,
     pub tiles_after_copies: bool,
     pub tiled_alias_allowed: bool,
+    pub arc_windows: bool,
     pub whole_buffers: bool,
     pub limit_pager_budget: bool,
     pub drop_unbuilt_rt: bool,
@@ -196,6 +197,11 @@ impl HostPolicy {
     ) -> Self {
         let family = GpuFamily::detect(vendor, device_id, name);
         let amd = vendor == Vendor::Amd;
+        // Match the adapter actually opened by D3D12, never the CPU or the
+        // launcher's suggested adapter. 56a0/56a1 also cover generic names.
+        let arc_windows = vendor == Vendor::Intel && !wine
+            && (matches!(device_id, 0x56a0 | 0x56a1)
+                || name.split(|c: char| !c.is_ascii_alphanumeric()).any(|s| s.eq_ignore_ascii_case("arc")));
         let native_nvidia = vendor == Vendor::Nvidia && !wine;
         let nvidia_wine = vendor == Vendor::Nvidia && wine;
         let driver_version = if !wine && family == GpuFamily::NvidiaBlackwell {
@@ -245,6 +251,7 @@ impl HostPolicy {
             cbv_stride_word: amd,
             tiles_after_copies: new_tiles_after_copies(amd, setting("LARP_TILES_AFTER_COPIES").as_deref()),
             tiled_alias_allowed,
+            arc_windows,
             whole_buffers: setting("LARP_WINE_NO_SPARSE").map_or(nvidia_wine, |v| v.trim() != "0"),
             limit_pager_budget: nvidia_wine,
             drop_unbuilt_rt: drop_unbuilt_for(amd, setting("LARP_DROP_UNBUILT_RT").as_deref()),
@@ -313,6 +320,7 @@ impl HostPolicy {
             (self.cbv_stride_word, "cbv-stride"),
             (self.tiles_after_copies, "tiles-after-copies"),
             (self.tiled_alias_allowed, "tiled-alias-allowed"),
+            (self.arc_windows, "arc-split-lists"),
             (self.whole_buffers, "whole-buffers"),
             (self.limit_pager_budget, "pager-cap"),
             (self.drop_unbuilt_rt, "drop-unbuilt-rt"),
@@ -387,6 +395,7 @@ fn publish_translator_facts(policy: &HostPolicy, wave: Option<u32>, null_slot: O
         promoted_cbv_shift,
     } = policy.translator;
     emit::set_translator_facts(emit::TranslatorFacts {
+        arc_windows: policy.arc_windows,
         wine,
         join_edges,
         loop_exit,
@@ -651,6 +660,23 @@ mod tests {
                 assert_eq!(p.skip_glass(glass), skip);
                 assert_eq!(p.skip_glass("cad3ecfdcdcf2a7d"), skip);
             }
+        }
+    }
+
+    #[test]
+    fn arc_compatibility_follows_the_selected_windows_device() {
+        for (vendor, id, name, wine, expected) in [
+            (INTEL, 0x56a1, "Intel(R) Arc(TM) A750 Graphics", false, true),
+            (INTEL, 0x56a0, "", false, true),
+            (INTEL, 0, "Intel Arc B580", false, true),
+            (INTEL, 0, "Intel(R) UHD Graphics", false, false),
+            (INTEL, 0, "NotArc", false, false),
+            (INTEL, 0x56a1, "Arc A750", true, false),
+            (AMD, 0x7550, "Radeon RX 9070 GRE", false, false),
+            (NVIDIA, 0x56a1, "Arc", false, false),
+        ] {
+            let p = HostPolicy::defaults(Vendor::from(vendor), id, name, wine, || None);
+            assert_eq!(p.arc_windows, expected, "{name}");
         }
     }
 
@@ -1271,9 +1297,10 @@ mod tests {
             ),
             ("shader/emit/lower.rs", "fn amd_switch(name: &str) -> bool {"),
             ("shader/emit/lower.rs", "_ => host_is_amd(),"),
+            ("shader/emit/lower.rs", "_ => host_is_amd() || super::translator_facts().arc_windows,"),
             ("shader/emit/lower.rs", "amd_switch(\"LARP_PLAIN_INTS\")"),
-            ("shader/emit/lower.rs", "amd_switch(\"LARP_COHERENT_VIEWS\")"),
-            ("shader/emit/lower.rs", "amd_switch(\"LARP_BVH_FENCES\")"),
+            ("shader/emit/lower.rs", "ordering_switch(\"LARP_COHERENT_VIEWS\")"),
+            ("shader/emit/lower.rs", "ordering_switch(\"LARP_BVH_FENCES\")"),
             ("shader/emit/lower.rs", "amd_switch(\"LARP_HEAP_FIRST_LANE\")"),
             ("shader/emit/lower.rs", "pub fn set_host_nvidia(on: bool) {"),
             (

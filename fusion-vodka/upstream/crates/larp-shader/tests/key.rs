@@ -696,6 +696,8 @@ fn literal_switches_are_classified() {
         ("emit/by_hash.rs", "std::fs::read_to_string(path)"),
         ("emit/lower.rs", "std::env::var(name)"),
         ("emit/lower.rs", "std::env::var(name)"),
+        // ordering_switch reads only LARP_COHERENT_VIEWS and LARP_BVH_FENCES.
+        ("emit/lower.rs", "match std::env::var(name).ok().as_deref().map(str::trim) {"),
         ("emit/key.rs", "std::env::var_os(name)"),
         ("emit/key.rs", "std::env::var_os(name)"),
         ("emit/key.rs", "std::env::var_os(name)"),
@@ -743,6 +745,33 @@ fn literal_switches_are_classified() {
         production("#[cfg(test)]\nmod tests {\n    ignored\n}\nfn kept() {}").last(),
         Some(&"fn kept() {}")
     );
+}
+
+#[test]
+fn arc_ordering_defaults_preserve_explicit_options_and_cache_separation() {
+    const CHILD: &str = "TEST_ARC_ORDERING";
+    if let Ok(mode) = std::env::var(CHILD) {
+        let baseline = emit::effective_settings();
+        emit::set_translator_facts(emit::TranslatorFacts { arc_windows: true, ..Default::default() });
+        let arc = emit::effective_settings();
+        assert_eq!(arc.bvh_fences, mode != "0");
+        assert_eq!(arc.coherent_views, mode != "0");
+        assert_eq!(arc.plain_ints, baseline.plain_ints);
+        assert_eq!(arc.heap_first_lane, baseline.heap_first_lane);
+        assert_ne!(emit::signature_of(&arc), emit::signature_of(&baseline));
+        return;
+    }
+    for mode in ["default", "0", "1"] {
+        let mut child = Command::new(std::env::current_exe().unwrap());
+        child.args(["--exact", "arc_ordering_defaults_preserve_explicit_options_and_cache_separation"])
+            .env(CHILD, mode);
+        for key in ["LARP_COHERENT_VIEWS", "LARP_BVH_FENCES"] {
+            if mode == "default" { child.env_remove(key); } else { child.env(key, mode); }
+        }
+        let output = child.output().unwrap();
+        let log = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && log.contains("1 passed"), "{mode}: {log}");
+    }
 }
 
 #[test]

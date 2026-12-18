@@ -150,8 +150,29 @@ fn prune(p: &mut Paging, retired: &mut Vec<ID3D12Resource>) {
 /// kept alive until the GPU completes the batch.
 pub(crate) unsafe fn execute(queue: &ID3D12CommandQueue, lists: &[Option<ID3D12CommandList>]) {
     gate(queue);
-    // SAFETY: the caller meets ExecuteCommandLists' requirements.
-    unsafe { queue.ExecuteCommandLists(lists) };
+    // Arc world entry (skuza-oss/vodka #3313): don't let the driver
+    // overlap adjacent lists within one scope. Preserve queue order, the
+    // caller's fence boundaries, and all existing residency waits.
+    for scope in execution_scopes(lists, crate::vendor::policy().arc_windows) {
+        // SAFETY: contiguous subset of the caller's closed lists.
+        unsafe { queue.ExecuteCommandLists(scope) };
+    }
+}
+
+fn execution_scopes<T>(lists: &[T], split: bool) -> std::slice::Chunks<'_, T> {
+    lists.chunks(if split { 1 } else { lists.len().max(1) })
+}
+
+#[test]
+fn arc_scopes_preserve_order_and_do_not_submit_empty_lists() {
+    for n in [0, 1, 2, 37, 256] {
+        let lists: Vec<_> = (0..n).collect();
+        assert_eq!(execution_scopes(&lists, false).len(), usize::from(n > 0));
+        assert_eq!(execution_scopes(&lists, true).len(), n);
+        for split in [true, false] {
+            assert!(execution_scopes(&lists, split).flatten().copied().eq(0..n));
+        }
+    }
 }
 
 fn gate(queue: &ID3D12CommandQueue) {

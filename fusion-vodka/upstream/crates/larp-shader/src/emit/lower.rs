@@ -3175,17 +3175,27 @@ pub fn plain_ints_enabled() -> bool {
     amd_switch("LARP_PLAIN_INTS")
 }
 
+// Arc shares just the cross-thread visibility requirements, not the
+// vendor compiler workarounds. Honor explicit 0 and 1 on every adapter.
+fn ordering_switch(name: &str) -> bool {
+    match std::env::var(name).ok().as_deref().map(str::trim) {
+        Some("1") => true,
+        Some("0") => false,
+        _ => host_is_amd() || super::translator_facts().arc_windows,
+    }
+}
+
 /// `LARP_COHERENT_VIEWS` (larp #1119): the UAVs of a compute program that hands data between
 /// its threads over group barriers are globally coherent. The console runs a group on one
 /// CU; an AMD host runs it on a WGP, two CUs with separate vector caches.
 pub fn coherent_views_enabled() -> bool {
-    amd_switch("LARP_COHERENT_VIEWS")
+    ordering_switch("LARP_COHERENT_VIEWS")
 }
 
 /// `LARP_BVH_FENCES`: the structure builder's atomics come after a device memory fence (port
 /// of VIctory-Belobug-AMD `72e748ea` / Darner `builder_fences`).
 pub fn bvh_fences_enabled() -> bool {
-    amd_switch("LARP_BVH_FENCES")
+    ordering_switch("LARP_BVH_FENCES")
 }
 
 /// `LARP_HEAP_FIRST_LANE`: a pixel shader's uniform descriptor index that is not a constant is
