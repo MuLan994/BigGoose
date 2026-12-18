@@ -199,18 +199,22 @@ internal sealed partial class Launcher {
         static readonly Regex Resources=new Regex(@"\bos error 1450\b|\b0x800705aa\b",RegexOptions.IgnoreCase);
         string exception;
         bool gpu,commit,resources;
+        int refusedPipelines;
         public bool CommitFailed { get { return commit; } }
         public void Observe(string line,bool error) {
             var m=Fault.Match(line);
             if(m.Success)exception=m.Groups[1].Value;
             if(!error||Informational.IsMatch(line))return;
+            if(line.Contains("host pipeline: refused")&&line.IndexOf("0x80070057",StringComparison.OrdinalIgnoreCase)>=0)
+                refusedPipelines++;
             gpu|=Device.IsMatch(line);
             commit|=CommitLimit.IsMatch(line);
             resources|=Resources.IsMatch(line);
         }
         public void Append(StringBuilder output,bool en) {
-            if(!gpu&&!commit&&!resources&&exception==null)return;
+            if(!gpu&&!commit&&!resources&&exception==null&&refusedPipelines==0)return;
             output.AppendLine(en?"[Signals in sampled last.log]":"[本次读取的 last.log 片段]");
+            if(refusedPipelines>0)output.AppendLine((en?"Pipeline creation refusals in sample":"采样片段中管线创建被拒绝的记录数")+" (0x80070057) | "+refusedPipelines);
             if(exception!=null)output.AppendLine((en?"Last unhandled exception in sample ":"片段中最后一次未处理异常 ")+exception);
             if(gpu)output.AppendLine(en?"Graphics device error. Compare the device reason with the exit code.":"检测到图形设备错误。请对照设备报告与退出码。");
             if(commit)output.AppendLine(en?"Windows commit limit reported. Check page file settings and available disk space.":"检测到 Windows 提交内存不足。请检查页面文件设置和磁盘剩余空间。");

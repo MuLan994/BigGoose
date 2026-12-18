@@ -39,7 +39,7 @@ const deviceOptionsUI=(()=>{
     [["auto","按缩放自动","Auto by scale"],["auto-soft","柔和自动","Auto soft"],
      ...["-2","-1.5","-1","-0.75","-0.5","-0.25","0","0.25","0.5","0.75","1","1.5","2"].map(v=>[v,Number(v)>0?"+"+v:v])]],
    ["audioTiming","音频卡顿诊断","Audio timing","重启游戏后记录解码、混响的排队和处理耗时。不会录音，排查后可关闭。","Restart the game to log queue and processing times for decoding and reverb. No audio is recorded."],
-   ["gpuCrashDiagnostics","显卡崩溃诊断","GPU crash details","开启后检查场景白屏和异常亮度，只写统计值。详细模式可能降低性能。","Samples the scene for abnormal brightness. Only statistics are logged. Full mode may reduce performance.",
+   ["gpuCrashDiagnostics","显卡崩溃诊断","GPU crash details","基础模式记录显卡故障和亮度异常。若闪退后日志没有命令列表，可改用详细模式重启复测，可能降低性能。","Basic records GPU faults and abnormal brightness. If a crash report has no command lists, restart with Full for more detail. This may reduce performance.",
     [["off","关","Off"],["hw","基础","Basic"],["on","详细","Full"]]]
   ]],
   ["DualSense 手柄","DualSense controller",[

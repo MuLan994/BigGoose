@@ -202,6 +202,15 @@ internal sealed partial class Launcher {
             make+pipeline+"startup summary gate_ms=9401 active_ms=6401 finished=102 loaded=43 compiled=50 skipped=9 shader_hits=71 shader_misses=2 translation_ms=2053 driver_ms=3301\n";
         Func<long,string> stamp=ago=>DateTimeOffset.FromUnixTimeMilliseconds(run.endMs-ago)
             .UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss.ffffff'Z'",System.Globalization.CultureInfo.InvariantCulture)+"  ";
+        var arcSignals=new LogSignals();
+        const string refused="WARN larp_gpu::pipeline::host::builder: host pipeline: refused error=Invalid parameter (0x80070057) HiddenPipeline";
+        arcSignals.Observe(refused,true);
+        arcSignals.Observe(refused.Replace("refused","retrying without promotions"),true);
+        arcSignals.Observe(refused.Replace("WARN","INFO"),true);
+        arcSignals.Observe(refused.Replace("80070057","8007000E"),true);
+        var summary=new System.Text.StringBuilder();
+        arcSignals.Append(summary,true);
+        VerifyLog(summary.ToString().Contains("(0x80070057) | 1")&&!summary.ToString().Contains("Hidden"),"only final E_INVALIDARG refusals are counted");
         const string hitch="WARN larp_gpu::host: hitch: frame interval exceeded threshold dt_ms=";
         const string crash="larp: host GPU failure: a host command list did not reset (设备已经暂停 (0x887A0005)); device removed: GPU 不响应 (0x887A0006); no GPU diagnostics requested. HiddenRaw";
         File.WriteAllText(path,head+new string('x',90000)+"\n"+boot+new string('y',710000)+"\n"+
@@ -493,7 +502,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.3.2")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.3.3")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));

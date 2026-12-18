@@ -27,13 +27,13 @@ foreach ($rel in $files) {
 foreach ($file in 'Biggoose.exe','Biggoose.exe.config','WebView2Loader.dll','licenses/WorldSmith-NOTICE.md','licenses/WorldSmith-LICENSE') {
     if (!(Test-Path -LiteralPath (Join-Path $dist $file) -PathType Leaf)) { throw "Missing $file" }
 }
-if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.3.2') { throw 'Launcher version mismatch' }
+if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.3.3') { throw 'Launcher version mismatch' }
 $before=$env:FUSION_CONFIG
 try {
     foreach ($id in 'fusion') {
         $env:FUSION_CONFIG=Join-Path $dist "config/$id.ini"
         $out=(& $runtime config 2>&1) -join [Environment]::NewLine
-        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.3.2-vodka-0.7.7-release")) { throw $out }
+        if ($LASTEXITCODE -ne 0 -or !$out.Contains("Biggoose-2.3.3-vodka-0.7.7-release")) { throw $out }
         foreach ($expected in (Join-Path $dist 'cache'),(Join-Path $dist 'data')) {
             if (!$out.Contains($expected)) { throw "$id did not report $expected" }
         }

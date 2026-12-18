@@ -333,7 +333,7 @@ class ReaderProbe {
     $probeExe=Join-Path $scratch 'Probe.exe'
     $probeArgs=@('/nologo',"/out:$probeExe", "/resource:$($params.PublicKeyPath),BigGoose.UpdateKey.xml",
         '/reference:System.IO.Compression.dll','/reference:System.Web.Extensions.dll',
-        "$launcher\UpdateTrust.cs","$launcher\UpdateTransaction.cs","$launcher\UpdateFeed.cs",$cs)
+        "$launcher\UpdateTrust.cs","$launcher\UpdateTransaction.cs","$launcher\UpdateFeed.cs","$launcher\ReleaseDownload.cs",$cs)
     & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @probeArgs
     if ($LASTEXITCODE) { throw 'Could not compile update reader.' }
     & $probeExe $out (Join-Path $scratch 'stage')
