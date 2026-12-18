@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.0.1")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.3")]
+[assembly: System.Reflection.AssemblyVersion("2.3.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.3.1")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -96,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.1");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.3";
+        Text = "Biggoose 2.3.1";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +247,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.3",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.3.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -561,7 +561,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.3.
+        // The completed setup schema is shared by 2.0 through 2.3.1.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {

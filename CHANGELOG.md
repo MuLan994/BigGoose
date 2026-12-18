@@ -6,6 +6,15 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.1) · 2026-12-18
+
+[Installation, checks and SHA-256](docs/release-v2.3.1.md)
+
+- **DLSS 5** downloads just the model for your GPU. ZIP and DLL import are available. RTX 20/30/40 cards use experimental third-party openNR.
+- **Trainer & mods** lets you preview ZIPs, import x64 ASI and DLL plugins and install them disabled. Existing plugins are preserved.
+- **Transfers** support parallel downloads, retries, resume and signed offline update bundles. The installed launcher handles the initial upgrade to 2.3.1.
+- **Runtime** stays on the 2.3 build. Keep your pipeline cache.
+
 ## [2.3](https://github.com/MuLan994/BigGoose/releases/tag/v2.3) · 2026-12-17
 
 [Installation and verification](docs/release-v2.3.md)

@@ -4,6 +4,15 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.3.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.1) · 2026-12-18
+
+[安装方法、验证范围和 SHA-256](docs/release-v2.3.1.zh-CN.md)
+
+- **DLSS 5**　按显卡下载所需模型，也可导入 ZIP 或 DLL。RTX 20、30、40 系使用第三方实验性 openNR。
+- **修改器与模组**　可预览 ZIP，导入 x64 ASI 或 DLL，选择安装后是否启用。保留已有同名插件。
+- **下载和更新**　新增并发分段、失败重试、断点续传与离线包验签。首次升级到 2.3.1 由原启动器完成。
+- **游戏内核**　沿用 2.3 的内核和着色器，保留管线缓存。
+
 ## [2.3](https://github.com/MuLan994/BigGoose/releases/tag/v2.3) · 2026-12-17
 
 [安装与实测范围](docs/release-v2.3.zh-CN.md)

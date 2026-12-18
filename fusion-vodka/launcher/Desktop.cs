@@ -312,7 +312,7 @@ internal sealed partial class Launcher {
     string BuildRuntimeLog(bool en) {
         var output=new StringBuilder();
         var assembly=typeof(Launcher).Assembly;
-        output.AppendLine("Biggoose "+assembly.GetName().Version.ToString(2)+" | "+DateTime.UtcNow.ToString("u")+
+        output.AppendLine("Biggoose "+assembly.GetName().Version.ToString(3)+" | "+DateTime.UtcNow.ToString("u")+
             " | build="+FileVersionInfo.GetVersionInfo(assembly.Location).FileVersion);
         output.AppendLine(en?"Local diagnostic summary. Review before sharing. The latest game log may predate this launcher session.":
             "本地诊断摘要，分享前请先检查。最近的游戏日志可能早于本次启动器会话。");
