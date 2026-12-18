@@ -18,6 +18,9 @@ internal sealed partial class Launcher {
     bool searching,copying;
     static readonly Dictionary<string,string> Links=new Dictionary<string,string>{
         {"releases",UpdateFeed.Page},
+        {"nrSource","https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11"},
+        {"viceSource","https://github.com/0x000NULL/vicehook/releases/tag/v0.14.2"},
+        {"radioSource","https://github.com/c4k3ss/GTA-VI-Spotify-Radio/releases/tag/v0.3.2"},
         {"bilibili","https://space.bilibili.com/696998029"},
         {"douyin","https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ"},{"baidu","https://pan.baidu.com/s/1ObcBJAJQarkWYhfxdBkrtA?pwd=ng69"},{"quark","https://pan.quark.cn/s/166b2928069d"}
     };

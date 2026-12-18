@@ -106,25 +106,31 @@ internal sealed partial class Launcher {
             File.SetLastWriteTimeUtc(file,when);
         }catch(IOException){}catch(UnauthorizedAccessException){}
     }
-    async Task<object> DownloadUpdate(){
+    async Task<object> DownloadUpdate(bool import){
         var candidate=availableUpdate;
-        if(candidate==null||download!=null||updateChecking||readyUpdate!=null)return new {status="failed"};
+        if((candidate==null&&!import)||download!=null||updateChecking||readyUpdate!=null||addonJob!=null)return new {status="failed"};
         download=new CancellationTokenSource();
         try{
+            string local=null;
+            if(import)using(var picker=new OpenFileDialog{Filter="BigGoose (*.zip)|*.zip",RestoreDirectory=true}){
+                if(picker.ShowDialog(this)!=DialogResult.OK)return new {status="dismissed"};
+                local=picker.FileName;
+            }
             // Progress may already be queued when the window starts closing.
             var notify=new Progress<int>(value=>
                 PostBrowserMessage(new {@event="updateProgress",percent=value})) as IProgress<int>;
             using(var deadline=CancellationTokenSource.CreateLinkedTokenSource(download.Token)){
-                deadline.CancelAfter(TimeSpan.FromMinutes(30));
+                deadline.CancelAfter(TimeSpan.FromHours(4));
                 await Task.Run(()=>{
                     if(UpdateTransaction.Pending(UpdateBackup))throw new IOException("Pending update");
                     Directory.CreateDirectory(UpdateFolder);
-                    UpdateFeed.Download(candidate,UpdateFolder,deadline.Token,notify.Report);
+                    if(local!=null)candidate=UpdateFeed.Import(local,candidate,CurrentBuild,UpdateFolder,deadline.Token,notify.Report);
+                    else UpdateFeed.Download(candidate,UpdateFolder,deadline.Token,notify.Report);
                 });
             }
             if(download.IsCancellationRequested)return new {status="cancelled"};
             readyUpdate=candidate;
-            return new {status="ready"};
+            return new {status="ready",version=candidate.Build.ToString(),size=candidate.Size};
         }catch(Exception ex){
             if(download.IsCancellationRequested)return new {status="cancelled"};
             RecordIssue("update","download | "+ex.GetType().Name);
@@ -133,7 +139,7 @@ internal sealed partial class Launcher {
     }
     object InstallUpdate(bool english){
         if(readyUpdate==null||download!=null||updateExit||probeId!=null)return new {status="failed"};
-        if(preparing||copying||changingHeap||Busy()||searching)return new {status="busy"};
+        if(addonJob!=null||preparing||copying||changingHeap||Busy()||searching)return new {status="busy"};
         try{
             if(UpdateTransaction.Pending(UpdateBackup))throw new IOException("Recovery required");
             // A reply from the WebView never selects a filename, URL or binary.

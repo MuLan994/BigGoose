@@ -11,6 +11,8 @@
   <script src="activity.js" defer></script><script src="workspace.js" defer></script><script src="desktop.js" defer></script><script src="keymap.js" defer></script><script src="language.js" defer></script><script src="controls.js" defer></script><script src="advanced.js" defer></script><script src="device-options.js" defer></script><script src="session-log.js" defer></script><script src="app.js" defer></script><link rel="stylesheet" href="desktop.css"><link rel="stylesheet" href="workspace.css"><link rel="stylesheet" href="transfers.css"><link rel="stylesheet" href="keymap.css">
   <link rel="stylesheet" href="device.css"><link rel="stylesheet" href="advanced.css"><link rel="stylesheet" href="device-options.css"><link rel="stylesheet" href="session-log.css">
   <link rel="stylesheet" href="updates.css">
+  <link rel="stylesheet" href="addons.css">
+  <script src="addons.js" defer></script>
 </head>
 <body>
   <aside class="rail">
@@ -23,7 +25,7 @@
       <button data-page="home" class="active"><b data-icon="home"></b>启动台</button>
       <button data-page="display"><b data-icon="display"></b>画面与性能</button>
       <button data-page="keymap"><b data-icon="keyboard"></b>按键映射</button>
-      <button data-page="trainer"><b data-icon="pad"></b>修改器<i id="trainer-dot" hidden></i></button>
+      <button data-page="trainer"><b data-icon="pad"></b>修改器与模组<i id="trainer-dot" hidden></i></button>
       <span class="section-label">工具</span>
       <button data-page="transfer"><b data-icon="folder"></b>数据迁移</button>
       <button type="button" data-page="logs"><b data-icon="pulse"></b>运行日志</button>
@@ -167,6 +169,7 @@
         <div class="hero trainer-cover"><div class="art"></div><div class="hero-inner">
           <span class="edition">SINGLE PLAYER</span><h2>WorldSmith</h2>
           <p>单人游戏内菜单 · worldsmith by worldsmithh</p>
+          <button class="link" id="mod-shortcut" data-jump="mod-heading"></button>
         </div></div>
         <div class="panel">
           <label class="switch-row"><span><strong>启用单人修改器</strong><small>开启后每次启动游戏都会加载，直到手动关闭。</small></span><input type="checkbox" role="switch" id="trainer-enabled"></label>
@@ -181,12 +184,28 @@
           <div class="lib"><strong>执行提示操作</strong><kbd>F3</kbd></div>
         </div>
         <p class="hint">上方为默认快捷键。修改器会保存应用后的菜单偏好。</p>
-        <div class="subhead"><h3>外部模组</h3><div class="mod-tools"><button class="link" id="mods-refresh">刷新</button><button class="link" id="mods-folder">打开模组目录 ↗</button></div></div>
+        <div class="subhead" id="mod-heading"><h3>外部模组</h3><div class="mod-tools"><button class="link" id="mods-refresh">刷新</button><button class="link" id="mods-folder">打开模组目录 ↗</button></div></div>
+        <section class="panel addon-panel" id="mod-store">
+          <div class="addon-row">
+            <div><strong id="mod-title"></strong><p id="mod-guide"></p></div>
+            <button id="mod-import" class="secondary"></button>
+          </div>
+          <div class="addon-row">
+            <div><strong>ViceHook <span>0.14.2</span></strong><p id="vice-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="vice-page"></button><button id="vice-install" class="secondary"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong>Spotify Radio <span>0.3.2</span></strong><p id="radio-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="radio-page"></button><button id="radio-install" class="secondary"></button></div>
+          </div>
+          <p id="mod-result" role="status" hidden></p>
+        </section>
         <div class="panel" id="mods-list"></div>
       </section>
       <section class="page" id="display" hidden>
         <div class="display-nav">
           <button data-jump="graphics">画面参数</button>
+          <button data-jump="nr-store">DLSS 5</button>
           <button data-jump="advanced">高级画面</button>
           <button data-jump="render-options">渲染与预取</button>
           <button data-jump="device-options">设备与启动</button>
@@ -207,7 +226,18 @@
             <button class="link" type="button" id="undo-settings" hidden></button>
           </div>
         </section>
-        <div id="detail-slot"></div><div id="advanced"></div>
+        <div id="detail-slot"></div>
+        <section class="panel addon-panel" id="nr-store">
+          <div class="addon-row">
+            <div><strong>DLSS 5 <span id="nr-label"></span></strong><p id="nr-info"></p></div>
+            <div id="nr-badge" role="status"></div>
+          </div>
+          <div class="addon-row">
+            <div class="addon-actions"><button class="link" id="nr-page"></button><button id="nr-refresh" class="link"></button></div>
+            <div class="addon-actions"><button class="secondary" id="nr-import"></button><button class="secondary" id="nr-install"></button><button class="secondary" id="nr-toggle" hidden></button></div>
+          </div>
+        </section>
+        <div id="advanced"></div>
         <section class="panel integration" id="render-options">
           <div class="card-head"><h3>渲染与预取</h3><small>自动保存，下次启动生效</small></div>
           <div class="fields">
@@ -348,9 +378,24 @@
     <div class="sheet-actions">
       <button class="link" id="update-release"></button>
       <button class="secondary" id="update-check"></button>
+      <button class="secondary" id="update-import" hidden></button>
       <button class="secondary" id="update-cancel" hidden></button>
       <button class="primary" id="update-download" hidden></button>
       <button class="primary" id="update-install" hidden></button>
+    </div>
+  </dialog>
+  <dialog id="addon-dialog" class="sheet" aria-labelledby="addon-title">
+    <div class="sheet-title"><h2 id="addon-title"></h2></div>
+    <div class="sheet-body">
+      <p id="addon-detail" role="status"></p>
+      <progress id="addon-progress" max="100"></progress>
+      <div id="addon-files"></div>
+      <p id="addon-risk" hidden></p>
+    </div>
+    <div class="sheet-actions">
+      <button id="addon-close" class="link"></button>
+      <button id="addon-park" class="secondary" hidden></button>
+      <button id="addon-enable" class="primary" hidden></button>
     </div>
   </dialog>
   <div id="message" role="status" hidden></div>

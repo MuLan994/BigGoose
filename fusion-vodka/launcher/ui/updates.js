@@ -6,7 +6,7 @@ const launcherUpdates=(()=>{
  const enabled=()=>$("update-auto").checked;
  const pendingDownload=()=>stage==="downloading"||stage==="cancelling";
  const installBlocked=()=>state.busy||working||copying||scanBusy||checking||heapPending||needsSetup;
- const canDownload=()=>["available","failed","cancelled"].includes(stage);
+ const canDownload=()=>["available","failed","cancelled"].includes(stage)&&release.status==="available";
  const staged=()=>["ready","busy","installing"].includes(stage);
  const L=(zh,en)=>localText(zh,en);
  function syncTrigger(){
@@ -48,13 +48,16 @@ const launcherUpdates=(()=>{
   $("update-version").textContent=current+next+size;
   $("update-progress").hidden=!pendingDownload();
   $("update-progress").value=progress;
-  $("update-hint").textContent=stage==="offline"?L("请稍后重试。你仍可使用当前版本。","Try again later. You can keep using this version."):
+  $("update-hint").textContent=stage==="offline"?L("可直接导入带签名清单的离线更新包，无需连接 GitHub。","Import a signed offline update bundle without connecting to GitHub."):
+   stage==="current"?L("离线更新需要带签名清单的新版离线 ZIP。","Offline updates require a newer ZIP bundle with its signed manifest."):
+   stage==="failed"&&!canDownload()?L("需要包含签名清单且版本更新的离线包。当前安装未改动。","Choose a newer offline bundle with a signed manifest. No changes made."):
    stage==="manual"?L("请在 GitHub 发布页下载完整安装包。","Download the full package from GitHub Releases."):
-   stage==="failed"?L("当前安装未改动。请重试或前往发布页。","Your installation is unchanged. Retry or visit GitHub Releases."):
+   stage==="failed"?L("当前安装未改动。可续传或导入发布页的原版 ZIP，版本与校验值必须一致。","No changes made. Resume or import the original ZIP matching the signed release."):
+   stage==="cancelled"?L("再次下载将复用已完成的分段。","Completed blocks are kept for your next attempt."):
    staged()&&stage!=="installing"?(blocked?L("请退出游戏，待其他任务完成后再试。","Exit the game and let other tasks finish first."):
     L("安装会关闭并重新打开启动器。","The launcher will close and reopen to install the update.")):
-   pendingDownload()?L("关闭此窗口后，下载会在后台继续。","You can close this panel while the download continues."):
-   stage==="available"?L("下载完成后，可自行选择重启时间。","You choose when to restart after downloading."):"";
+   pendingDownload()?L("关闭窗口后在后台继续。中断后重试可续传。","Continues in the background. Retry to resume interrupted downloads."):
+   stage==="available"?L("支持断点续传，也可导入对应版本的原版 ZIP。安装前会核对签名和文件。","Resume downloads or import the matching release ZIP. The signed manifest and files are checked before installation."):"";
   $("update-caption").textContent=stage==="current"?L("本版更新内容","What’s new in this version"):L("更新内容","What’s new");
   // Pick at render time so a language change during a request also takes
   // effect. A legacy release body or a missing translation stays hidden.
@@ -73,7 +76,9 @@ const launcherUpdates=(()=>{
   $("update-check").hidden=pendingDownload()||staged();
   $("update-check").disabled=stage==="checking";
   $("update-download").hidden=!canDownload();
-  $("update-download").textContent=stage==="failed"?L("重新下载","Retry download"):L("下载更新","Download");
+  $("update-import").hidden=stage==="checking"||pendingDownload()||staged();
+  $("update-import").textContent=canDownload()?L("导入 ZIP","Import ZIP"):L("离线更新","Offline update");
+  $("update-download").textContent=stage==="failed"||stage==="cancelled"?L("继续下载","Resume"):L("下载更新","Download");
   $("update-cancel").hidden=!pendingDownload();
   $("update-cancel").disabled=stage==="cancelling";
   $("update-cancel").textContent=L("取消下载","Cancel download");
@@ -108,11 +113,14 @@ const launcherUpdates=(()=>{
   sync();
   if(["idle","current","offline"].includes(stage))return check(true);
  }
- async function download(){
-  if(!canDownload()||!$("update-sheet").open)return;
+ async function download(local=false){
+  if((!local&&!canDownload())||stage==="checking"||pendingDownload()||staged()||!$("update-sheet").open)return;
+  const before=stage;
   progress=0;stage="downloading";sync();
   try{
-   const r=await call("updateDownload");
+   const r=await call("updateDownload",{mode:local?"local":"online"});
+   if(r?.status==="dismissed"){stage=before;sync();return;}
+   if(local&&r?.status==="ready"&&r.version)release={current:release.current,version:r.version,size:r.size};
    stage=r?.status==="ready"?"ready":r?.status==="cancelled"?"cancelled":"failed";
   }catch{stage="failed";}
   sync();
@@ -144,7 +152,8 @@ const launcherUpdates=(()=>{
   $("launcher-updates").onclick=open;
   $("update-release").onclick=()=>openDesktop("updateRelease",$("update-release"));
   $("update-check").onclick=()=>check(true);
-  $("update-download").onclick=download;
+  $("update-download").onclick=()=>download();
+  $("update-import").onclick=()=>download(true);
   $("update-install").onclick=install;
   $("update-cancel").onclick=async()=>{
    if(stage!=="downloading")return;

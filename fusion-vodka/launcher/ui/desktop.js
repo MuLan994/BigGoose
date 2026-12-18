@@ -251,7 +251,7 @@ function connectDesktop(){
  document.querySelectorAll("dialog").forEach(d=>{
   d.oncancel=e=>{if(lockedSheet(d)||copying||working||heapPending)e.preventDefault();};
   d.onclose=()=>{
-   $("message").hidden=true;document.body.append($("message"));
+   if(d.contains($("message"))){$("message").hidden=true;document.body.append($("message"));}
    if(lockedSheet(d)&&!$("welcome").open&&!$("setup").open)show("setup");
   };
  });

@@ -3,6 +3,7 @@
 const strings={
 "附图反馈":"Log + screenshot",
 "GooseFG（实验版）":"GooseFG (Preview)","启动参数核验失败 · GooseFG 2×":"GooseFG 2× startup check failed.",
+"修改器与模组":"Trainer & mods",
 "内置帧生成器，无需额外下载":"Built in. No extra FG files.","仅支持 2×，需开启超分":"2× only. Requires upscaling.",
 "当前显卡不支持 DLSS。":"DLSS is unavailable on this GPU.",
 "日志筛选":"Log filters","筛选日志行":"Filter log lines","筛选日志行…":"Filter lines…","全部":"All","游戏":"Game","着色器":"Shaders","启动器":"Launcher","问题":"Problems","显示更早的记录":"Load earlier entries","自动滚动":"Auto-scroll","最新 ↓":"Latest ↓","复制":"Copy","清空":"Clear","仅清空当前视图，保留日志文件":"Clear the view only. Keep the log file.","复制诊断信息":"Copy diagnostics","打开日志文件夹":"Open log folder","运行记录":"Log entries","性能详情":"Performance details","复制当前筛选结果":"Copy matching entries",
@@ -62,7 +63,7 @@ function tr(s){
 const sourceText=new WeakMap(),attributes=new Map();
 function translateText(text){
  const parent=text.parentElement;
- if(!parent||parent.closest("#log-rows,#check-path,#copy-source,#key-file,#save-list small,#cache-list small,#mods-list strong,#update-notes,script,style"))return;
+ if(!parent||parent.closest("#log-rows,#check-path,#copy-source,#key-file,#save-list small,#cache-list small,#mods-list strong,#addon-files,#update-notes,script,style"))return;
  const old=sourceText.get(text);
  const source=old&&old.rendered===text.data?old.source:text.data;
  if(!/[\u4e00-\u9fff]/.test(source))return;
@@ -106,6 +107,7 @@ function setLanguage(code,remember){
  if(typeof renderDeviceOptions==="function"&&page==="display")renderDeviceOptions();
  if(typeof refreshAdvancedLanguage==="function")refreshAdvancedLanguage();
  if(typeof refreshKeyLanguage==="function")refreshKeyLanguage();
+ if(typeof addons!=="undefined")addons.render();
  if(loaded)home();
  if(page==="logs"){paintStats();sessionLog.translate();}
  if(language==="en")updates.observe(document.body,{subtree:true,childList:true,characterData:true});

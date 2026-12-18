@@ -38,6 +38,8 @@ function commandList(){
  add(tr("导出运行日志"),"Biggoose","log",exportLog,"日志 反馈 导出 log export");
  add(tr("数据迁移"),tr("缓存与存档"),"folder",()=>show("transfer"),"import saves pipeline render 导入 渲染管线 存档 备份");
  add(tr("修改器"),"WorldSmith","pad",()=>show("trainer"),"trainer mods F4 模组");
+ add(localText("下载与导入模组","Download or import mods"),tr("修改器"),"download",go("trainer","mod-import"),"mods zip dll asi ViceHook Spotify 模组 插件");
+ add(localText("DLSS 5 神经渲染","DLSS 5 Neural Rendering"),group,"download",go("display","nr-refresh"),"nr opennr model runtime 模型 导入 下载");
  add(localText("主机档位","Console model"),tr("启动台"),"pad",go("home","console-model"),"Xbox Series S Series X 主机 机型 档位 console");
  if(state.adapter?.nvidia)add(tr("NVIDIA 着色器堆"),group,"chip",()=>{show("setup");$("heap-row").scrollIntoView({block:"center"});},"shader cache 2048 着色器缓存 显存");
  add(tr("恢复上次画面设置"),group,"history",restoreGraphics,"recover backup rollback 还原 回退");

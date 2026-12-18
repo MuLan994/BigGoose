@@ -1,0 +1,27 @@
+.addon-panel{margin:0 0 18px;scroll-margin:18px;overflow:hidden}
+.addon-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px 22px;padding:17px 20px}
+.addon-row+.addon-row{border-top:1px solid var(--line)}
+.addon-row>div:first-child:not(.addon-actions){flex:1 1 250px;min-width:0}
+.addon-row strong{font-size:15px}
+.addon-row strong span{margin-left:5px;font-size:12px;font-weight:500;color:var(--accent)}
+.addon-row p,#addon-detail,#addon-files small{color:var(--muted);font-size:13px;line-height:1.6;margin:5px 0 0;overflow-wrap:anywhere}
+.addon-actions,.mod-tools,#mod-heading{display:flex;align-items:center;flex-wrap:wrap;gap:9px 15px}
+.addon-row button{font-size:13px;white-space:normal}
+#nr-install,#mod-import,#nr-toggle{background:#234061;color:#dceeff;border-color:#456891}
+#nr-install:hover,#mod-import:hover,#nr-toggle:hover{background:#2c4f78}
+#nr-badge{border-radius:20px;background:#ffffff0b;color:var(--muted);font-size:12px;padding:5px 12px;font-weight:600}
+#nr-badge.verified{color:var(--mint);background:#78e5c414}
+#mod-result{margin:0;padding:8px 20px 15px;color:var(--mint)}
+#addon-dialog{width:min(540px,94vw);height:fit-content}
+#mod-shortcut{margin-top:8px;color:var(--accent);font-size:13px}
+#addon-dialog .sheet-actions,#update-sheet .sheet-actions{flex-wrap:wrap;gap:10px}
+#addon-dialog .sheet-actions{justify-content:flex-end}
+#addon-close{margin-right:auto}
+#addon-dialog .primary{min-width:0;width:auto}
+#addon-risk{font-size:13px;color:#ffcea4;line-height:1.6;margin:12px 0 0}
+#addon-progress{width:100%;height:8px;accent-color:var(--mint);margin:20px 0 5px}
+#addon-files:not(:empty){display:grid;gap:6px;margin-top:15px}
+#addon-files label{display:flex;align-items:center;gap:9px;padding:10px 12px;border-radius:9px;background:#ffffff08;cursor:pointer;overflow-wrap:anywhere}
+#addon-files input{flex:none;accent-color:var(--accent)}
+#display .display-nav{flex-wrap:wrap}
+@media(max-width:780px){.addon-row{padding:14px}.addon-actions,.mod-tools{gap:8px}.addon-row button{padding:8px 10px}}

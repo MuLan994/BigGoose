@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Reflection;
 using System.Text;
@@ -33,6 +34,7 @@ internal static class UpdateFeed {
         public AssetInfo[] assets {get;set;}
     }
     internal sealed class AssetInfo {
+        public long id {get;set;}
         public string name {get;set;}
         public string state {get;set;}
         public long size {get;set;}
@@ -43,7 +45,7 @@ internal static class UpdateFeed {
         return url!=null&&url.IsAbsoluteUri&&url.Scheme=="https"&&url.IsDefaultPort&&url.UserInfo==""&&
             (url.Host=="release-assets.githubusercontent.com"||url.Host=="objects.githubusercontent.com");
     }
-    static void ReadHttps(string address,Stream output,long limit,CancellationToken cancel,Action<int> progress){
+    internal static void ReadHttps(string address,Stream output,long limit,CancellationToken cancel,Action<int> progress){
         var uri=new Uri(address);
         for(int attempt=0;attempt<3;attempt++){
             var req=(HttpWebRequest)WebRequest.Create(uri);
@@ -88,9 +90,12 @@ internal static class UpdateFeed {
             return stream.ToArray();
         }
     }
+    static string AssetUrl(long id){
+        return id<=0?null:"https://api.github.com/repos/MuLan994/BigGoose/releases/assets/"+id;
+    }
     internal static Result Check(Version current,CancellationToken token){
         var result=Parse(current,Fetch(Api,512*1024,token),
-            (name,limit)=>Fetch(Downloads+name,limit,token),DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+            null,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token);
         if(result.status=="current")result.notes=InstalledNotes();
         return result;
     }
@@ -138,7 +143,7 @@ internal static class UpdateFeed {
             return null;
         }
     }
-    internal static Result Parse(Version current,byte[] data,Func<string,int,byte[]> fetch,long now){
+    internal static Result Parse(Version current,byte[] data,Func<string,int,byte[]> fetch,long now,CancellationToken token=default(CancellationToken)){
         var release=new JavaScriptSerializer{MaxJsonLength=512*1024,RecursionLimit=16}
             .Deserialize<ReleaseInfo>(new UTF8Encoding(false,true).GetString(data));
         if(release==null||release.draft!=false||release.prerelease!=false||release.assets==null)
@@ -149,6 +154,18 @@ internal static class UpdateFeed {
         if(v<new Version(current.Major,current.Minor,current.Build,0))return result;
         var assets=new Dictionary<string,AssetInfo>(StringComparer.OrdinalIgnoreCase);
         foreach(var item in release.assets)if(item.state=="uploaded")assets.Add(item.name,item);
+        if(fetch==null)fetch=(name,limit)=>{
+            token.ThrowIfCancellationRequested();
+            // Reuse the API host that just served the release metadata.
+            var url=AssetUrl(assets[Path.GetFileName(name)].id);
+            if(url!=null){
+                try{return Fetch(url,limit,token);}
+                catch(WebException ex){if(ex.Response!=null)ex.Response.Dispose();}
+                catch(IOException){}
+            }
+            token.ThrowIfCancellationRequested();
+            return Fetch(Downloads+name,limit,token);
+        };
         if(v>current){
             result.status="manual";
             result.version=tag.Substring(1);
@@ -164,6 +181,7 @@ internal static class UpdateFeed {
         if(next.Tag!=tag||!assets.TryGetValue(next.Asset,out zip)||zip.name!=next.Asset||zip.size!=next.Size||
             (!String.IsNullOrEmpty(zip.digest)&&zip.digest!="sha256:"+next.Hash))
             throw new InvalidDataException("Release metadata mismatch");
+        next.AssetId=zip.id;
         result.candidate=next;
         result.status="available";result.size=next.Size;result.version=next.Build.ToString();
         AssetInfo notes;
@@ -171,20 +189,75 @@ internal static class UpdateFeed {
         return result;
     }
 
-    internal static void Download(UpdateTrust release,string work,CancellationToken token,Action<int> progress){
+    static byte[] BundleRecord(ZipArchive zip,string name,int max){
+        var entry=zip.GetEntry(name);
+        if(entry==null||entry.Length<=0||entry.Length>max)throw new InvalidDataException("Missing update record");
+        using(var source=entry.Open())
+        using(var reader=new BinaryReader(source)){
+            var bytes=reader.ReadBytes(max+1);
+            if(bytes.Length!=entry.Length)throw new InvalidDataException("Bad update record");
+            return bytes;
+        }
+    }
+    // A cloud drive can carry the three unchanged release files together.
+    // An offline bundle cannot choose a key, a URL or an installation path.
+    internal static UpdateTrust Import(string local,UpdateTrust known,Version current,string work,CancellationToken token,Action<int> progress){
+        UpdateTrust.CheckFile(local);
+        if(Path.GetFullPath(local).StartsWith(Path.GetFullPath(work).TrimEnd(Path.DirectorySeparatorChar)+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+            throw new IOException("Choose an external package");
+        using(var input=File.OpenRead(local)){
+            if(input.Length>UpdateTrust.MaxArchive+2*1024*1024)throw new InvalidDataException("Oversize update");
+            var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(known!=null&&input.Length==known.Size){
+                var verified=UpdateTrust.Verify(known.Manifest,known.Signature,current,now);
+                Download(verified,work,token,progress,input);
+                return verified;
+            }
+            using(var zip=new ZipArchive(input,ZipArchiveMode.Read,true)){
+                if(zip.Entries.Count!=3)throw new InvalidDataException("Expected offline update bundle");
+                var verified=UpdateTrust.Verify(BundleRecord(zip,"update.json",4096),BundleRecord(zip,"update.json.sig",384),current,now);
+                var entry=zip.GetEntry(verified.Asset);
+                if(entry==null||entry.Length!=verified.Size||known!=null&&verified.Build<known.Build)
+                    throw new InvalidDataException("Unexpected offline package");
+                using(var package=entry.Open())Download(verified,work,token,progress,package);
+                return verified;
+            }
+        }
+    }
+    internal static void Download(UpdateTrust release,string work,CancellationToken token,Action<int> progress,Stream local=null){
         UpdateTrust.CheckDirectory(work);
         string archive=Path.Combine(work,"package.zip");
         var drive=new DriveInfo(Path.GetPathRoot(work));
-        if(drive.AvailableFreeSpace<release.Size+UpdateTrust.MaxExpanded+128L*1024*1024)
+        if(drive.AvailableFreeSpace<(local==null?2:1)*release.Size+UpdateTrust.MaxExpanded+128L*1024*1024)
             throw new IOException("Insufficient update space");
         foreach(string name in new[]{"package.zip","update.json","update.json.sig"}){
             var path=Path.Combine(work,name);
             if(UpdateTransaction.Exists(path,false))File.Delete(path);
         }
         try{
-            using(var file=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
-                ReadHttps(Downloads+release.Tag+"/"+release.Asset,file,release.Size,token,progress);
-                file.Flush(true);
+            string url=Downloads+release.Tag+"/"+release.Asset;
+            if(local!=null){
+                using(var file=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                    var buffer=new byte[131072];int percent=-1;
+                    for(int n;(n=local.Read(buffer,0,buffer.Length))!=0;){
+                        token.ThrowIfCancellationRequested();
+                        if(file.Position+n>release.Size)throw new InvalidDataException("Oversize package");
+                        file.Write(buffer,0,n);
+                        int next=(int)(file.Position*99/release.Size);
+                        if(percent!=next)progress(percent=next);
+                    }
+                    if(file.Position!=release.Size)throw new InvalidDataException("Incomplete package");
+                    file.Flush(true);
+                }
+            }else{
+                try{
+                    ReleaseDownload.Get(url,AssetUrl(release.AssetId),release.Size,0,release.Size,release.Hash,work,archive,token,progress);
+                }catch(ReleaseDownload.NoRanges){
+                    using(var file=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                        ReadHttps(url,file,release.Size,token,progress);
+                        file.Flush(true);
+                    }
+                }
             }
             token.ThrowIfCancellationRequested();
             UpdateTrust.HashCheck(archive,release.Hash);

@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const native = window.chrome && window.chrome.webview;
-const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"修改器",transfer:"数据迁移"};
+const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"修改器与模组",transfer:"数据迁移"};
 const preview={exists:true,values:{"display.resolution":"1920x1080","display.upscaler":"dlss","display.mode":"performance","frame.base_fps":"30","frame.generation":"off","frame.generator":"default","frame.reflex":"on","memory.texture_detail":"1 level down","title.object_detail_distance":"1","memory.stream_percent":"40","perf.quad_variant_wait":"off"}};
 const localOptions={"dlss-addon":"dlssAddon","trainer-lang":"trainerLanguage","trainer-corner":"trainerCorner","input-mode":"pad",workers:"workers","fsr-version":"fsr",prefetch:"prefetch",ghost:"ghost",overlay:"overlay"};
 // Preserve locally saved input and rendering preferences from the former default configuration.
@@ -54,7 +54,7 @@ function renderOptions(){
  return {consoleModel:$("console-model").value,workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
 }
 function call(op,extra={}) {
- return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare"].includes(op)?0x7fffffff:45000);
+ return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","nrStatus"].includes(op)?0x7fffffff:45000);
  pending.set(ticket,{resolve,reject,timeout});native.postMessage({op,ticket,language,...(["launch","check"].includes(op)?renderOptions():{}),extension:$("dlss-addon").value,...extra});});
 }
 const config=()=>state.config||{};
@@ -360,6 +360,7 @@ function show(key){
  if(document.activeElement.matches("nav button:not(.active)"))document.querySelector("nav button.active")?.focus({preventScroll:true});
  $("canvas").scrollTop=0;
  if(key==="trainer")showMods();
+ if(key==="display")addons.inspect();
  home();
  if(key==="keymap")keyEditor();
  if(key==="logs"){readStats(true);sessionLog.start();}else sessionLog.stop();

@@ -290,7 +290,7 @@ function fitInputs(){
   sr,rate,model:$("console-model").value,resolution:$("resolution").value,
   quality:$("quality").value==="native"&&!allowsNative()?"quality":$("quality").value,
   rr:sr==="dlss"&&enabled("ray_reconstruction","rr"),
-  nr:enabled("neural_rendering",card?.dlssMultiplier===6?"nr":"openNR"),
+  nr:enabled("neural_rendering",typeof addons!=="undefined"?addons.route():card?.dlssMultiplier===6?"nr":"openNR"),
   generator:activeGenerator($("generator").value,rate),warp:enabled("frame_warp","warp")};
 }
 function adjustedFit(p,patch){

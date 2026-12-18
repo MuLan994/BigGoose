@@ -92,14 +92,15 @@ const advancedEditor=(()=>{
  }
  function availability(){
   renderMemoryFit();
+  if(typeof addons!=="undefined")addons.render();
   if(!data)return;
   const sr=$("upscaler").value,rate=$("generation").value,fg=activeGenerator($("generator").value,rate);
   const gpu=state.adapter,lib=state.components,rtx=gpu?.upscaler==="dlss";
-  const model=gpu?.dlssMultiplier===6?lib.nr:lib.openNR;
+  const nrReason=typeof addons!=="undefined"?addons.reason():tr("请检查 DLSS 5 组件。","Check DLSS 5 components.");
   const reason={
    frame_warp:(!rtx||!lib.warp?.ready||sr==="off"||(/^[2-6]x$/.test(rate)&&fg!=="dlss"))&&tr("需 RTX、超分及 Frame Warp 组件。请关闭插帧或改用 DLSS 插帧。","Requires RTX, an upscaler and Frame Warp. Use DLSS FG or turn generation off."),
    ray_reconstruction:(!rtx||!lib.rr?.ready||sr!=="dlss")&&tr("需 RTX、DLSS 超分和光线重建组件。","Requires RTX, DLSS upscaling and Ray Reconstruction."),
-   neural_rendering:(!rtx||!model?.ready||sr==="off")&&tr("需要 RTX、超分和单独的神经渲染模型。此安装包未附带模型。","Requires RTX, upscaling and a separate neural rendering model. Model not bundled."),
+   neural_rendering:nrReason,
    upscaler_sharpener:(sr!=="dlss"||!Number($("sharpening").value))&&tr("仅用于已开启锐化的 DLSS。","Enable sharpening with DLSS first.")
   };
   reason.frame_warp_reach=reason.frame_warp||current("frame_warp")!=="on"&&tr("需先开启帧变换。","Enable Frame Warp first.");
@@ -136,7 +137,7 @@ const advancedEditor=(()=>{
     row.classList.toggle("adv-set",current(def.key)!=="default");
    }
   }
-  $("adv-experimental").hidden=!experimental;
+  if($("adv-experimental"))$("adv-experimental").hidden=!experimental;
   $("adv-empty").hidden=!!visible;
   availability();
   if(mounted||rows.get("render")?.controls)syncControls();
@@ -196,7 +197,16 @@ const advancedEditor=(()=>{
   }
   render();
  }
- return {load,render,flush,dirty,availability,syncMode,setting:key=>data?current(key):"default",setFullscreen:on=>change("display_mode",on?"borderless":"windowed")};
+ async function setNR(on){
+  if(!data)await load();
+  if(!data||data.locked||error||!await flush())return false;
+  const value=on?"on":"off";
+  if(current("neural_rendering")!==value)change("neural_rendering",value);
+  const ok=await flush();
+  render();
+  return ok&&current("neural_rendering")===value;
+ }
+ return {load,render,flush,dirty,availability,syncMode,setNR,setting:key=>data?current(key):"default",setFullscreen:on=>change("display_mode",on?"borderless":"windowed")};
 })();
 function loadAdvanced(){return advancedEditor.load();}
 function refreshAdvancedLanguage(){if($("adv-status"))advancedEditor.render();}

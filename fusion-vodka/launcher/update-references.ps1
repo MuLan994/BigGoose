@@ -16,4 +16,6 @@ if($BuildWorker) {
 $common
 "/resource:$PSScriptRoot/ui/update-notes.json,BigGoose.UpdateNotes.json"
 Join-Path $PSScriptRoot 'UpdateFeed.cs'
+Join-Path $PSScriptRoot 'ReleaseDownload.cs'
 Join-Path $PSScriptRoot 'LauncherUpdates.cs'
+Join-Path $PSScriptRoot 'Addons.cs'

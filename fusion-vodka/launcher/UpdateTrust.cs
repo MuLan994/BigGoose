@@ -22,6 +22,7 @@ internal sealed class UpdateTrust {
     internal Version Build;
     internal string Tag,Asset,Hash;
     internal long Size;
+    internal long AssetId; // Optional GitHub transport hint only. Never used to validate content.
     internal byte[] Manifest,Signature;
 
     internal static Version Release(string tag){

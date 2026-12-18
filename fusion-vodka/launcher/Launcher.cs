@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
 [assembly: System.Reflection.AssemblyVersion("2.3.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.0.1")]
 [assembly: System.Reflection.AssemblyInformationalVersion("2.3")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
@@ -108,10 +108,15 @@ internal sealed partial class Launcher : Form {
         MaximizeBox=false;
         var area=Screen.FromPoint(Cursor.Position).WorkingArea;
         ClientSize=new Size(Math.Min(1200,area.Width-30),Math.Min(798,area.Height-28));
-        FormClosing+=(s,e)=>{ ++cacheRequest; if(copying){ e.Cancel=true; MessageBox.Show(this,"正在写入数据，完成后可关闭。","Biggoose"); } };
+        FormClosing+=(s,e)=>{
+            ++cacheRequest;
+            if(addonJob!=null){e.Cancel=true;closeAfterAddon=true;addonJob.Cancel();return;}
+            if(copying){e.Cancel=true;MessageBox.Show(this,"正在写入数据，完成后可关闭。","Biggoose");}
+        };
         Shown += Init;
         if(probeId!=null)Enabled=false;
         FormClosed+=(s,e)=>{
+            DropPreview();
             if(checkUpdate!=null)checkUpdate.Cancel();
             if(download!=null)download.Cancel();
         };
@@ -590,7 +595,7 @@ internal sealed partial class Launcher : Form {
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             gpuEvidence=run==null?null:run.gpuEvidence,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
-            busy=Busy(),activity=activity,components=Libraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
+            busy=Busy(),activity=activity,components=CheckedLibraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
         };
     }
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -1088,7 +1093,7 @@ internal sealed partial class Launcher : Form {
                 case "updateCheck":
                     object manual;
                     data=await CheckForUpdate(req.TryGetValue("manual",out manual)&&Object.Equals(manual,true));break;
-                case "updateDownload":data=await DownloadUpdate();break;
+                case "updateDownload":data=await DownloadUpdate(Read(req,"mode")=="local");break;
                 case "updateCancel":if(download!=null)download.Cancel();break;
                 case "updateRelease":data=await OpenExternal("link","releases");break;
                 case "updateInstall":data=InstallUpdate(Read(req,"language")=="en");break;
@@ -1127,7 +1132,7 @@ internal sealed partial class Launcher : Form {
                     break;
                 case "launch":
                     if(approvedDirectory==null||approvedDirectory!=SetupKey())throw new InvalidOperationException("请先完成启动核验。");
-                    if(preparing||copying||Busy()) throw new InvalidOperationException("已有启动任务。");
+                    if(addonJob!=null||preparing||copying||Busy()) throw new InvalidOperationException("已有启动任务。");
                     BeginLaunch();
                     ++cacheRequest;
                     preparing=true;
@@ -1211,6 +1216,10 @@ internal sealed partial class Launcher : Form {
                         data=await Task.Run(()=>transfer.Import(id,active));
                     }finally{copying=false;}
                     break;
+                case "nrStatus":data=await NrStatus();break;
+                case "prepareAddon":data=await PrepareAddon(req);break;
+                case "cancelAddon":if(addonJob!=null)addonJob.Cancel();else DropPreview();break;
+                case "installMods":data=InstallMods(req);break;
                 case "mods":data=ListMods();break;
                 case "toggleMod":ToggleMod(Read(req,"name"));break;
                 case "liveLog":
