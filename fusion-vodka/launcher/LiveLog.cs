@@ -20,6 +20,7 @@ internal sealed partial class Launcher {
         public long endMs;
         public string exitCode;
         public string gpuEvidence;
+        public bool commitFailure;
         public bool? hadFg;
         bool bound;
         public void Bind(System.Diagnostics.ProcessStartInfo command){

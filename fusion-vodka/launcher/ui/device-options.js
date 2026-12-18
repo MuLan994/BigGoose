@@ -22,7 +22,7 @@ const deviceOptionsUI=(()=>{
    ["allowTearing","允许画面撕裂","Allow tearing","垂直同步开启时此项暂停生效","Inactive while VSync is on"]
   ]],
   ["渲染与诊断","Rendering and diagnostics",[
-   ["lowMemory","低内存模式","Low RAM mode","限制编译并发和后台预取，减少内存峰值。首次编译可能更久。","Limits compilation and background prefetch to reduce peak memory. Initial compilation may take longer."],
+   ["lowMemory","低内存模式","Low RAM mode","默认在 16 GiB 及以下或内存紧张时自动启用。限制编译并发和预取，首次编译可能更久。","Auto on up to 16 GiB or when memory is tight. Limits compilation and prefetch. First launch may take longer."],
    ["reflectionFix","反光拖影修正","Reflection trails","车漆、镜面和湿地面重影时用兼容模式。默认已启用，外部设置优先。","Use Safe for trails on cars, mirrors and wet roads. Default is safe unless overridden externally.",
     [["safe","兼容","Safe"],["original","原路径","Original"]]],
    ["shoreFix","海滩与水面闪烁","Shoreline flicker","默认仅修正特定图块。海岸仍有黑块时试全局兼容，可能降低帧率。","Default targets specific tiles. For black patches try broad compatibility. May reduce FPS.",

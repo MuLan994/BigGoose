@@ -6,6 +6,15 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.2) · 2026-12-18
+
+[Installation, verification and SHA-256](docs/release-v2.3.2.md)
+
+- Startup checks show available RAM and Windows commit headroom. Low RAM mode turns on by default on PCs with up to 16 GiB or when memory is tight. Your manual choice takes priority.
+- Under pressure, BigGoose limits optional prefetch and releases unused texture budget, favoring nearby detail. Initial compilation may take longer.
+- On Windows error 1455, the streaming allocator releases unused pages and retries up to twice. If allocation still fails, the launcher can suggest page file and disk space checks after exit.
+- In-place updates keep your settings, saves and pipeline cache. Windows virtual memory settings stay unchanged.
+
 ## [2.3.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.1) · 2026-12-18
 
 [Installation, checks and SHA-256](docs/release-v2.3.1.md)

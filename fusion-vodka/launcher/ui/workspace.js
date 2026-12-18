@@ -131,10 +131,19 @@ let dismissedGpuRun="";
 function syncGpuRecovery(dirty){
  const box=$("gpu-recovery"),code=state.lastExit;
  if((!code||state.busy)&&dismissedGpuRun==="unknown")dismissedGpuRun="";
- box.hidden=!loaded||needsSetup||state.busy||!/^0x887a00(?:05|06|07|20)$/i.test(code)||
+ const memory=!!code&&state.commitFailure===true;
+ box.hidden=!loaded||needsSetup||state.busy||(!memory&&!/^0x887a00(?:05|06|07|20)$/i.test(code))||
   dismissedGpuRun===(state.lastRun||"unknown");
  if(box.hidden)return;
  const fg=$("recovery-fg"),dred=$("recovery-dred"),rate=$("generation").value;
+ if(memory){
+  fg.hidden=dred.hidden=true;
+  $("recovery-title").textContent=localText("上次运行时 Windows 无法分配内存","Windows could not allocate memory during the last run");
+  $("recovery-note").textContent=localText(
+   "请关闭不用的程序，检查磁盘剩余空间，将虚拟内存设为系统管理并重启。可在「渲染与诊断」中开启低内存模式。",
+   "Close unused apps, check disk space, set the Windows page file to system managed and restart. Try Low RAM mode in Rendering and diagnostics.");
+  return;
+ }
  fg.hidden=$("generation").disabled||!(/^[2-6]x$/.test(rate)||rate==="default"&&state.lastHadFg===true);
  dred.hidden=["hw","on"].includes(readDeviceOptions().gpuCrashDiagnostics);
  fg.disabled=dred.disabled=working||checking||dirty||!!graphicsWrite||heapPending;

@@ -575,7 +575,12 @@ pub(crate) fn pressure_tick(frame: u64) {
     let card_floor = card.as_ref().map_or(0, Figures::pressure_floor);
     let pool_milli = if budget == 0 { 0 } else { (u128::from(used) * 1000 / u128::from(budget)) as u64 };
     let shortage = shortage(refused, delta.space, budget, next_budget);
-    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor }) {
+    // The existing RAM sampler has separate 2/3 GiB enter/recovery
+    // thresholds. Keep near textures intact unless actual GPU pressure or
+    // an allocation refusal also asks for a more aggressive level.
+    let system_low = crate::heaps::low_ram();
+    let floor = if system_low { card_floor.max(CARD_OVER_MOST) } else { card_floor };
+    if let Some(level) = p.step(Sample { refused: shortage, pool_milli, card_floor: floor }) {
         PRESSURE_LEVEL.store(u64::from(level), Relaxed);
         tracing::info!(
             level,
@@ -583,6 +588,7 @@ pub(crate) fn pressure_tick(frame: u64) {
             budget_mb = budget >> 20,
             refused,
             shortage,
+            system_low,
             card_over = card_floor != 0,
             card_over_budget = card_floor == MOST_PRESSURE,
             "streaming pressure: far streamed textures thinned to level {level} of {MOST_PRESSURE} (0: as the title \

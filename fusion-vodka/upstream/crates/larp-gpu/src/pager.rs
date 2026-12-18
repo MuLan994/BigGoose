@@ -865,6 +865,12 @@ struct Attempt {
     used_warm: bool,
 }
 
+#[cfg(test)]
+thread_local! {
+    // Exercise rollback with real arena blocks, without exhausting the host.
+    static FAIL_COMMITS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 #[derive(Debug)]
 enum TakeError {
     Budget,
@@ -1085,9 +1091,9 @@ impl State {
             add(WARM_HITS, 1);
             attempt.used_warm = true;
             if committed < needed {
-                if !self.commit(page + committed, needed - committed) {
+                if let Err(err) = self.commit(page + committed, needed - committed, attempt.allow_reclaim) {
                     self.pending_decommits.push(PendingDecommit { page, order: Some(order), committed });
-                    return Err(TakeError::NoRoom);
+                    return Err(err);
                 }
             } else if committed > needed {
                 // Only the tail is decommitted. The buddy still belongs to
@@ -1111,34 +1117,48 @@ impl State {
             }
             return Err(TakeError::NoRoom);
         };
-        if !self.commit(page, needed) {
+        if let Err(err) = self.commit(page, needed, attempt.allow_reclaim) {
             self.buddy.give(page, order);
-            return Err(TakeError::NoRoom);
+            return Err(err);
         }
         Ok(page)
     }
 
     /// Only called for uncommitted pages, including the tail of a growing block.
-    fn commit(&self, page: u32, pages: u32) -> bool {
+    fn commit(&self, page: u32, pages: u32, retry: bool) -> Result<(), TakeError> {
         use windows_sys::Win32::System::Memory::{MEM_COMMIT, PAGE_READWRITE, VirtualAlloc};
         let _zone = larp_tracy::zone_fine!("streamed: arena pages committed");
         let started = std::time::Instant::now();
         let (at, len) = (self.address(page), pages as usize * PAGE);
-        // SAFETY: inside the arena's reservation, which is ours.
-        let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
+        let allocate = || {
+            #[cfg(test)]
+            if FAIL_COMMITS.with(|n| n.get().checked_sub(1).is_some_and(|v| { n.set(v); true })) {
+                return Some(std::io::Error::from_raw_os_error(1455));
+            }
+            // SAFETY: inside the arena's reservation, which is ours.
+            let done = unsafe { VirtualAlloc(at as *const _, len, MEM_COMMIT, PAGE_READWRITE) };
+            done.is_null().then(std::io::Error::last_os_error)
+        };
+        let error = allocate(); // Preserve GetLastError before timing or tracing.
         add(SYSTEM_NS, started.elapsed().as_nanos() as u64);
-        if done.is_null() {
+        if let Some(error) = error {
+            // Roll back the whole map before releasing warm pages. alloc_map
+            // finishes the decommits outside both locks and bounds retries.
+            if error.raw_os_error() == Some(1455) && retry {
+                tracing::warn!(len, "streamed memory: commit pressure, reclaiming unused pages before retry");
+                return Err(TakeError::ReclaimAndRetry);
+            }
             tracing::error!(
                 at = format_args!("{at:#x}"),
                 len = format_args!("{len:#x}"),
-                error = std::io::Error::last_os_error().to_string(),
+                error = %error,
                 "streamed memory: the host refused to commit pages of the arena; the hand-out is refused"
             );
-            return false;
+            return Err(TakeError::NoRoom);
         }
         add(COMMITS, 1);
         COMMITTED.fetch_add(len as u64, Relaxed);
-        true
+        Ok(())
     }
 
     fn decommit_at(base: usize, page: u32, pages: u32) -> bool {
@@ -2060,7 +2080,16 @@ pub(crate) fn elastic_tick(card: u64, room: u64, target: u64, refused: u64) -> O
         ELASTIC_CALM_FRAMES.fetch_add(1, Relaxed) + 1
     };
     let most = ELASTIC_MOST.load(Relaxed);
-    let next = |used, budget| elastic_next(budget, base, most, used, refused, calm, card, room, target);
+    let constrained = crate::heaps::low_ram();
+    let next = |used, budget| {
+        if constrained {
+            // No speculative growth. Give back only unused elastic steps,
+            // never shrink below the title's own budget or live allocations.
+            elastic_next(budget, base, most, used, 0, ELASTIC_CALM, card, room, target)
+        } else {
+            elastic_next(budget, base, most, used, refused, calm, card, room, target)
+        }
+    };
     let (used, budget) = title_use();
     if next(used, budget) == budget {
         return None;
@@ -2813,6 +2842,33 @@ mod tests {
         // SAFETY: live map.
         unsafe { free_map(shrink_map.as_mut_ptr().cast()) };
         assert_eq!(state().as_ref().expect("open").counted, 0);
+    }
+
+    #[test]
+    fn commit_limit_rolls_back_map_reclaims_and_bounds_retries() {
+        let arena = TestArena::open(16, 16 * PAGE as u64);
+        let page = PAGE as u64;
+        let mut warm = resource_map(1, &[page]);
+        let mut map = resource_map(2, &[page, 2 * page]);
+        // SAFETY: live TestArena and valid map buffers. A warm first chunk
+        // succeeds, then failure of the second must release both charges.
+        unsafe {
+            assert!(alloc_map(warm.as_mut_ptr().cast()));
+            free_map(warm.as_mut_ptr().cast());
+            FAIL_COMMITS.set(1);
+            assert!(alloc_map(map.as_mut_ptr().cast()));
+            assert_eq!(state().as_ref().unwrap().counted, 3 * page);
+            free_map(map.as_mut_ptr().cast());
+            let mut cold = resource_map(1, &[4 * page]);
+            FAIL_COMMITS.set(MAX_RECLAIM_RETRIES as u32 + 2);
+            assert!(!alloc_map(cold.as_mut_ptr().cast()));
+            assert_eq!(FAIL_COMMITS.replace(0), 1);
+            assert_eq!(state().as_ref().unwrap().counted, 0);
+            assert_eq!(state().as_ref().unwrap().warm.bytes, 0);
+            assert!(alloc_map(cold.as_mut_ptr().cast()));
+            free_map(cold.as_mut_ptr().cast());
+        }
+        drop(arena);
     }
 
     #[test]

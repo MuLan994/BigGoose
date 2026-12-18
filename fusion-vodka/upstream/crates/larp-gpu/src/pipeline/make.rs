@@ -1794,7 +1794,9 @@ fn prediction_room(memory: Option<(u64, u64)>, card: Option<crate::cardmem::Figu
 }
 
 fn mark_prediction(p: &Pending, lazy: bool, cuts: bool, sibling: bool, count: &AtomicUsize) {
-    if p.computes() || p.base.is_some() {
+    // Suppress optional look-ahead only. Drawn and required compute
+    // pipelines keep their usual admission path.
+    if p.computes() || p.base.is_some() || crate::heaps::low_ram() {
         return;
     }
     let tier = p.preload_tier();
@@ -2770,7 +2772,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>, stage: Loading
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "\u{e000} Biggoose  2.3".into(), tone: Tone::Rgb([218, 234, 255]) },
+                    Span { column: 0, text: "\u{e000} Biggoose  2.3.2".into(), tone: Tone::Rgb([218, 234, 255]) },
                     Span { column: COLUMNS - percent.len() as u16, text: percent, tone: Tone::Rgb(MINT) },
                 ],
             },

@@ -270,6 +270,25 @@ internal sealed class SystemInfo {
     public string cpu="",os="";
     public double ram;
     public int threads=Environment.ProcessorCount;
+    // Sample at each check and launch, not when the window was constructed.
+    // ullAvailPageFile is additional commit headroom, not free disk space.
+    internal sealed class MemoryRoom {
+        public ulong physicalMiB,commitMiB;
+        public bool recommendLow;
+        public MemoryRoom(ulong total,ulong available,ulong commit){
+            physicalMiB=available>>20;
+            commitMiB=commit>>20;
+            recommendLow=(total>0 && total<=(16UL<<30)) || physicalMiB<4096 || commitMiB<10240;
+        }
+        public void Apply(System.Collections.Specialized.StringDictionary env){
+            if(recommendLow && String.IsNullOrEmpty(env["BIGGOOSE_LOW_MEMORY"]))
+                env["BIGGOOSE_LOW_MEMORY"]="1";
+        }
+    }
+    internal static MemoryRoom SampleMemory(){
+        var m=new Memory {length=(uint)Marshal.SizeOf(typeof(Memory))};
+        return GlobalMemoryStatusEx(ref m)?new MemoryRoom(m.total,m.available,m.freePage):null;
+    }
     public SystemInfo(){
         try{
             using(var key=Microsoft.Win32.Registry.LocalMachine.OpenSubKey(@"HARDWARE\DESCRIPTION\System\CentralProcessor\0"))

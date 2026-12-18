@@ -168,6 +168,26 @@ internal sealed partial class Launcher {
         string head="Biggoose session "+run.startMs+"-3210\nBiggoose run "+run.label+"\n";
         VerifyLog(run.Matches(head)&&!run.Matches(head.Replace(run.label,"bad-id"))&&
             !run.Matches(head.Split('\n')[0]+"\n")&&RunTrace.HistoricalLabel(head)==run.label,"bound ID and exact two-line header");
+        const string failure="2026-12-18T09:40:11.910194Z ERROR larp_gpu::pager: streamed memory: hand-out refused (os error 1455)\n";
+        File.WriteAllText(path,head+failure);
+        VerifyLog(CommitFailure(path,run),"current run 1455");
+        File.WriteAllText(path,head.Replace(run.label,"0123456789")+failure);
+        VerifyLog(!CommitFailure(path,run),"different session ignored");
+        File.WriteAllText(path,head+failure.Replace("ERROR","INFO")+failure.Replace("1455","1450"));
+        VerifyLog(!CommitFailure(path,run),"ignore informational and unrelated allocation errors");
+        File.WriteAllText(path,head+new string('x',540000)+"\n"+failure);
+        VerifyLog(CommitFailure(path,run),"bounded log tail");
+        var small=new SystemInfo.MemoryRoom(16UL<<30,8UL<<30,14UL<<30);
+        var normal=new SystemInfo.MemoryRoom(32UL<<30,10UL<<30,18UL<<30);
+        var tight=new SystemInfo.MemoryRoom(32UL<<30,10UL<<30,600UL<<20);
+        var opt=new System.Collections.Specialized.StringDictionary();
+        normal.Apply(opt);
+        VerifyLog(opt["BIGGOOSE_LOW_MEMORY"]==null && tight.recommendLow && tight.commitMiB==600,"dynamic commit room");
+        small.Apply(opt);
+        VerifyLog(opt["BIGGOOSE_LOW_MEMORY"]=="1","16 GiB default");
+        opt["BIGGOOSE_LOW_MEMORY"]="0";
+        tight.Apply(opt);
+        VerifyLog(opt["BIGGOOSE_LOW_MEMORY"]=="0","explicit opt-out respected");
         const string make="INFO larp_gpu::pipeline::make: ";
         const string workers="host pipeline workers: ";
         const string pipeline="pipelines: ";
@@ -473,7 +493,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.3.1")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.3.2")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));

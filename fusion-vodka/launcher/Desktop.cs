@@ -199,6 +199,7 @@ internal sealed partial class Launcher {
         static readonly Regex Resources=new Regex(@"\bos error 1450\b|\b0x800705aa\b",RegexOptions.IgnoreCase);
         string exception;
         bool gpu,commit,resources;
+        public bool CommitFailed { get { return commit; } }
         public void Observe(string line,bool error) {
             var m=Fault.Match(line);
             if(m.Success)exception=m.Groups[1].Value;
@@ -215,6 +216,27 @@ internal sealed partial class Launcher {
             if(commit)output.AppendLine(en?"Windows commit limit reported. Check page file settings and available disk space.":"检测到 Windows 提交内存不足。请检查页面文件设置和磁盘剩余空间。");
             if(resources)output.AppendLine(en?"Windows reported insufficient resources (1450). Check memory pressure during play.":"Windows 报告系统资源不足（1450）。请检查游玩时的内存压力。");
         }
+    }
+    // Unlike the export, exit advice must match this exact launch. Read
+    // both header and bounded tail from one handle even during log rotation.
+    static bool CommitFailure(string path,RunTrace run){
+        if(run.exitCode=="0x800705AF"||run.exitCode=="0xC000012D")return true;
+        try {
+            using(var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)){
+                long size=f.Length;
+                if(!run.Matches(ReadLogBlock(f,0,(int)Math.Min(256,size))))return false;
+                long offset=Math.Max(0,size-524288);
+                string[] lines=ReadLogBlock(f,offset,(int)(size-offset)).Split('\n');
+                var signals=new LogSignals();
+                for(int i=offset==0?0:1;i<lines.Length;i++){
+                    string line=lines[i];
+                    if(line.Length>4096||!Regex.IsMatch(line,@"^(?:\d{4}-\d\d-\d\dT\S+Z\s+)?ERROR\s+larp_gpu::"))continue;
+                    signals.Observe(line,true);
+                    if(signals.CommitFailed)return true;
+                }
+            }
+        }catch(IOException){}catch(UnauthorizedAccessException){}
+        return false;
     }
     static void AddRuntimeLog(StringBuilder output,bool en,string path,RunTrace run,string savedResolution) {
         var signals=new LogSignals();

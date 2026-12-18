@@ -60,6 +60,17 @@ function call(op,extra={}) {
 const config=()=>state.config||{};
 const value=key=>(config().values||{})[key]||"";
 const friendly=(field,v)=>fields[field].values[v]||({off:"关闭",default:"默认"}[v])||v||"—";
+function memoryAdvice(memory,choice,en){
+ if(!memory||!Number.isFinite(memory.commitMiB)||!Number.isFinite(memory.physicalMiB))return "";
+ const gib=mb=>(mb/1024).toFixed(1)+" GiB";
+ const room=(en?"Free RAM ":"可用内存 ")+gib(memory.physicalMiB)+(en?" · Commit available ":" · 可提交 ")+gib(memory.commitMiB);
+ const mode=choice==="off"&&memory.recommendLow?(en?"Low RAM mode recommended (currently off)":"建议开启低内存模式（已手动关闭）"):
+  choice==="on"?(en?"Low RAM mode on":"低内存模式已开启"):
+  memory.recommendLow?(en?"Low RAM mode recommended (automatic)":"建议使用低内存模式（默认自动启用）"):"";
+ const warn=memory.commitMiB<10240?(en?"Check the Windows page file and disk space.":"请检查 Windows 分页文件与磁盘空间。"):
+  memory.physicalMiB<4096?(en?"Close unused apps before playing.":"建议先关闭不用的程序。"):"";
+ return [room,mode,warn].filter(Boolean).join(" · ");
+}
 function storageWarning(report,en){
  if(!report)return "";
  const drives=[[report.freeGiB,en?"Cache":"缓存盘"],[report.systemFreeGiB,en?"System":"系统盘"],[report.profileFreeGiB,en?"User data":"用户数据盘"]];
@@ -68,7 +79,7 @@ function storageWarning(report,en){
  return en?"Free space · "+low.join(" / ")+". Keep 20 GiB free if possible.":low.join(" / ")+" 可用，建议预留 20 GiB。";
 }
 function home(){
- const space=storageWarning(audit,english());
+ const space=[storageWarning(audit,english()),memoryAdvice(audit?.memory,readDeviceOptions().lowMemory,english())].filter(Boolean).join("  ");
  $("space-hint").hidden=!space;
  $("space-hint").textContent=space;
  const p=config(), gpu=state.adapter;
@@ -380,7 +391,7 @@ async function refresh(){
   const folderChanged=state.config?.directory!==next.config?.directory;
   const modified=state.config?.revision!==next.config?.revision||state.config?.directory!==next.config?.directory||JSON.stringify(state.components)!==JSON.stringify(next.components)||state.engine!==next.engine;
   const activityChanged=state.activity!==next.activity||state.lastRun!==next.lastRun||
-   state.lastExit!==next.lastExit||state.lastHadFg!==next.lastHadFg||state.gpuEvidence!==next.gpuEvidence;
+   state.lastExit!==next.lastExit||state.lastHadFg!==next.lastHadFg||state.gpuEvidence!==next.gpuEvidence||state.commitFailure!==next.commitFailure;
   state=next;
   if(!first&&!busyChanged&&!modified&&!activityChanged&&loaded)return;
   if(first){

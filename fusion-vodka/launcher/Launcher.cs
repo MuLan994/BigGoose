@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.3.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.3.1")]
+[assembly: System.Reflection.AssemblyVersion("2.3.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.3.2")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -96,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.1");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.2");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.3.1";
+        Text = "Biggoose 2.3.2";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +247,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.3.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.3.2",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -561,7 +561,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.3.1.
+        // The completed setup schema is shared by 2.0 through 2.3.2.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -593,7 +593,7 @@ internal sealed partial class Launcher : Form {
         return new {
             consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
-            gpuEvidence=run==null?null:run.gpuEvidence,
+            gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
             busy=Busy(),activity=activity,components=CheckedLibraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
         };
@@ -637,6 +637,7 @@ internal sealed partial class Launcher : Form {
     string searchGame;
     sealed class Report {
         public double freeGiB=-1, profileFreeGiB=-1, systemFreeGiB=-1;
+        public SystemInfo.MemoryRoom memory=SystemInfo.SampleMemory();
         public double budgetGiB;
         public long heapBytes=-1;
         public bool heapOk=true;
@@ -738,6 +739,7 @@ internal sealed partial class Launcher : Form {
                 VerifyOptional("dlss-int8/",9);
             }
             ApplyDeviceOptions(config,options);
+            if(report.memory!=null)report.memory.Apply(config.EnvironmentVariables);
             config.Arguments="config";config.CreateNoWindow=true;
             config.RedirectStandardOutput=true;config.RedirectStandardError=true;
             using(var process=Process.Start(config)) {
@@ -747,7 +749,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3.2-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
@@ -828,16 +830,18 @@ internal sealed partial class Launcher : Form {
                         run.exitCode="0x"+game.ExitCode.ToString("X8");
                         RecordIssue("exit",run.exitCode+" | run="+run.label);
                     }
-                    if(run.exitCode.StartsWith("0x887A00",StringComparison.Ordinal)){
-                        var ended=run.Snapshot();
-                        System.Threading.Tasks.Task.Run(()=>{
-                            var evidence=new CrashEvidence();
+                    var ended=run.Snapshot();
+                    System.Threading.Tasks.Task.Run(()=>{
+                        bool commit=CommitFailure(Path.Combine(Root,"logs","last.log"),ended);
+                        var evidence=new CrashEvidence();
+                        if(ended.exitCode.StartsWith("0x887A00",StringComparison.Ordinal))
                             evidence.Read(Path.Combine(Root,"data","7952987A","crashes.log"),ended);
-                            lock(recentIssues){
-                                if(latestRun==run)run.gpuEvidence=evidence.Kind;
-                            }
-                        });
-                    }
+                        lock(recentIssues){
+                            if(latestRun!=run)return;
+                            run.gpuEvidence=evidence.Kind;
+                            run.commitFailure=commit;
+                        }
+                    });
                     activity="";
                     if(basic!=null&&!basic.IsDisposed)basic.SessionEnded();
                     if(autoMinimized && WindowState==FormWindowState.Minimized)
@@ -975,6 +979,12 @@ internal sealed partial class Launcher : Form {
         var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter,model);
         ghost=cmd.EnvironmentVariables["LARP_MVFG_GHOST"];
         ApplyDeviceOptions(cmd,req);
+        var memory=SystemInfo.SampleMemory();
+        if(memory!=null){
+            memory.Apply(cmd.EnvironmentVariables);
+            RecordIssue("memory","free_ram_mb="+memory.physicalMiB+" free_commit_mb="+memory.commitMiB+
+                " low_memory="+(cmd.EnvironmentVariables["BIGGOOSE_LOW_MEMORY"]=="1"?"1":"0"));
+        }
         EnsureDefaultBindings();
         lock(recentIssues){
             latestRun.Bind(cmd);
