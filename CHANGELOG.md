@@ -6,6 +6,14 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.4) · 2026-12-20
+
+[Installation, verification and SHA-256](docs/release-v2.3.4.md)
+
+- The runtime now checks binding requirements once per pipeline to reduce CPU work on repeated draws and dispatches. Quality and frame generation settings stay unchanged.
+- Faster startup log analysis. Diagnostic reports can show sampled compute shader IDs when pipeline creation stalls.
+- Keep your 2.3.3 cache. This update adds no default shader skips.
+
 ## [2.3.3](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.3) · 2026-12-18
 
 [Installation, verification and SHA-256](docs/release-v2.3.3.md)
