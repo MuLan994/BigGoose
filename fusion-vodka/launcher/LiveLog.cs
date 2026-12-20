@@ -417,6 +417,8 @@ internal sealed partial class Launcher {
         long markerMs,lastHitchMs;
         string lastHitch;
         bool stalled;
+        readonly List<string> pendingCompute=new List<string>();
+        static readonly Regex PendingCompute=new Regex(@"^(?:[0-9]{4}-[0-9]{2}-[0-9]{2}T\S+\s+)?WARN\s+larp_gpu::pipeline::make: pipelines: still pending state=""making"" key=[0-9a-f]{32} shaders=\[compute ([0-9a-f]{16})\]\z");
         long cardWait;
         readonly long endMs;
         long memoryMs;
@@ -435,6 +437,14 @@ internal sealed partial class Launcher {
             return values.Count==names.Length?String.Join(" | ",names.Select(k=>k+"="+values[k])):null;
         }
         void ObserveStartup(string line){
+            if(line.Contains("pipelines: still pending")){
+                if(pendingCompute.Count<8){
+                    var pending=PendingCompute.Match(line);
+                    if(pending.Success&&!pendingCompute.Contains(pending.Groups[1].Value))
+                        pendingCompute.Add(pending.Groups[1].Value);
+                }
+                return;
+            }
             var source=ScopeRecord.Match(line);
             if(source.Success){scope=source.Groups[1].Value;return;}
             var entry=BootRecord.Match(line);
@@ -460,7 +470,8 @@ internal sealed partial class Launcher {
             while(start>0&&start<block.Length){
                 int end=block.IndexOf('\n',start);
                 if(end<0)break;
-                if(end-start<=2048&&(block.IndexOf("larp_gpu::pipeline::",start,end-start,StringComparison.Ordinal)>=0||
+                if(end-start<=2048&&(block.IndexOf("larp_gpu::pipeline::make:",start,end-start,StringComparison.Ordinal)>=0||
+                    block.IndexOf("larp_gpu::pipeline::blobs:",start,end-start,StringComparison.Ordinal)>=0||
                     block.IndexOf("larp_gpu::dlss",start,end-start,StringComparison.Ordinal)>=0||
                     block.IndexOf("larp_gpu::mvfg:",start,end-start,StringComparison.Ordinal)>=0||
                     block.IndexOf("Biggoose: slow stage",start,end-start,StringComparison.Ordinal)>=0))
@@ -490,19 +501,21 @@ internal sealed partial class Launcher {
                 var setting=ReflexMode.Match(line);
                 if(setting.Success)reflexMode=setting.Groups[1].Value+" | optimize_markers="+setting.Groups[2].Value;
             }
-            if(line.Contains("larp_gpu::pipeline::"))ObserveStartup(line);
+            if(line.Contains("larp_gpu::pipeline::make:")||line.Contains("larp_gpu::pipeline::blobs:"))ObserveStartup(line);
             if(line.Contains("AMD FSR interpolation:")){
                 var context=FsrContext.Match(line);
                 if(context.Success)deferred=context.Groups[1].Value;
             }
-            bool boot=PipelineSample.IsMatch(line);
+            bool boot=line.Contains("pipelines: startup summary ")&&PipelineSample.IsMatch(line);
             if(!boot){
-                if(!recent||(!line.Contains("card wait ended")&&!SubmitSample.IsMatch(line)))return;
+                if(!recent)return;
+                bool submit=line.Contains("deferred lists: submission time on the calling thread ")&&SubmitSample.IsMatch(line);
+                if(!submit&&!line.Contains("card wait ended"))return;
                 long timestamp;
                 if(!InWindow(line,out timestamp))return;
                 var wait=CardWait.Match(line);
                 if(wait.Success){cardWait=Math.Max(cardWait,Int64.Parse(wait.Groups[1].Value,CultureInfo.InvariantCulture));return;}
-                if(!SubmitSample.IsMatch(line))return;
+                if(!submit)return;
             }
             var names=boot?new[]{"gate_ms","active_ms","finished","loaded","compiled","skipped","shader_hits","shader_misses","translation_ms","driver_ms"}:
                 new[]{"total_us","inline_us","sleep_us","timeouts","lists"};
@@ -666,6 +679,7 @@ internal sealed partial class Launcher {
             if(workers!=null)output.AppendLine((en?"Initial pipeline workers | ":"初始管线线程 | ")+workers);
             if(limit!=null)output.AppendLine((en?"Memory throttle warning | ":"内存限流警告 | ")+limit);
             if(recovered!=null)output.AppendLine((en?"Last sampled worker recovery | ":"采样中最近一次恢复并发 | ")+recovered);
+            if(pendingCompute.Count>0)output.AppendLine((en?"Compute shaders sampled during creation | ":"采样时仍在创建的计算着色器 | ")+String.Join(", ",pendingCompute));
             if(stalled)output.AppendLine(en?"Pipeline queue reported no progress for 30 s.":"管线队列报告连续 30 秒无进展。");
             if(reuse!=null)output.AppendLine((en?"Startup driver cache and shader translations | ":"启动时驱动缓存与着色器翻译 | ")+reuse);
             if(packed!=null)output.AppendLine((en?"Packed PSO cache | ":"聚合管线缓存 | ")+packed);

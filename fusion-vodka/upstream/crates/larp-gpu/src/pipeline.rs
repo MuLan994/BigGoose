@@ -921,6 +921,8 @@ struct Pipeline {
     quad: OnceLock<Arc<make::Pending>>,
     /// One of the ray-tracing structure builder's ([`of_builder`]): never made nor run.
     builder: bool,
+    // The diagnostic skip list is immutable for this process.
+    skipped: bool,
 }
 const _: () = assert!(offset_of!(Pipeline, packet) == 0x10);
 
@@ -1038,7 +1040,7 @@ fn skipped_shader(shaders: &[Arc<Shader>]) -> Option<&str> {
 }
 
 pub(crate) fn is_skipped(this: This) -> bool {
-    !this.is_null() && skipped_shader(&pipeline(this).shaders).is_some()
+    !this.is_null() && pipeline(this).skipped
 }
 
 /// Counts a draw or dispatch of `this` intentionally skipped or dropped
@@ -1142,6 +1144,7 @@ fn hand_out(
         host,
         quad,
         builder,
+        skipped: skipped_shader(&shaders).is_some(),
         shaders,
         bound: std::sync::atomic::AtomicBool::new(false),
     });

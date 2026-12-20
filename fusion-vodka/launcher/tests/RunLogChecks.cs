@@ -393,6 +393,15 @@ internal sealed partial class Launcher {
             "2026-12-16T11:51:52.125Z"+mark+" Hidden");
         VerifyLog(note.Contains("11:51:51.125Z")&&note.Contains("5 s before marker | dt_ms=100 | gpu_wait_ms=50")&&
             !note.Contains("Hidden")&&!PerformanceSample(false,"2026-12-16T11:51:51.125Z"+mark+" Hidden").Contains("Ctrl+F12"),"bounded user marker evidence");
+        var pendingWindow=new RuntimeWindow();
+        const string making="WARN larp_gpu::pipeline::make: pipelines: still pending state=\"making\" key=07b75ef64201ec38ae82fee6daee75e9 shaders=[compute 20b78ee12ecdb57d]";
+        pendingWindow.ObserveStartupBlock("cut\n"+making+"\n"+making+"\n"+making.Replace("20b78ee12ecdb57d","1111111111111111")+" Hidden\ncut");
+        pendingWindow.ObserveDetails(making.Replace("making","queued").Replace("20b78ee12ecdb57d","2222222222222222"),true);
+        var pendingReport=new StringBuilder();
+        pendingWindow.Append(pendingReport,true);
+        var ids=pendingReport.ToString();
+        VerifyLog(ids.Contains("20b78ee12ecdb57d")&&ids.IndexOf("20b78ee12ecdb57d",StringComparison.Ordinal)==ids.LastIndexOf("20b78ee12ecdb57d",StringComparison.Ordinal)&&
+            !ids.Contains("1111111111111111")&&!ids.Contains("2222222222222222")&&!ids.Contains("Hidden")&&!ids.Contains("07b75ef6"),"pending compute IDs only, no duplicate or raw key");
         var pack=new RuntimeWindow();
         pack.ObserveDetails("INFO larp_gpu::pipeline::blobs: pipelines: startup cache reuse packed_reads=2 packed_writes=1 packed_failures=0 user=Hidden",false);
         var packedOutput=new StringBuilder();pack.Append(packedOutput,true);
@@ -502,7 +511,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.3.3")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.3.4")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));

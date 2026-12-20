@@ -939,11 +939,38 @@ pub(crate) struct BuiltPipeline {
     pub(crate) group_base: Option<(u32, u32)>,
 }
 
+/// Immutable per-pipeline needs. Derive from the final stages, never the
+/// shared translation, because binding promotions may fall back at build time.
+#[derive(Default, Debug, PartialEq, Eq, Clone, Copy)]
+pub(crate) struct BindNeeds {
+    pub(crate) views: bool,
+    pub(crate) srvs: bool,
+    pub(crate) epochs: bool,
+}
+
+impl BindNeeds {
+    fn from_stages(stages: &[Stage]) -> Self {
+        let mut needs = Self::default();
+        for s in stages {
+            needs.views |= s.plan.lists
+                || !s.promoted_table_srvs.is_empty()
+                || s.promoted_bundle.is_some()
+                || !s.promoted_table_uavs.is_empty()
+                || s.promoted_uav_bundle.is_some();
+            needs.srvs |= !s.promoted_srvs.is_empty();
+            needs.epochs |= !s.promoted_cbvs.is_empty();
+        }
+        needs.epochs |= needs.views || needs.srvs;
+        needs
+    }
+}
+
 /// Runtime metadata belongs to the finished pipeline. The same translation
 /// (and its Plan) can occur at different root offsets and with a different
 /// data volatility depending on the other stage.
 pub(crate) struct HostPipeline {
     built: BuiltPipeline,
+    pub(crate) needs: BindNeeds,
     pub(crate) static_data_params: u64,
     pub(crate) rtas_params: u64,
 }
@@ -1135,7 +1162,8 @@ impl HostPipeline {
             });
         }
         let (static_data_params, rtas_params) = derive_static_param_masks(&built.stages);
-        Some(HostPipeline { built, static_data_params, rtas_params })
+        let needs = BindNeeds::from_stages(&built.stages);
+        Some(HostPipeline { built, needs, static_data_params, rtas_params })
     }
 }
 
@@ -2605,6 +2633,28 @@ mod tests {
             fallback: false,
             lean: false,
             plan,
+        }
+    }
+
+    #[test]
+    fn bind_needs_match_draw_predicates_after_stage_fallbacks() {
+        assert_eq!(BindNeeds::from_stages(&[]), BindNeeds::default());
+        for mask in 0..64 {
+            let mut stage = binding_stage(false);
+            if mask & 1 == 0 { stage.promoted_cbvs.clear(); }
+            if mask & 2 == 0 { stage.promoted_srvs.clear(); }
+            if mask & 4 == 0 { stage.promoted_table_srvs.clear(); }
+            if mask & 8 == 0 { stage.promoted_table_uavs.clear(); }
+            if mask & 16 == 0 { stage.promoted_bundle = None; }
+            if mask & 32 == 0 { stage.promoted_uav_bundle = None; }
+            let views = stage.plan.lists || mask & 60 != 0;
+            let expected = BindNeeds { views, srvs: mask & 2 != 0, epochs: views || mask != 0 };
+            assert_eq!(BindNeeds::from_stages(std::slice::from_ref(&stage)), expected);
+            let all = BindNeeds { views: true, srvs: true, epochs: true };
+            let mut pair = [stage, binding_stage(true)];
+            assert_eq!(BindNeeds::from_stages(&pair), all);
+            pair.reverse();
+            assert_eq!(BindNeeds::from_stages(&pair), all);
         }
     }
 
