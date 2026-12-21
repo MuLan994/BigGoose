@@ -859,13 +859,13 @@ pub(super) fn sibling_keys(list: &[Listed], drawn: &HashSet<String>, limit: usiz
 /// pipeline keeps the decoded state alive. The index only needs a weak
 /// reference so a key lookup alone never pins a full description.
 struct Stream {
-    bytes: Box<[u8]>,
+    bytes: Rc<[u8]>,
     decoded: std::cell::RefCell<Weak<GraphicsState>>,
 }
 
 impl Stream {
     fn new(bytes: &[u8]) -> Rc<Self> {
-        Rc::new(Self { bytes: Box::from(bytes), decoded: Default::default() })
+        Rc::new(Self { bytes: Rc::from(bytes), decoded: Default::default() })
     }
 
     fn decode(bytes: &[u8]) -> Option<GraphicsState> {
@@ -1071,20 +1071,21 @@ fn indexed_key(body: &[u8]) -> Option<String> {
     Some(record_key(&shaders, graphics.as_ref()))
 }
 
-fn listed<'a>(body: &'a [u8], streams: &mut HashMap<&'a [u8], Rc<Stream>>) -> Option<Listed> {
+fn listed(body: &[u8], streams: &mut HashMap<Rc<[u8]>, Rc<Stream>>) -> Option<Listed> {
     let (shaders, bytes) = header(body)?;
     let state = if let Some(bytes) = bytes {
-        // Repeated entries compare all bytes with an already validated stream.
-        // The first malformed record still ends the readable prefix.
-        Some(match streams.entry(bytes) {
-            std::collections::hash_map::Entry::Occupied(e) => Rc::clone(e.get()),
-            std::collections::hash_map::Entry::Vacant(e) => {
-                let mut at = Reader(bytes);
-                while !at.0.is_empty() {
-                    at.subobject()?;
-                }
-                Rc::clone(e.insert(Stream::new(bytes)))
+        // The record buffer is reused. Share one owned copy of each validated
+        // stream between the lookup key and every record that references it.
+        Some(if let Some(stream) = streams.get(bytes) {
+            Rc::clone(stream)
+        } else {
+            let mut at = Reader(bytes);
+            while !at.0.is_empty() {
+                at.subobject()?;
             }
+            let stream = Stream::new(bytes);
+            streams.insert(Rc::clone(&stream.bytes), Rc::clone(&stream));
+            stream
         })
     } else {
         None
@@ -1092,24 +1093,22 @@ fn listed<'a>(body: &'a [u8], streams: &mut HashMap<&'a [u8], Rc<Stream>>) -> Op
     Some(Listed { shaders, state })
 }
 
-/// The records of a file's bytes, and the length up to the last whole one
-/// (0 for a file of another tag, or none).
-fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
-    // Borrow the keys from the input. Only complete stream bytes survive parsing.
+/// Use the save scanner's exact prefix rules. A torn tail preserves complete
+/// creations, but on I/O failure discard the partial replay as before.
+fn read_list(input: impl Read) -> io::Result<(Vec<Listed>, u64)> {
     let mut streams = HashMap::new();
     let mut records = Vec::new();
-    if !bytes.starts_with(TAG) {
-        return (records, 0);
-    }
-    let mut at = Reader(&bytes[TAG.len()..]);
-    let mut whole = TAG.len();
-    while let Some(record) = at.u32().and_then(|len| Some((len, at.bytes(len as usize)?))).and_then(|(len, body)| {
-        listed(body, &mut streams).map(|l| (len, l))
-    }) {
-        whole += 4 + record.0 as usize;
-        records.push(record.1);
-    }
-    (records, whole as u64)
+    let whole = read_records(input, TAG, |body| {
+        let Some(record) = listed(body, &mut streams) else { return false };
+        records.push(record);
+        true
+    })?;
+    Ok((records, whole))
+}
+
+#[cfg(test)]
+fn parse(bytes: &[u8]) -> (Vec<Listed>, u64) {
+    read_list(bytes).unwrap()
 }
 
 #[cfg(test)]
@@ -1323,6 +1322,64 @@ mod stream_tests {
     }
 
     #[test]
+    fn streamed_history_survives_tiny_buffers_and_torn_lengths() {
+        let mut file = TAG.to_vec();
+        let state = subobject(9, &7u32.to_le_bytes());
+        push(&mut file, 1, Some(&state));
+        let first = file.len();
+        push(&mut file, 2, None);
+        let second = file.len();
+        push(&mut file, 3, Some(&state));
+        let complete = file.len();
+        file.extend_from_slice(&u32::MAX.to_le_bytes());
+        file.extend_from_slice(&[1, 2, 3]);
+        for end in 0..=file.len() {
+            let (records, whole) = read_list(BufReader::with_capacity(3, &file[..end])).unwrap();
+            let valid = [TAG.len(), first, second, complete].into_iter().filter(|n| *n <= end);
+            assert_eq!(whole as usize, valid.clone().last().unwrap_or(0));
+            assert_eq!(records.len(), valid.count().saturating_sub(1));
+            if records.len() == 3 {
+                assert!(Rc::ptr_eq(records[0].state.as_ref().unwrap(), records[2].state.as_ref().unwrap()));
+                assert!(records[1].state.is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn streamed_history_does_not_return_a_partial_list_on_io_errors() {
+        struct Failed;
+        impl Read for Failed {
+            fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+                Err(io::Error::other("disk failure"))
+            }
+        }
+        let mut file = TAG.to_vec();
+        push(&mut file, 1, None);
+        assert!(read_list(file.as_slice().chain(Failed)).is_err());
+    }
+
+    #[test]
+    #[ignore = "read-only ordered replay check with BIGGOOSE_HISTORY_SAMPLE"]
+    fn compare_local_streamed_history() {
+        let path = std::env::var_os("BIGGOOSE_HISTORY_SAMPLE").unwrap();
+        let file = std::fs::File::open(&path).unwrap();
+        let (records, whole) = read_list(BufReader::with_capacity(IO_BUFFER, file)).unwrap();
+        assert!(!records.is_empty());
+        let bytes = std::fs::read(path).unwrap();
+        assert!(bytes.starts_with(TAG));
+        let mut at = Reader(&bytes[TAG.len()..]);
+        for record in &records {
+            let len = at.u32().unwrap();
+            let (shaders, state) = header(at.bytes(len as usize).unwrap()).unwrap();
+            assert_eq!(shaders, record.shaders);
+            assert_eq!(state, record.state.as_ref().map(|s| s.bytes.as_ref()));
+        }
+        assert!(at.0.is_empty());
+        assert_eq!(whole, bytes.len() as u64);
+        println!("ordered replay records={} bytes={whole}", records.len());
+    }
+
+    #[test]
     fn empty_stream_and_absent_stream_stay_distinct() {
         let mut file = TAG.to_vec();
         push(&mut file, 1, None);
@@ -1358,7 +1415,8 @@ mod stream_tests {
 /// folder or no file.
 pub(crate) fn list() -> Vec<Listed> {
     let Some(dir) = super::blobs::dir() else { return Vec::new() };
-    parse(&std::fs::read(dir.join(FILE)).unwrap_or_default()).0
+    let Ok(file) = std::fs::File::open(dir.join(FILE)) else { return Vec::new() };
+    read_list(BufReader::with_capacity(IO_BUFFER, file)).unwrap_or_default().0
 }
 
 #[cfg(test)]

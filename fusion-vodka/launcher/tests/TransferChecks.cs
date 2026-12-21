@@ -270,6 +270,15 @@ internal static class TransferChecks {
         Check(new FileInfo(Path.Combine(target,"data",title,"saves","empty")).Length==0,"empty companion");
     }
     static void PipelineEdges(string temp){
+        var digestSet=new System.Collections.Generic.HashSet<Transfers.RecordDigest>();
+        var digest=new byte[32];
+        Check(digestSet.Add(new Transfers.RecordDigest(digest)),"first digest");
+        for(int i=0;i<digest.Length;i++){
+            digest[i]=1;
+            Check(digestSet.Add(new Transfers.RecordDigest(digest)),"digest byte "+i);
+            digest[i]=0;
+        }
+        Check(!digestSet.Add(new Transfers.RecordDigest(digest)),"exact digest duplicate");
         const string title="7952987A",shader="created-shaders.bin",index="created-pipelines.bin";
         string from=Directory.CreateDirectory(Path.Combine(temp,"source","pipelines")).FullName;
         string target=Path.Combine(temp,"dest");

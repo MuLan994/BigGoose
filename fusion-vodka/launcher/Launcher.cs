@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.3.4.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.4.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.3.4")]
+[assembly: System.Reflection.AssemblyVersion("2.3.5.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.3.5.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.3.5")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -96,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.4");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.5");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.3.4";
+        Text = "Biggoose 2.3.5";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +247,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.3.4",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.3.5",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -561,7 +561,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.3.4.
+        // The completed setup schema is shared by 2.0 through 2.3.5.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -749,7 +749,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3.4-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3.5-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);

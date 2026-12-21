@@ -388,17 +388,32 @@ internal sealed class Transfers {
             visited=visited.Count,title=title,matched=manual?items.Count(x=>Inside(x.path,selectedRoot)):items.Length};
     }
 
+    // Retain all 256 digest bits inline instead of a Base64 string per record.
+    // Bucket collisions always resolve against the full SHA-256.
+    internal struct RecordDigest : IEquatable<RecordDigest> {
+        readonly ulong a,b,c,d;
+        internal RecordDigest(byte[] hash){
+            a=BitConverter.ToUInt64(hash,0); b=BitConverter.ToUInt64(hash,8);
+            c=BitConverter.ToUInt64(hash,16); d=BitConverter.ToUInt64(hash,24);
+        }
+        public bool Equals(RecordDigest other){
+            return a==other.a && b==other.b && c==other.c && d==other.d;
+        }
+        public override bool Equals(object other){return other is RecordDigest && Equals((RecordDigest)other);}
+        public override int GetHashCode(){return a.GetHashCode();}
+    }
+
     // Keep the local index open for the whole merge. For a larger source
     // (usually newer) stage the local prefix during validation to avoid a
     // second local read. For equal or smaller sources defer all writes until
     // the first new record. Only commit an index that gained records.
     static int MergeIndex(string existing,string source,string output,string tag){
         NoLinks(existing);NoLinks(source);
-        var seen=new HashSet<string>(StringComparer.Ordinal);
+        var seen=new HashSet<RecordDigest>();
         int added=0;
         const int block=1<<20;
         byte[] record=new byte[65536];
-        using(var sha=SHA256.Create())
+        using(var sha=new SHA256Cng())
         using(var local=File.Exists(existing)?new FileStream(existing,FileMode.Open,FileAccess.Read,FileShare.Read,block,FileOptions.SequentialScan):null)
         using(var incoming=new FileStream(source,FileMode.Open,FileAccess.Read,FileShare.Read,block,FileOptions.SequentialScan)){
             bool copyLocal=local!=null&&incoming.Length>local.Length;
@@ -425,7 +440,7 @@ internal sealed class Transfers {
                                 offset+=n;
                             }
                             remaining-=len;
-                            bool fresh=seen.Add(Convert.ToBase64String(sha.ComputeHash(record,0,len)));
+                            bool fresh=seen.Add(new RecordDigest(sha.ComputeHash(record,0,len)));
                             if(stream==local?!copyLocal:!fresh)continue;
                             if(staged==null){
                                 staged=new BinaryWriter(new BufferedStream(File.Create(output),block));

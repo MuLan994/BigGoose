@@ -1,14 +1,21 @@
-BigGoose 2.3.4 — runtime source
-2026-12-20
+BigGoose 2.3.5 — runtime source
+2026-12-21
 
 This archive contains the sources used for the bundled vodka.exe and replacement
 shaders. BigGoose integrates the Fusion configuration layer and worldsmith by
 worldsmithh (art by Cavs). Changes include the in-game interface, rendering options,
 pipeline scheduling, cache reuse and activation through the desktop launcher.
-BigGoose 2.3.4 (Biggoose-2.3.4-vodka-0.7.7-release) builds on LARP and
+BigGoose 2.3.5 (Biggoose-2.3.5-vodka-0.7.7-release) builds on LARP and
 skuza-oss/vodka v0.7.7 (6a4f304a73eb96a7ba3504a956ec93f4d6527614).
 The Windows release targets x86-64-v3. It uses the standard build script
 and does not require a CPU-specific profile. See build steps below.
+
+2.3.5 replays pipeline history through the existing buffered record reader.
+Repeated descriptions share a single immutable allocation. The cache format
+and driver scoping are unchanged. To check record order and state bytes,
+point BIGGOOSE_HISTORY_SAMPLE at a complete created-pipelines.bin and run
+from fusion-vodka/upstream
+cargo test --locked -p larp-gpu --lib compare_local_streamed_history -- --ignored --nocapture
 
 2.3.4 precomputes descriptor and epoch needs after the final stage layout
 is known. It also caches the diagnostic skip decision per pipeline and

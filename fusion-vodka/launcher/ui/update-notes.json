@@ -1,4 +1,4 @@
 {
-  "zh": "• 将绘制和计算共用的绑定检查移到管线创建阶段，减少每帧重复的 CPU 工作。画质和帧生成设置保持不变。\n• 优化启动日志分析。若编译长时间停滞，导出的诊断可显示采样时仍在创建的计算着色器编号。\n• 从 2.3.3 更新无需清缓存。本次没有默认跳过任何着色器。",
-  "en": "• The runtime now checks binding requirements once per pipeline to reduce CPU work on repeated draws and dispatches. Quality and frame generation settings stay unchanged.\n• Faster startup log analysis. Diagnostic reports can show sampled compute shader IDs when pipeline creation stalls.\n• Keep your 2.3.3 cache. This update adds no default shader skips."
+  "zh": "• 启动时分批读取管线历史，减少大缓存占用的临时内存。已完整写入的记录仍可在文件尾部损坏时使用。\n• 导入缓存时直接保存完整的 SHA-256 摘要用于去重，减少内存分配。重复导入不会重复追加相同记录。\n• 从 2.3.4 更新无需清理缓存。原有画质、帧生成、显卡兼容策略和存档保持不变。",
+  "en": "• Pipeline history now loads in batches to reduce temporary memory use at startup. Complete records remain usable if the last write was interrupted.\n• Cache imports keep full SHA-256 digests in a compact form to reduce allocations while checking for duplicate records.\n• Keep your 2.3.4 cache. This update preserves graphics settings, frame generation, GPU compatibility policies and saves."
 }
