@@ -6,6 +6,14 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.3.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.5) · 2026-12-21
+
+[Installation, verification and SHA-256](docs/release-v2.3.5.md)
+
+- Pipeline history now loads in batches to reduce temporary memory use at startup. Complete records remain usable if the last write was interrupted.
+- Cache imports keep full SHA-256 digests in a compact form to reduce allocations while checking for duplicate records.
+- Keep your 2.3.4 cache. This update preserves graphics settings, frame generation, GPU compatibility policies and saves.
+
 ## [2.3.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.4) · 2026-12-20
 
 [Installation, verification and SHA-256](docs/release-v2.3.4.md)
