@@ -6,6 +6,14 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.4.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.4.1) · 2026-12-23
+
+[SHA-256](docs/release-v2.4.1.md)
+
+- Review GPU suggestions before saving. Compare current and proposed values, select changes and see the updated VRAM estimate.
+- Back up local saves in Import data. Restore a manual backup after confirmation and keep the previous folders in migration-backups.
+- Keeps the 2.4 runtime, caches and existing graphics settings.
+
 ## [2.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.4) · 2026-12-23
 
 [Installation, verification and SHA-256](docs/release-v2.4.md)

@@ -114,7 +114,8 @@ async function measureUsage(){
    let result;
    try{result=await call("cacheUsage",{id});}catch{result=null;}
    if(epoch!==usageEpoch||page!=="transfer")return;
-   usageById.set(id,result||null);
+   const valid=["indexBytes","blobBytes","shaderBytes","otherBytes"].every(k=>Number.isSafeInteger(result?.[k])&&result[k]>=0);
+   usageById.set(id,valid?result:null);
    if(!id)cacheLine($("cache-local"),"",true);
    else for(const el of document.querySelectorAll("[data-cache-id]"))if(el.dataset.cacheId===id)cacheLine(el,id);
   }while(!scanBusy&&!copying&&!working);
@@ -124,6 +125,11 @@ async function measureUsage(){
 }
 function renderSources(){
  const L=transferText;
+ $("snapshot-title").textContent=L("本机存档备份","Local save backups");
+ $("snapshot-help").textContent=L("保存当前游戏的 saves 和 storage，保留以前的备份。","Keep saves and storage together. Previous backups are preserved.");
+ $("snapshot-new").textContent=L("立即备份","Back up now");
+ $("snapshot-list").textContent=L("恢复备份","Restore backup");
+ $("snapshot-new").disabled=$("snapshot-list").disabled=!native||state.busy||working||copying||scanBusy;
  for(const kind of ["save","cache"]){
   const list=sources.filter(x=>x.kind===kind),target=$(kind+"-list");
   $(kind+"-count").textContent=L(list.length+" 处",list.length+" sources");
@@ -205,6 +211,39 @@ async function findSources(manual=false){
   if(rescan){rescan=false;if(!working)findSources();}
  }
 }
+async function localSaves(create){
+ if(scanBusy||copying||working||state.busy||!native)return;
+ stopUsage();copying=true;working=true;
+ const L=transferText,result=$("copy-result");
+ result.hidden=false;result.textContent=create?L("正在复制并校验存档…","Copying and verifying saves…"):L("正在查找备份…","Looking for backups…");
+ renderSources();home();
+ try{
+  const data=await call(create?"backupSaves":"listBackups");
+  if(create){result.textContent=L("已备份到 ","Backed up to ")+data;return;}
+  if(!data?.length){result.textContent=L("当前游戏还没有可恢复的手动备份。","No manual backups found for this game.");return;}
+  result.hidden=true;
+  $("local-saves-title").textContent=L("选择要恢复的存档","Select a save backup");
+  $("local-saves-close").textContent=L("关闭","Close");
+  const list=$("local-saves-list");list.replaceChildren();
+  for(const item of data){
+   const row=node("div","lib"),info=node("div"),restore=node("button","secondary",L("恢复","Restore"));
+   info.append(node("strong","",item.date+" · "+cacheSize(item.bytes)),node("small","",item.path));
+   restore.onclick=()=>{
+    $("local-saves").close();copyTarget=item;
+    $("copy-source").textContent=item.date+" · "+item.path;
+    $("copy-title").textContent=L("恢复这份存档？","Restore this backup?");
+    $("copy-note").textContent=L("当前对应目录会先保存在 migration-backups 中，再用所选备份替换。","The current matching folders will be saved in migration-backups before replacement.");
+    openSheet("confirm-import");
+   };
+   row.append(info,restore);list.append(row);
+  }
+  openSheet("local-saves");
+ }catch(e){
+  result.textContent=e.message==="SPACE"?L("磁盘可用空间不足。","Not enough disk space."):
+   e.message==="TITLE"?L("请先设置有效的游戏目录。","Select a valid game folder first."):
+   L("备份操作未完成，请检查存档、磁盘和文件权限。","Check your saves, free space and file permissions. ")+(english()?"":e.message);
+ }finally{copying=false;working=false;home();renderSources();if(!result.hidden)result.scrollIntoView({block:"nearest"});}
+}
 async function copyData(){
  if(!copyTarget||scanBusy||copying||working||state.busy)return;
  $("confirm-import").close();
@@ -275,6 +314,8 @@ function connectDesktop(){
  $("scan").onclick=()=>findSources();
  $("browse").onclick=()=>findSources(true);
  $("backups").onclick=()=>openDesktop("backups",$("backups"));
+ $("snapshot-new").onclick=()=>localSaves(true);
+ $("snapshot-list").onclick=()=>localSaves(false);
  $("do-copy").onclick=copyData;
 }
 let modListSequence=0;

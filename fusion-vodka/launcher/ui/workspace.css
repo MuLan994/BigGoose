@@ -245,3 +245,13 @@ h1{font-size:22px;letter-spacing:.2px}
 .step-range output{flex:0 1 auto;min-width:30px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right;color:#cce4ff;font-size:13px;font-weight:650;font-variant-numeric:tabular-nums}
 #sl-row>span{color:var(--accent);flex:none}
 @media(max-width:820px){#saved-state{display:none}.step-range{gap:7px;padding-inline:8px}}
+#gpu-preview{width:min(610px,94vw)}
+#gpu-preview-device,#gpu-preview-note{color:var(--muted);line-height:1.55}
+#gpu-preview-device{margin:0 0 14px}
+#gpu-estimate{font-size:14px;color:var(--mint)}
+#gpu-estimate.over{color:#ffc985}
+.gpu-choice{display:flex;align-items:center;gap:12px;padding:12px 0;border-bottom:1px solid var(--line);cursor:pointer}
+.gpu-choice>span{flex:1;min-width:0}
+.gpu-choice input{accent-color:var(--mint);width:17px;height:17px;flex:none}
+.gpu-line{font-size:14px;display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 10px;line-height:1.7}
+.gpu-choice:has(input:not(:checked)) .gpu-line{color:var(--muted)}

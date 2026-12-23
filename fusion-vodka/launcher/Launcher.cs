@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.4")]
+[assembly: System.Reflection.AssemblyVersion("2.4.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.4.1")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -96,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.4");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.4.1");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.4";
+        Text = "Biggoose 2.4.1";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +247,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.4",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.4.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -563,7 +563,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.4.
+        // The completed setup schema is shared by 2.0 through 2.4.1.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -1241,12 +1241,14 @@ internal sealed partial class Launcher : Form {
                         }else data=await Task.Run(()=>transfer.Scan(title,selected,scanGame));
                     }finally{searching=false;sourceSearch=null;searchGame=null;}
                     break;
-                case "import":
+                case "backupSaves":case "listBackups":case "import":
                     if(searching||copying||preparing||Busy())throw new InvalidOperationException("请等待查找完成并退出游戏。");
                     ++cacheRequest;copying=true;
                     try{
                         string id=Read(req,"id"),active=GameFiles.Title(EffectiveDirectory());
-                        data=await Task.Run(()=>transfer.Import(id,active));
+                        if(op=="backupSaves")data=await Task.Run(()=>transfer.BackupSaves(active));
+                        else if(op=="listBackups")data=await Task.Run(()=>transfer.ListBackups(active));
+                        else data=await Task.Run(()=>transfer.Import(id,active));
                     }finally{copying=false;}
                     break;
                 case "nrStatus":data=await NrStatus();break;

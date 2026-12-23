@@ -4,6 +4,14 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.4.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.4.1) · 2026-12-23
+
+[SHA-256](docs/release-v2.4.1.zh-CN.md)
+
+- 在启动台或画面设置选择显卡推荐，先对比当前值和建议值，勾选需要调整的项目。预计显存用量随选择更新。
+- 在数据迁移页备份当前游戏的存档。恢复前会保留现有对应目录，手动备份保存在 migration-backups。
+- 沿用 2.4 运行时和缓存，保留已有画面设置。
+
 ## [2.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.4) · 2026-12-23
 
 [安装方法、验证范围和 SHA-256](docs/release-v2.4.zh-CN.md)

@@ -328,6 +328,33 @@ internal static class TransferChecks {
         }
     }
     static void Main(string[] args){try{ Run(args); }catch(Exception ex){Console.WriteLine(ex.GetType().Name+" "+ex.Message+" "+ex.StackTrace); Environment.ExitCode=1;} }
+    static void ManualSaves(string temp){
+        const string id="7952987A";
+        var root=Path.Combine(temp,"manual");
+        var tr=new Transfers(root);
+        string source=Path.Combine(root,"data",id);
+        Directory.CreateDirectory(Path.Combine(source,"saves"));
+        Directory.CreateDirectory(Path.Combine(source,"storage"));
+        string a=Path.Combine(source,"saves","slot"),b=Path.Combine(source,"storage","state");
+        File.WriteAllText(a,"slot1");File.WriteAllText(b,"state1");
+        try{tr.BackupSaves("../other");throw new Exception("invalid title accepted");}catch(InvalidDataException){}
+        var folder=tr.BackupSaves(id);
+        var first=tr.ListBackups(id).Single();
+        Check(first.count==2&&first.path==Path.Combine(folder,id),"save pair");
+        File.WriteAllText(a,"slot2");File.WriteAllText(b,"state2");
+        var result=Json(tr.Import(first.id,id));
+        Check(File.ReadAllText(a)=="slot1"&&File.ReadAllText(b)=="state1","restored content");
+        Check(File.ReadAllText(Path.Combine((string)result["backup"],"saves","slot"))=="slot2","prior save preserved");
+        File.AppendAllText(Path.Combine(first.path,"saves","slot"),"changed");
+        try{tr.Import(first.id,id);throw new Exception("stale backup accepted");}catch(IOException){}
+        Check(File.ReadAllText(a)=="slot1","stale backup wrote to live data");
+        Check(tr.ListBackups("00000001").Length==0,"wrong game");
+        using(var hold=File.Open(b,FileMode.Open,FileAccess.Read,FileShare.None)){
+            try{tr.BackupSaves(id);throw new Exception("locked source accepted");}catch(IOException){}
+        }
+        Check(Directory.GetDirectories(Path.Combine(root,"migration-backups"),"pending-*").Length==0,"left pending backup");
+        Console.WriteLine("PASS local save pair, restore, stale backup, game isolation and locked file");
+    }
     static void Run(string[] args){
         if(args.Length==2&&args[0]=="--cache-usage"){
             var read=new Transfers(args[1]).PrepareCacheUsage("",null);
@@ -383,7 +410,7 @@ internal static class TransferChecks {
                 Check(new FileInfo(Path.Combine(d,index)).Length>1000000,"real data");
                 Console.WriteLine("Real PSO indexes imported in isolated directory.");
             }
-            else {SaveChanges(temp);PipelineEdges(temp);Discovery(temp);CacheUsage(temp);}
+            else {SaveChanges(temp);PipelineEdges(temp);Discovery(temp);CacheUsage(temp);ManualSaves(temp);}
             Console.WriteLine("Transfer guards, rollback staging, backup, merge, duplicates and corruption checks passed.");
         }finally{Directory.Delete(temp,true);}
     }

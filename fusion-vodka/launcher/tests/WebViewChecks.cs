@@ -28,7 +28,7 @@ internal sealed partial class Launcher {
                 throw new Exception("Native invalid folder accepted");
             Environment.SetEnvironmentVariable("LARP_GAME_DIR",dir);
             ((Button)find("check")).PerformClick();
-            if(find("play").Enabled||find("fps").Enabled)throw new Exception("Native controls unlocked too early");
+            if(find("play").Enabled||find("fps").Enabled)throw new Exception("Native controls unlocked too early: "+find("status").Text+" check="+find("check").Enabled+" play="+find("play").Enabled);
             await wait();
             if(!find("play").Enabled||approvedDirectory!=SetupKey()||scannedDirectory!=dir)
                 throw new Exception("Native validation: "+find("status").Text);

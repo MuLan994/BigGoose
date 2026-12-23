@@ -281,9 +281,9 @@ function graphicsFit(p){
  const risk=estimate>=budget?"over":estimate+55>=budget||caution?"tight":"fits";
  return {estimate,budget,dxgi,limit,risk,scale,rate,extra};
 }
-function fitInputs(){
+function fitInputs(sr=$("upscaler").value){
  const card=state.adapter,lib=state.components;
- const sr=$("upscaler").value,rate=$("generation").value;
+ const rate=$("generation").value;
  const rtx=card?.upscaler==="dlss"&&sr!=="off";
  const enabled=(key,component)=>rtx&&lib?.[component]?.ready&&advancedEditor.setting(key)==="on";
  return {total:card?.gib,amd:card?.amd,budget:audit?.budgetGiB??card?.budgetGiB,

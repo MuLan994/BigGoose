@@ -8,7 +8,7 @@ The English guide is now the [repository homepage](README.md).
 
 ## Quick start
 
-[Download BigGoose 2.4 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.4/BigGoose-v2.4-windows-x64.zip) · [Release notes and SHA-256](docs/release-v2.4.md) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
+[Download BigGoose 2.4.1 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.4.1/BigGoose-v2.4.1-windows-x64.zip) · [Release notes and SHA-256](docs/release-v2.4.1.md) · [Installation steps](README.md#quick-start) · [Requirements](README.md#requirements)
 
 <a id="controls-and-settings"></a>
 
@@ -22,7 +22,7 @@ The English guide is now the [repository homepage](README.md).
 
 ## Migrating from an earlier release
 
-Choose **Updates** in 2.2 through 2.3.5 for in-place installation. Public 2.1 and older versions require a manual upgrade. Extract 2.4 to a new folder. Keep your original installation and follow the [migration guide](README.md#migration).
+Choose **Updates** in 2.2 through 2.4 for in-place installation. Public 2.1 and older versions require a manual upgrade. Extract 2.4.1 to a new folder. Keep your original installation and follow the [migration guide](README.md#migration).
 
 ## Troubleshooting
 

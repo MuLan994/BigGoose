@@ -30,3 +30,7 @@
 .usage-legend strong{display:block;padding:4px 0 0 15px;font-size:14px}
 #cache-sites .lib{border-top:1px solid var(--line)}
 #transfer .cache-detail{color:#a8cdf6;font-variant-numeric:tabular-nums}
+#save-tools{flex-wrap:wrap}
+#save-tools>div{flex:1 1 230px}
+#local-saves{width:min(660px,94vw)}
+#local-saves-list small{overflow-wrap:anywhere}

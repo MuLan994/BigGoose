@@ -27,7 +27,7 @@ foreach ($rel in $files) {
 foreach ($file in 'Biggoose.exe','Biggoose.exe.config','WebView2Loader.dll','licenses/WorldSmith-NOTICE.md','licenses/WorldSmith-LICENSE') {
     if (!(Test-Path -LiteralPath (Join-Path $dist $file) -PathType Leaf)) { throw "Missing $file" }
 }
-if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.4') { throw 'Launcher version mismatch' }
+if ((Get-Item (Join-Path $dist 'Biggoose.exe')).VersionInfo.ProductVersion -ne '2.4.1') { throw 'Launcher version mismatch' }
 $before=$env:FUSION_CONFIG
 try {
     foreach ($id in 'fusion') {

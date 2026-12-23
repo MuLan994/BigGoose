@@ -22,6 +22,15 @@ async function exercise(page,code){
   const data={};
   init(amd,{"display.resolution":"2560x1440","display.mode":"quality","frame.generator":"fsr","frame.generation":"2x","memory.texture_detail":"full","memory.stream_percent":"50"});
   data.caution=[graphicsFit(fitInputs()).risk,window.writes.length];
+  $("recommend").click();
+  if(!$("gpu-preview").open||window.writes.length||!$("gpu-estimate").textContent.includes("GiB"))throw Error("recommend preview");
+  $("gpu-cancel").click();
+  if($("gpu-preview").open||window.writes.length||$("resolution").value!=="2560x1440")throw Error("cancel recommendation");
+  $("recommend").click();
+  $("gpu-options").querySelector("input[name=resolution]").click();
+  await $("gpu-apply").onclick();
+  if($("resolution").value!=="2560x1440"||$("generation").value!=="off"||window.writes.length!==1)throw Error("selective apply");
+  init(amd,{"display.resolution":"2560x1440","display.mode":"quality","frame.generator":"fsr","frame.generation":"2x","memory.texture_detail":"full","memory.stream_percent":"50"});
   await recommend();
   data.conservative=["resolution","quality","base","generation","texture","stream"].map(id=>$(id).value);
   for(const [gib,size] of [[8,"1280x720"],[8,"3440x1440"],[12,"2560x1440"]]){
@@ -190,7 +199,9 @@ async function exercise(page,code){
      }
      const initial={config:{exists:true,game:true,values:{...preview.values}},engine:true,confirmed:true,
       components:Object.fromEntries(["bindings","dlss","fsr","fg","streamline","xess","xessSR","mfg","int8"].map(k=>[k,{ready:true}]))};
-     const data=op==="open"?initial:op==="advanced"?null:state;
+     const data=op==="open"?initial:op==="advanced"?null:op==="backupSaves"?"migration-backups/manual-test":
+      op==="listBackups"?[{kind:"save",id:"saved",date:"2026-12-23",path:"migration-backups/manual-test",bytes:4096}]:
+      op==="import"?{added:2,backup:"migration-backups/previous"}:state;
      queueMicrotask(()=>listeners.forEach(reply=>reply({data:{ticket,ok:true,data}})));
     }
    };
@@ -198,6 +209,17 @@ async function exercise(page,code){
   await page.goto(pathToFileURL(path.resolve(__dirname,"../ui/index.html")).href);
   await page.waitForFunction(()=>loaded,{},{timeout:5000});
   for(const code of ["zh-CN","en"])await exercise(page,code);
+  await page.evaluate(async()=>{
+   scanDone=true;show("transfer");
+   await $("snapshot-new").onclick();
+   if(!$("copy-result").textContent.includes("manual-test"))throw Error("manual backup");
+   await $("snapshot-list").onclick();
+   $("local-saves-list").querySelector("button").click();
+   if(!$("confirm-import").open||copyTarget?.id!=="saved")throw Error("missing confirmation");
+   await $("do-copy").onclick();
+   if(!$("copy-result").textContent.includes("previous"))throw Error("restore feedback");
+   if(/NaN|undefined/.test($("cache-local").textContent))throw Error("invalid cache estimate");
+  });
   assert.deepEqual(errors,[]);
  }finally{await browser.close();}
 })().catch(error=>{console.error(error);process.exitCode=1;});

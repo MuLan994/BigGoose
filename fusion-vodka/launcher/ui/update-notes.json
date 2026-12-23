@@ -1,4 +1,4 @@
 {
-  "zh": "• 模组页顶部可直接导入 ZIP、ASI 或 DLL。支持改键、恢复默认和冲突提醒，模组保持手动开启。\n• WorldSmith 启用时自动补齐缺失的车辆和角色列表，保留已有文件。房产、捏脸、背包、驾驶、车载音乐和双人版提供中文说明。\n• 合并按键读取请求。新安装可选 ViceHook 0.31.0 和 Spotify Radio 0.3.3。不会自动替换现有模组。",
-  "en": "• Import ZIP, ASI or DLL files at the top of Mods. Edit supported keys, reset defaults and review conflicts. Mods remain opt-in.\n• WorldSmith fills missing vehicle and character lists when enabled and preserves existing files. The mod list explains requirements and controls.\n• Key previews load in one batch. New installs offer ViceHook 0.31.0 and Spotify Radio 0.3.3. Existing plugins are left in place."
+  "zh": "• 在启动台或画面设置选择显卡推荐，先对比当前值和建议值，勾选需要调整的项目。预计显存用量随选择更新。\n• 在数据迁移页备份当前游戏的存档。恢复前会保留现有对应目录，手动备份保存在 migration-backups。\n• 沿用 2.4 运行时和缓存，保留已有画面设置。",
+  "en": "• Review GPU suggestions before saving. Compare current and proposed values, select changes and see the updated VRAM estimate.\n• Back up local saves in Import data. Restore a manual backup after confirmation and keep the previous folders in migration-backups.\n• Keeps the 2.4 runtime, caches and existing graphics settings."
 }

@@ -54,7 +54,7 @@ function renderOptions(){
  return {consoleModel:$("console-model").value,workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
 }
 function call(op,extra={}) {
- return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","installMods","nrStatus"].includes(op)?0x7fffffff:45000);
+ return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","backupSaves","listBackups","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","installMods","nrStatus"].includes(op)?0x7fffffff:45000);
  pending.set(ticket,{resolve,reject,timeout});native.postMessage({op,ticket,language,...(["launch","check"].includes(op)?renderOptions():{}),extension:$("dlss-addon").value,...extra});});
 }
 const config=()=>state.config||{};
@@ -182,34 +182,86 @@ function changes(){
 function limitedRadeon(gpu){
  return !!gpu?.amd&&gpu.gib>0&&gpu.gib<=8;
 }
-function recommend(){
+function suggestedGraphics(){
  const gpu=state.adapter;
  if(!gpu)return;
  const sr=gpu.upscaler==="dlss"&&state.components.dlss?.ready?"dlss":"fsr";
  if(!state.components[sr]?.ready){notify("缺少所需超分组件，请恢复完整安装包。");return;}
- $("upscaler").value=sr;$("base").value="30";
- // Keep Radeon interpolation opt-in. Applying a preset does not remove
- // the selected provider, so the player can still turn it on manually.
+ const patch={upscaler:sr,base:"30"};
  if(gpu.amd){
-  // Apply only on an explicit recommendation request. Keep non-16:9
-  // displays, lower resolutions and the player's console model intact.
   if(limitedRadeon(gpu)){
    const [w,h]=$("resolution").value.split("x").map(Number);
-   if(w>1920&&w*9===h*16)$("resolution").value="1920x1080";
-   $("quality").value="balanced";
-   // The 6 GiB tier is already above the conservative estimate at 1080p.
-   // Leave lower user caps alone. Texture savings vary with the scene.
+   if(w>1920&&w*9===h*16)patch.resolution="1920x1080";
+   patch.quality="balanced";
    const small=gpu.gib<=6;
-   if(small)$("texture").value="2 levels down";
-   else if($("texture").value==="full")$("texture").value="1 level down";
+   if(small)patch.texture="2 levels down";
+   else if($("texture").value==="full")patch.texture="1 level down";
    const cap=small?35:40;
-   if(Number($("stream").value)>cap)$("stream").value=String(cap);
+   if(Number($("stream").value)>cap)patch.stream=String(cap);
   }
-  if(!maxGeneration($("generator").value))$("generator").value="default";
-  setRates("off");
+  if(!maxGeneration($("generator").value))patch.generator="default";
+  patch.generation="off";
  }else{
-  $("generator").value=automaticGenerator(2);setRates("2x");
+  patch.generator=automaticGenerator(2);patch.generation="2x";
  }
+ if(!patch.quality&&$("quality").value==="native"&&$("console-model").value!=="series-x"&&
+    !(sr==="dlss"&&seriesSNative.has(patch.resolution||$("resolution").value)))patch.quality="quality";
+ return patch;
+}
+function previewRecommendation(){
+ if($("recommend").disabled)return;
+ const plan=suggestedGraphics();
+ if(!plan)return;
+ const L=localText,dialog=$("gpu-preview"),list=$("gpu-options"),apply=$("gpu-apply");
+ const version=formRevision,before=fitInputs(),initial=graphicsFit(before);
+ const groups=[["upscaler","quality"],["resolution"],["base"],["generator","generation"],["texture"],["stream"]];
+ const rows=[],patch=()=>Object.assign({},...rows.filter(row=>row.box.checked).map(row=>row.values));
+ list.replaceChildren();
+ $("gpu-preview-title").textContent=L("显卡推荐","GPU recommendations");
+ $("gpu-preview-device").textContent=state.adapter.name+" · "+state.adapter.gib+" GiB";
+ $("gpu-cancel").textContent=L("取消","Cancel");
+ apply.textContent=L("应用所选","Apply selected");
+ for(const group of groups){
+  const ids=group.filter(id=>plan[id]!=null&&plan[id]!==$(id).value);
+  if(!ids.length)continue;
+  const label=node("label","gpu-choice"),box=node("input"),changes=node("span");
+  box.type="checkbox";box.checked=true;box.name=ids[0];
+  for(const id of ids){
+   const line=node("span","gpu-line");
+   line.append(node("span","",settingName(id)),node("strong","",displayOption(id,$(id).value)+" → "+displayOption(id,plan[id])));
+   changes.append(line);
+  }
+  rows.push({box,values:Object.fromEntries(ids.map(id=>[id,plan[id]]))});
+  label.append(box,changes);list.append(label);
+ }
+ const update=()=>{
+  const p=patch(),sr=p.upscaler||before.sr,rate=p.generation||before.rate;
+  const resolution=p.resolution||before.resolution,quality=p.quality||before.quality;
+  const invalid=sr==="off"&&/x$/.test(rate)||quality==="native"&&sr!=="off"&&before.model!=="series-x"&&!(sr==="dlss"&&seriesSNative.has(resolution));
+  const gen=activeGenerator(p.generator||$("generator").value,rate);
+  const after=graphicsFit({...fitInputs(sr),resolution,quality,rate,generator:gen});
+  const fmt=n=>(n/100).toFixed(2);
+  $("gpu-estimate").textContent=initial&&after?L("预计显存 ","Estimated VRAM ")+fmt(initial.estimate)+" → "+fmt(after.estimate)+" GiB · "+L("预算 ","Budget ")+fmt(after.budget)+" GiB":"";
+  $("gpu-estimate").classList.toggle("over",after?.risk==="over");
+  $("gpu-preview-note").textContent=!rows.length?L("当前设置已符合推荐。","Current settings already match."):
+   invalid?L("所选组合不兼容，请同时调整超分和关联选项。","Incompatible selection. Adjust upscaling and related options."):
+   L("只保存勾选项。显存估算未计入纹理和流送调整，实际占用可按 F9 查看。","Only checked changes are saved. Estimates exclude texture and streaming changes. Check F9 for actual usage.");
+  apply.disabled=invalid||!Object.keys(p).length||state.busy||working;
+ };
+ for(const row of rows)row.box.onchange=update;
+ apply.onclick=()=>{
+  if(state.busy||working||checking||graphicsWrite||version!==formRevision){
+   dialog.close();notify(L("状态已变化，请重新查看推荐。","State changed. Review recommendations again."));return;
+  }
+  dialog.close();return recommend(patch());
+ };
+ update();openSheet("gpu-preview");
+}
+function recommend(plan=suggestedGraphics()){
+ if(!plan)return;
+ const gpu=state.adapter;
+ for(const [id,v] of Object.entries(plan))if(id!=="generation")$(id).value=v;
+ if(plan.generation)setRates(plan.generation);
  return persistGraphics().then(saved=>{
   if(saved&&gpu.amd&&graphicsFit(fitInputs())?.risk==="over"){
    if(limitedRadeon(gpu)&&gpu.gib<=6)notify(localText(
@@ -267,7 +319,7 @@ function updateActions(){
  advancedEditor.availability();
  $("fsr-row").hidden=$("upscaler").value!=="fsr";
  $("prefetch-help").textContent=({auto:"保留基础管线和阴影，首次遇到新遮罩可能短暂停顿",off:"启动可能更久，优先减少新场景的等待",lazy:"减少启动编译，首次遇到新场景可能卡顿"})[$("prefetch").value]||"额外预取会增加后台编译开销";
- $("recommend").disabled=working||checking||!!graphicsWrite||!p.exists||!state.adapter;
+ $("recommend").disabled=working||state.busy||checking||!!graphicsWrite||!p.exists||!state.adapter;
  $("audit").disabled=working||!loaded||!!graphicsWrite;
  $("setup-directory").disabled=!loaded||working||heapPending||dirty||!p.exists||!!p.directoryOverridden||checking;
  $("validate").disabled=working||checking||dirty||heapPending;
@@ -462,7 +514,7 @@ for(const [id,key] of Object.entries(localOptions))$(id).onchange=()=>{
  try{localStorage.setItem(preference(key),$(id).value);}
  catch{notify("当前窗口无法记住本机设置。");}
 };
-$("recommend").onclick=recommend;
+$("recommend").onclick=previewRecommendation;
 $("fit-apply").onclick=applyMemoryFit;
 async function rememberLaunch(){
  home();

@@ -485,8 +485,58 @@ internal sealed class Transfers {
         else File.Move(from,to);
     }
     static bool Exists(string p){return File.Exists(p)||Directory.Exists(p);}
+    static void StageSaves(string source,string temp,List<FileInfo> list){
+            byte[] buffer=new byte[65536];
+            using(var sha=SHA256.Create()){
+                foreach(var file in list){
+                    var relative=file.FullName.Substring(source.Length+1);
+                    var to=Path.GetFullPath(Path.Combine(temp,relative));
+                    if(!Inside(to,temp))throw new IOException("存档路径超出临时目录。");
+                    Directory.CreateDirectory(Path.GetDirectoryName(to));
+                    CopySlot(file,to,buffer,sha);
+                }
+            }
+    }
+    readonly List<Source> localBackups=new List<Source>();
+    internal string BackupSaves(string title){
+        if(!Regex.IsMatch(title??"",@"^[A-F0-9]{8}\z"))throw new InvalidDataException("TITLE");
+        string source=Path.Combine(root,"data",title);
+        var list=Contents(source,false);
+        var stamp=Snapshot(list);
+        if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace<list.Sum(f=>f.Length)+(512L<<20))throw new IOException("SPACE");
+        string parent=Path.Combine(root,"migration-backups");
+        string name="manual-"+DateTime.Now.ToString("yyyyMMdd-HHmmss-fff")+"-"+Guid.NewGuid().ToString("N").Substring(0,8);
+        string temp=Path.Combine(parent,"pending-"+name),dest=Path.Combine(parent,name);
+        NoLinks(temp);NoLinks(dest);
+        Directory.CreateDirectory(temp);
+        try{
+            StageSaves(source,Path.Combine(temp,title),list);
+            if(!stamp.SequenceEqual(Snapshot(Contents(source,false))))throw new IOException("STALE");
+            Directory.Move(temp,dest);
+            return dest;
+        }finally{if(Directory.Exists(temp))Directory.Delete(temp,true);}
+    }
+    internal Source[] ListBackups(string title){
+        localBackups.Clear();
+        if(!Regex.IsMatch(title??"",@"^[A-F0-9]{8}\z"))throw new InvalidDataException("TITLE");
+        string parent=Path.Combine(root,"migration-backups");
+        NoLinks(parent);
+        if(!Directory.Exists(parent))return localBackups.ToArray();
+        foreach(var folder in new DirectoryInfo(parent).EnumerateDirectories("manual-*").OrderByDescending(x=>x.Name,StringComparer.Ordinal)){
+            if(!Regex.IsMatch(folder.Name,@"^manual-[0-9]{8}-[0-9]{6}-[0-9]{3}-[a-f0-9]{8}\z"))continue;
+            string path=Path.Combine(folder.FullName,title);
+            try{
+                NoLinks(path);
+                if(!Directory.Exists(path))continue;
+                var files=Contents(path,false);
+                localBackups.Add(new Source{id=Guid.NewGuid().ToString("N"),kind="save",format="save",path=path,title=title,
+                    count=files.Count,bytes=files.Sum(x=>x.Length),snapshot=Snapshot(files),date=folder.CreationTime.ToString("yyyy-MM-dd HH:mm:ss")});
+            }catch(IOException){}catch(UnauthorizedAccessException){}catch(InvalidDataException){}
+        }
+        return localBackups.ToArray();
+    }
     internal object Import(string id,string title){
-        var source=found.SingleOrDefault(x=>x.id==id);
+        var source=found.Concat(localBackups).SingleOrDefault(x=>x.id==id);
         if(source==null)throw new InvalidOperationException("请重新查找来源。");
         bool pipeline=source.kind=="cache";
         if(!pipeline&&(title==""||source.title!=title||!Regex.IsMatch(title,"^[A-F0-9]{8}$")))throw new InvalidDataException("存档与当前游戏不匹配。");
@@ -532,17 +582,7 @@ internal sealed class Transfers {
                     }
                 }
             }else{
-                byte[] buffer=new byte[65536];
-                using(var sha=SHA256.Create()){
-                    foreach(var file in list){
-                        var relative=file.FullName.Substring(source.path.Length+1);
-                        var to=Path.GetFullPath(Path.Combine(temp,relative));
-                        if(!Inside(to,temp))throw new IOException("存档路径超出临时目录。");
-                        Directory.CreateDirectory(Path.GetDirectoryName(to));
-                        CopySlot(file,to,buffer,sha);
-                        added++;
-                    }
-                }
+                StageSaves(source.path,temp,list);added=list.Count;
                 replace.AddRange(saves.Where(n=>Directory.Exists(Path.Combine(temp,n))));
             }
             Directory.CreateDirectory(dest);
