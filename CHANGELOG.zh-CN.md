@@ -4,6 +4,14 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.4) · 2026-12-23
+
+[安装方法、验证范围和 SHA-256](docs/release-v2.4.zh-CN.md)
+
+- 模组页顶部可直接导入 ZIP、ASI 或 DLL。支持改键、恢复默认和冲突提醒，模组保持手动开启。
+- WorldSmith 启用时自动补齐缺失的车辆和角色列表，保留已有文件。房产、捏脸、背包、驾驶、车载音乐和双人版提供中文说明。
+- 合并按键读取请求。新安装可选 ViceHook 0.31.0 和 Spotify Radio 0.3.3。不会自动替换现有模组。
+
 ## [2.3.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.5) · 2026-12-21
 
 [安装方法、验证范围和 SHA-256](docs/release-v2.3.5.zh-CN.md)

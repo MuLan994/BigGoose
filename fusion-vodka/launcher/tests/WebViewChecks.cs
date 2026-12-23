@@ -185,17 +185,41 @@ internal static class WebViewChecks {
                         try{Launcher.DecodeGraphics(System.Text.Encoding.ASCII.GetBytes(corrupt),out profileModel);throw new Exception("Invalid graphics accepted");}
                         catch(InvalidDataException){}
                     }
+                    var keyRoot=Path.Combine(root,"keys-fixture");
+                    var keyFile=Path.Combine(keyRoot,"data","settings.txt");
+                    var keys=Launcher.TrainerKeys.ReadOrSave(keyRoot);
+                    if(keys.menu!=4||keys.action!=3||File.Exists(keyFile))throw new Exception("WorldSmith defaults");
+                    Launcher.TrainerKeys.ReadOrSave(keyRoot,keys.revision,6,8);
+                    if(File.ReadAllText(keyFile)!="key_open=75\nkey_act=77\n")throw new Exception("WorldSmith virtual key encoding");
+                    File.WriteAllText(keyFile,"lang=zh-CN\r\nkey_open=75\r\nkey_act=77\r\nother=keep");
+                    keys=Launcher.TrainerKeys.ReadOrSave(keyRoot);
+                    if(keys.menu!=6||keys.action!=8)throw new Exception("WorldSmith reload");
+                    try{Launcher.TrainerKeys.ReadOrSave(keyRoot,keys.revision,6,6);throw new Exception("Duplicate key accepted");}
+                    catch(InvalidDataException ex){if(ex.Message!="KEYS")throw;}
+                    Launcher.TrainerKeys.ReadOrSave(keyRoot,keys.revision,4,3);
+                    try{Launcher.TrainerKeys.ReadOrSave(keyRoot,keys.revision,1,12);throw new Exception("Stale key write");}
+                    catch(IOException ex){if(ex.Message!="STALE")throw;}
+                    if(File.ReadAllText(keyFile)!="lang=zh-CN\r\nkey_open=73\r\nkey_act=72\r\nother=keep")throw new Exception("WorldSmith settings preservation");
                     var path=Path.Combine(root,"launch-choice-test.ini");
                     var savedChoice=new Launcher.LaunchSettings(path);
-                    if(savedChoice.trainer||savedChoice.model!="series-s")throw new Exception("Unexpected first run preference");
-                    savedChoice.Save("series-x",true);
+                    if(savedChoice.trainer||savedChoice.ultimate||savedChoice.model!="series-s")throw new Exception("Unexpected first run preference");
+                    savedChoice.Save("series-x",true,ownedUltimate:true);
+                    savedChoice.Save("series-x",true,"zh-CN");
                     for(int i=0;i<2;i++){
                         var again=new Launcher.LaunchSettings(path);
                         var repeated=Launcher.LaunchCommand(model:again.model,trainer:again.trainer);
+                        if(!again.ultimate)throw new Exception("Owned DLC preference lost");
+                        repeated.EnvironmentVariables["LARP_OWNED"]="OTHER";
+                        Launcher.ApplyOwnedUltimate(repeated,false);
+                        if(repeated.EnvironmentVariables["LARP_OWNED"]!="OTHER")throw new Exception("Disabled DLC changed external preferences");
+                        Launcher.ApplyOwnedUltimate(repeated,again.ultimate);
+                        Launcher.ApplyOwnedUltimate(repeated,again.ultimate);
+                        if(repeated.EnvironmentVariables["LARP_OWNED"]!="OTHER,9PN4LLBR8RCH")throw new Exception("DLC list merge");
                         if(!repeated.Arguments.EndsWith("series-x")||repeated.EnvironmentVariables["BIGGOOSE_WORLDSMITH"]!="1")
                             throw new Exception("Trainer or console preference lost");
                     }
-                    savedChoice.Save("series-s",false);
+                    savedChoice.Save("series-s",false,ownedUltimate:false);
+                    if(new Launcher.LaunchSettings(path).ultimate)throw new Exception("DLC preference did not reset");
                     if(new Launcher.LaunchSettings(path).trainer)throw new Exception("Trainer toggle off lost");
                     File.WriteAllText(path,"[launch]\nmodel=wrong\ntrainer=unknown\n");
                     var invalid=new Launcher.LaunchSettings(path);
@@ -416,6 +440,19 @@ internal static class WebViewChecks {
                       return 'embedded English release notes';");
                     await capture("update-en");
                     await check(@"$('update-sheet').close();setLanguage(savedLanguage(),false);return 'restored language';");
+                    await check(@"const k=await call('trainerBindings');
+                      if(k.menu!==4||k.action!==3||!k.revision)throw Error('trainer key defaults');
+                      const changed=await call('saveTrainerBindings',{menu:'6',action:'8',revision:k.revision});
+                      if(changed.menu!==6||changed.action!==8)throw Error('trainer keys');
+                      await call('saveTrainerBindings',{menu:'4',action:'3',revision:changed.revision});
+                      const fp=await call('modBindings',{group:'wsfp'});
+                      await call('saveModBindings',{group:'wsfp',revision:fp.revision,changes:{key_fp:'F8'}});
+                      const summary=await call('modKeySummaries',{groups:'wsfp,invalid,pocket'});
+                      if(summary.wsfp.values[0]!=='F8'||summary.invalid||summary.pocket.values.length!==17)throw Error('mod summaries');
+                      const savedFp=await call('modBindings',{group:'wsfp'});
+                      await call('saveModBindings',{group:'wsfp',revision:savedFp.revision,changes:{key_fp:'F5'}});
+                      await addons.loadKeys();
+                      return 'WorldSmith default keys, change, reload and reset';");
                     await check(@"const model=$('console-model'),selector=tracks.get(model);
                       if(model.value!=='series-s'||!selector||selector.children.length!==2||$('overlay').value!=='off'||$('trainer-enabled').checked)throw Error('launch defaults');
                       const base=graphicsFit(fitInputs()).estimate;
@@ -432,14 +469,14 @@ internal static class WebViewChecks {
                       const original=call,events=[];
                       try{
                         call=async(op,extra)=>{if(op==='launch'){events.push(extra.trainer);return state;}if(op!=='collapse')return original(op,extra);};
-                        $('trainer-keys').value='reset';await operate('launch');await operate('launch');
+                        await operate('launch');await operate('launch');
                       }finally{call=original;}
-                      if(events.join(',')!=='on,on'||!$('trainer-enabled').checked||$('trainer-keys').value!=='keep')throw Error('trainer disabled after launch');
+                      if(events.join(',')!=='on,on'||!$('trainer-enabled').checked)throw Error('trainer disabled after launch');
                       $('trainer-enabled').click();tracks.get($('console-model')).children[0].click();
                       $('overlay').value='off';$('overlay').onchange();
                       const saved=await call('state');
                       if(saved.trainerEnabled||saved.consoleModel!=='series-s'||allowsNative())throw Error('Series S restore');
-                      return 'two launches retain trainer, reset keys only once';");
+                      return 'two launches retain the enabled single-player mod';");
                     await reload();
                     await check(@"if($('trainer-enabled').checked||$('console-model').value!=='series-s'||$('overlay').value!=='off')throw Error('saved off not restored');
                       return 'explicit disable persists';");

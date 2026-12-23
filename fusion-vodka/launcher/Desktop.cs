@@ -19,8 +19,14 @@ internal sealed partial class Launcher {
     static readonly Dictionary<string,string> Links=new Dictionary<string,string>{
         {"releases",UpdateFeed.Page},
         {"nrSource","https://github.com/ShyVortex/dlss-unlocked/releases/tag/NR-v0.10.11"},
-        {"viceSource","https://github.com/0x000NULL/vicehook/releases/tag/v0.14.2"},
-        {"radioSource","https://github.com/c4k3ss/GTA-VI-Spotify-Radio/releases/tag/v0.3.2"},
+        {"viseSource","https://github.com/letilav0/VISE/releases/tag/v0.9.5"},
+        {"coopSource","https://github.com/Galacticlink/Friendzone/releases/tag/v1.3.6"},
+        {"lifeSource","https://github.com/LivingPrism/LivingVice/releases/tag/v8.0.0"},
+        {"pocketSource","https://github.com/tv7/DeepPockets/releases/tag/v1.7.0"},
+        {"housingSource","https://github.com/pictoe/vice-living"},
+        {"creatorSource","https://github.com/pictoe/character-creator"},
+        {"viceSource","https://github.com/0x000NULL/vicehook/releases/tag/v0.31.0"},
+        {"radioSource","https://github.com/c4k3ss/GTA-VI-Spotify-Radio/releases/tag/v0.3.3"},
         {"bilibili","https://space.bilibili.com/696998029"},
         {"douyin","https://www.douyin.com/user/MS4wLjABAAAATO5Wju92pT87ItOwPL5Hs1a9SkYasJk5gDbdOpp6YgdnMTQSV_jOE2AP7qY0OZeJ"},{"baidu","https://pan.baidu.com/s/1ObcBJAJQarkWYhfxdBkrtA?pwd=ng69"},{"quark","https://pan.quark.cn/s/166b2928069d"}
     };
@@ -725,6 +731,22 @@ internal sealed partial class Launcher {
     static bool IsPlugin(string file){
         return Regex.IsMatch(file,@"^.+\.(dll|asi)(\.disabled)?$",RegexOptions.IgnoreCase);
     }
+    // Only report local file presence here. Do not start the separate co-op runner.
+    internal static bool CoopFilesPresent(string root){
+        string folder=Path.Combine(root,"launcher-data","Friendzone");
+        string app=Path.Combine(folder,"app");
+        try{
+            if(!File.Exists(Path.Combine(folder,"Friendzone.exe")))return false;
+            foreach(string file in new[]{"vodka.exe","friendzone-version.txt","files.txt","runtimes.txt",
+                "mods/ViceHookBoot.dll","mods/vicehook/ViceHook.dll","mods/vicehook/Kerosene.asi",
+                "SDL3.dll","sdl3-license.txt","D3D12/D3D12Core.dll","D3D12/LICENSE.txt",
+                "D3D12/LICENSE-CODE.txt","dlss/nvngx_dlss.dll","dlss/LICENSE.txt"}){
+                var info=new FileInfo(Path.Combine(app,file));
+                if(!info.Exists||info.Length==0)return false;
+            }
+            return true;
+        }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
+    }
     static object ListMods(){
         string local=ModsDir();
         string extra=Environment.GetEnvironmentVariable("LARP_MODS_DIR");
@@ -748,17 +770,117 @@ internal sealed partial class Launcher {
                     status=builtin?"已集成，外部文件将跳过":conflict?"同时存在启用和停用文件":shadowed?"同名文件优先从外部目录加载":enabled?"已启用":"已停用"});
             }
         }
-        return new {items=mods,off=Environment.GetEnvironmentVariable("LARP_NO_MODS")=="1"};
+        var pocketDir=Path.Combine(Root,"plugins");
+        foreach(string name in new[]{"DeepPockets.asi","DeepPockets.asi.disabled"}){
+            if(!File.Exists(Path.Combine(pocketDir,name)))continue;
+            bool enabled=name=="DeepPockets.asi";
+            bool conflict=File.Exists(Path.Combine(pocketDir,enabled?name+".disabled":"DeepPockets.asi"));
+            mods.Add(new {name=name,path=pocketDir,enabled=enabled,blocked=conflict,viaVise=true,
+                status=conflict?"同时存在启用和停用文件":enabled?"已启用":"已停用"});
+        }
+        return new {items=mods,coopFiles=CoopFilesPresent(Root),off=Environment.GetEnvironmentVariable("LARP_NO_MODS")=="1"};
     }
-    void ToggleMod(string name){
+    // worldsmith by worldsmithh reads two distinct hexadecimal Windows F-key codes.
+    internal sealed class TrainerKeys {
+        public int menu=4,action=3;
+        public string revision;
+        static int Key(string text,string name){
+            var match=Regex.Match(text,"(?m)^"+name+"=([^\r\n]*)");
+            int vk;
+            return match.Success&&Int32.TryParse(match.Groups[1].Value.Trim(),System.Globalization.NumberStyles.HexNumber,
+                System.Globalization.CultureInfo.InvariantCulture,out vk)&&vk>=0x70&&vk<=0x7b?vk-0x6f:0;
+        }
+        static string Set(string text,string name,int key){
+            var pattern=new Regex("(?m)^"+name+"=[^\r\n]*");
+            var line=name+"="+(0x6f+key).ToString("x");
+            if(pattern.IsMatch(text))return pattern.Replace(text,line,1);
+            var nl=text.Contains("\r\n")?"\r\n":"\n";
+            return text+(text.Length>0&&!text.EndsWith("\n")?nl:"")+line+nl;
+        }
+        internal static TrainerKeys ReadOrSave(string root,string revision=null,int menu=0,int action=0){
+            string dir=Path.Combine(root,"data"),path=Path.Combine(dir,"settings.txt");
+            if(Directory.Exists(dir)&&(File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)throw new IOException("LINK");
+            bool exists=File.Exists(path);
+            if(exists&&((File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0||new FileInfo(path).Length>4*1024*1024))throw new IOException("FORMAT");
+            var bytes=exists?File.ReadAllBytes(path):new byte[0];
+            var utf8=new UTF8Encoding(false,true);
+            string text=utf8.GetString(bytes),stamp=Fingerprint(bytes);
+            if(revision==null){
+                var result=new TrainerKeys{revision=stamp};
+                int m=Key(text,"key_open"),a=Key(text,"key_act");
+                if(m!=0&&a!=0&&m!=a){result.menu=m;result.action=a;}
+                return result;
+            }
+            if(menu<1||menu>12||action<1||action>12||menu==action)throw new InvalidDataException("KEYS");
+            if(stamp!=revision)throw new IOException("STALE");
+            Directory.CreateDirectory(dir);
+            string tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
+            var next=utf8.GetBytes(Set(Set(text,"key_open",menu),"key_act",action));
+            try{
+                File.WriteAllBytes(tmp,next);
+                if(exists){
+                    if(Fingerprint(File.ReadAllBytes(path))!=stamp)throw new IOException("STALE");
+                    File.Replace(tmp,path,null);
+                }else File.Move(tmp,path);
+            }finally{if(File.Exists(tmp))File.Delete(tmp);}
+            return new TrainerKeys{menu=menu,action=action,revision=Fingerprint(next)};
+        }
+    }
+    internal static int EnsureTrainerCatalogs(string root,bool enabled){
+        if(!enabled)return 0;
+        string dir=Path.Combine(root,"data");
+        Directory.CreateDirectory(dir);
+        if((File.GetAttributes(dir)&FileAttributes.ReparsePoint)!=0)
+            throw new IOException("无法写入链接目录。");
+        int added=0;
+        foreach(string name in new[]{"Kerosene-LICENSE.txt","vehicles.txt","vehicle-names.txt","ped-models.tsv"}){
+            string path=Path.Combine(dir,name);
+            if(File.Exists(path))continue;
+            string tmp=Path.Combine(dir,Path.GetRandomFileName());
+            using(var input=typeof(Launcher).Assembly.GetManifestResourceStream("catalog."+name)){
+                if(input==null)throw new IOException("缺少模组资源。");
+                var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None);
+                try{
+                    using(output)input.CopyTo(output);
+                    File.Move(tmp,path);
+                    if(name!="Kerosene-LICENSE.txt")added++;
+                }finally{if(File.Exists(tmp))File.Delete(tmp);}
+            }
+        }
+        return added;
+    }
+    void ToggleMod(string name,bool viaVise){
         if(preparing||copying||Busy())throw new IOException("请先退出游戏。");
         if(Path.GetFileName(name)!=name||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||!IsPlugin(name)||
            Regex.IsMatch(name,@"^worldsmith\.(dll|asi)(\.disabled)?$",RegexOptions.IgnoreCase))throw new IOException("不可修改此文件。");
+        if(addonJob!=null)throw new IOException("请先等待安装完成。");
+        if(viaVise){
+            if(name!="DeepPockets.asi"&&name!="DeepPockets.asi.disabled")throw new IOException("未知插件。");
+            try{AddonFiles.ToggleBundle(Root,"DeepPockets",name.EndsWith(".disabled"));}
+            catch(IOException e){if(e.Message=="NEED_VISE")throw new IOException("请先安装 VISE 及其 ViceHook 桥接组件。");throw;}
+            return;
+        }
+        if(String.Equals(name,"LivingVice.asi.disabled",StringComparison.OrdinalIgnoreCase)&&!File.Exists(Path.Combine(ModsDir(),"ViceHook.dll")))
+            throw new IOException("请先启用 ViceHook.dll。");
+        if(String.Equals(name,"ViceHook.dll",StringComparison.OrdinalIgnoreCase)&&(File.Exists(Path.Combine(ModsDir(),"LivingVice.asi"))||
+            new[]{"ViceLiving","CharacterCreator"}.Any(n=>File.Exists(Path.Combine(ModsDir(),n+".asi"))&&File.Exists(Path.Combine(ModsDir(),n,".biggoose-bundle")))))
+            throw new IOException("请先停用依赖 ViceHook 的房产、角色或沉浸玩法模组。");
         string path=Path.Combine(ModsDir(),name);
         if((File.GetAttributes(ModsDir())&FileAttributes.ReparsePoint)!=0||(File.GetAttributes(path)&FileAttributes.ReparsePoint)!=0)
             throw new IOException("不能切换链接文件。");
         string next=name.EndsWith(".disabled",StringComparison.OrdinalIgnoreCase)?Path.Combine(ModsDir(),Path.GetFileNameWithoutExtension(name)):path+".disabled";
         if(File.Exists(next))throw new IOException("文件名冲突，未修改。");
+        foreach(string bundle in new[]{"ViceLiving","CharacterCreator"}){
+            if((name==bundle+".asi"||name==bundle+".asi.disabled")&&File.Exists(Path.Combine(ModsDir(),bundle,".biggoose-bundle"))){
+                try{AddonFiles.ToggleBundle(Root,bundle,name.EndsWith(".disabled"));}
+                catch(IOException e){
+                    if(e.Message=="NEED_HOOK")throw new IOException("请先启用 ViceHook.dll。");
+                    if(e.Message=="NEED_VISE")throw new IOException("房产手机应用需要先安装 VISE 和 Luau 组件。");
+                    throw;
+                }
+                return;
+            }
+        }
         File.Move(path,next);
     }
     static void CheckPackage(){

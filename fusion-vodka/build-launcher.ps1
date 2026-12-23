@@ -74,6 +74,9 @@ $sdkHashes = @{
     Core = '43319ABB99F77A74CC7E05C987E8E3DC9029BFD95BB2BBB9EEF61C4976998313'
     WinForms = 'AD7FA76950F997368C17E8CC83CBAA2E75F8F9B4E66AD793CED7DB82CB66CAEC'
 }
+$catalogResources = foreach ($name in 'vehicles.txt','vehicle-names.txt','ped-models.tsv','Kerosene-LICENSE.txt') {
+    "/resource:$(Join-Path $src "catalogs/$name"),catalog.$name"
+}
 $browserResources = foreach ($component in 'Core','WinForms') {
     $name = "Microsoft.Web.WebView2.$component.dll"
     $file = Join-Path $ui $name
@@ -86,7 +89,7 @@ $updates = & (Join-Path $src 'update-references.ps1') -BuildWorker -SignBinary $
 & $csc /nologo /optimize+ /target:winexe /platform:x64 "/win32icon:$src/Biggoose.ico" "/out:$exe" `
     "/reference:$ui/Microsoft.Web.WebView2.Core.dll" "/reference:$ui/Microsoft.Web.WebView2.WinForms.dll" `
     /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.Web.Extensions.dll `
-    /reference:System.Xml.Linq.dll @uriReferences @browserResources $sources @updates
+    /reference:System.Xml.Linq.dll @uriReferences @browserResources @catalogResources $sources @updates
 if ($LASTEXITCODE) { throw 'Launcher compilation failed.' }
 Copy-Item -LiteralPath (Join-Path $src 'Biggoose.exe.config') -Destination $dist -Force
 Get-ChildItem -LiteralPath (Join-Path $src 'ui') -File | Copy-Item -Destination $ui -Force

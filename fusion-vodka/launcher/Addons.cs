@@ -15,7 +15,8 @@ internal static class AddonFiles {
     internal const string Model="nvngx_dlssnr.dll";
     const string NativeHash="2BC19BC09A7B89DD44F73E2AC0108FCC586E2154BDD0830F242F4F040E28789F";
     const string CompatHash="CDFA6C1EC784867182164C7836F324F087B5C9F374D0C9FE46F54999FEABF3ED";
-    const string ViceHash="4F49292FBBD9D245A2ABE21EE5958385A3C66D6228F0FE56C822621A4E96FC9E";
+    const string ViceHash="F28C4B142B94FF1127463A40EBEED7840BB9AD4F5985AED4BB51D05098B0F367";
+    const string LegacyViceHash="4F49292FBBD9D245A2ABE21EE5958385A3C66D6228F0FE56C822621A4E96FC9E";
     const int MiB=1024*1024;
     internal static readonly StringComparer CI=StringComparer.OrdinalIgnoreCase;
     internal sealed class Package {
@@ -30,10 +31,18 @@ internal static class AddonFiles {
         switch(id){
         case "nr":return new Package("ShyVortex/dlss-unlocked/releases/download/NR-v0.10.11",
             "dlss-unlocked-standalone-NR-v0.10.11.zip",745405590,"CCDAEED76F8A1CF4247909B11635B79AA23A727012A7BAF867C8B4796F7488E4",875524704);
-        case "vice":return new Package("0x000NULL/vicehook/releases/download/v0.14.2",
-            "ViceHook-0.14.2-windows-x64.zip",8628036,ViceHash,897888108);
-        case "radio":return new Package("c4k3ss/GTA-VI-Spotify-Radio/releases/download/v0.3.2",
-            "vi_radio.zip",491619,"584084A054447BE11C2FEEAF8ACF4B81C7B57125A613427E28EC0C5FA742300A",875597258);
+        case "vice":return new Package("0x000NULL/vicehook/releases/download/v0.31.0",
+            "ViceHook-0.31.0-windows-x64.zip",16602907,ViceHash,924638352);
+        case "housing":return new Package("pictoe/vice-living/releases/download/v1.18",
+            "ViceLiving.zip",212950900,"F76BE78CEF06598FE6CB162361184C7FB36B9571F9AEDDD747213A3C9C115447",924532932);
+        case "creator":return new Package("pictoe/character-creator/releases/download/v1.0",
+            "CharacterCreator.zip",967614,"71D99F5D5406AB04206CB908DA0657EA8049727E32EAE7398D3A356D2A039A0C",920133270);
+        case "life":return new Package("LivingPrism/LivingVice/releases/download/v8.0.0",
+            "LivingVice-v8.0.0-win64.zip",396393,"20690B9242ED6BB9A60EF4EB03745C904712EF4C85FE30962C47AF2C1941CF8F",901311553);
+        case "pocket":return new Package("tv7/DeepPockets/releases/download/v1.7.0",
+            "DeepPockets-1.7.0.zip",1748356,"460C016EBE12FABECF48A7C78A9BE5F6D6CA3BF19A82640A614877D530569201",907349847);
+        case "radio":return new Package("c4k3ss/GTA-VI-Spotify-Radio/releases/download/v0.3.3",
+            "vi_radio.zip",513171,"5C2DAD7FB0F85A396C52DF0CB9ADE1DB6D9668092D4FF58827868A24E534FAAF",905726037);
         default:throw new InvalidDataException("FORMAT");
         }
     }
@@ -114,9 +123,126 @@ internal static class AddonFiles {
         }
     }
 
-    internal sealed class Plan : IDisposable {
+    static readonly string[] PhoneFiles={"plugins/ViceLivingLink.asi","scripts/vice_living_phone.luau"};
+    static string BundleFolder(string name){return name=="DeepPockets"?"plugins":"mods";}
+    internal static void RequireFramework(string root,string name){
+        if(name=="DeepPockets"){
+            if(!File.Exists(Path.Combine(root,"vise_core.dll"))||!File.Exists(Path.Combine(root,"ViceHook.dll")))throw new IOException("NEED_VISE");
+            return;
+        }
+        if(!File.Exists(Path.Combine(root,"mods","ViceHook.dll")))throw new IOException("NEED_HOOK");
+        if(name=="ViceLiving" && (!File.Exists(Path.Combine(root,"vise_core.dll"))||
+           !File.Exists(Path.Combine(root,"plugins","vise-luau.asi"))))throw new IOException("NEED_VISE");
+    }
+    internal static void ToggleBundle(string root,string name,bool enable){
+        if(enable)RequireFramework(root,name);
+        var paths=new List<string>{BundleFolder(name)+"/"+name+".asi"};
+        if(name=="ViceLiving")paths.AddRange(PhoneFiles);
+        var moves=new List<KeyValuePair<string,string>>();
+        foreach(var rel in paths){
+            var path=Path.Combine(DirectoryUnder(root,Path.GetDirectoryName(rel),false),Path.GetFileName(rel));
+            var src=enable?path+".disabled":path;
+            var dst=enable?path:path+".disabled";
+            if(!Attributes(src).HasValue||Attributes(dst).HasValue)throw new IOException("CONFLICT");
+            moves.Add(new KeyValuePair<string,string>(src,dst));
+        }
+        int done=0;
+        try{foreach(var p in moves){File.Move(p.Key,p.Value);done++;}}
+        catch{while(done>0){done--;File.Move(moves[done].Value,moves[done].Key);}throw;}
+    }
+    internal sealed partial class Plan {
+        internal string bundle;
+        string archivePath,bundleHash;
+        // Only exact upstream ZIPs can supply nested resources. Never run their installers.
+        int InstallBundle(bool enable){
+            if(enable)RequireFramework(root,bundle);
+            var folder=BundleFolder(bundle);
+            var mods=DirectoryUnder(root,folder,true);
+            string dest=Path.Combine(mods,bundle);
+            var other=Path.Combine(DirectoryUnder(root,folder=="mods"?"plugins":"mods",false),bundle+".asi");
+            if(Attributes(dest).HasValue||Attributes(other).HasValue||Attributes(other+".disabled").HasValue)
+                throw new IOException("CONFLICT");
+            var paths=new List<string>{folder+"/"+bundle+".asi"};
+            if(bundle=="ViceLiving")paths.AddRange(PhoneFiles);
+            var targets=new Dictionary<string,string>(CI);
+            foreach(var rel in paths){
+                var file=Path.Combine(DirectoryUnder(root,Path.GetDirectoryName(rel),true),Path.GetFileName(rel));
+                if(Attributes(file).HasValue||Attributes(file+".disabled").HasValue)throw new IOException("CONFLICT");
+                targets.Add(rel,enable?file:file+".disabled");
+            }
+            var staged=new Dictionary<string,string>(CI);
+            var written=new List<string>();
+            var dirs=new List<string>();
+            var published=new Stack<KeyValuePair<string,string>>();
+            string tree=Path.Combine(temp,"r");
+            bool moved=false;
+            try{
+                using(var file=File.OpenRead(archivePath)){
+                    if(Digest(file,stop)!=bundleHash)throw new InvalidDataException("HASH");
+                    file.Position=0;
+                    if(Attributes(tree).HasValue)throw new IOException("CONFLICT");
+                    Directory.CreateDirectory(tree);dirs.Add(tree);
+                    using(var zip=new ZipArchive(file,ZipArchiveMode.Read)){
+                        string prefix=folder+"/"+bundle+"/";
+                        foreach(var entry in zip.Entries){
+                            stop.ThrowIfCancellationRequested();
+                            string rel=entry.FullName;
+                            SafeName(rel);
+                            if(bundle=="DeepPockets"){
+                                const string wrap="DeepPockets-1.7.0/";
+                                if(!rel.StartsWith(wrap,StringComparison.Ordinal))throw new InvalidDataException("FORMAT");
+                                rel=rel.Substring(wrap.Length);
+                                if(rel.StartsWith("mods/",StringComparison.Ordinal))rel="plugins/"+rel.Substring(5);
+                            }
+                            if(targets.ContainsKey(rel)){
+                                string p;
+                                using(var s=entry.Open())p=Stage(s,entry.Length,128*MiB);
+                                if(Plugin(rel))CheckPlugin(p);
+                                staged.Add(rel,p);continue;
+                            }
+                            string sub;
+                            if(rel.StartsWith(prefix,StringComparison.Ordinal))sub=rel.Substring(prefix.Length);
+                            else if(rel=="LICENSE"||rel=="THIRD_PARTY.md"||rel=="LICENSE-Kerosene"||rel=="README.md"||rel.StartsWith("licenses/",StringComparison.Ordinal))sub=rel;
+                            else continue;
+                            string path=tree;
+                            var parts=sub.Split('/');
+                            for(int i=0;i<parts.Length-1;i++){
+                                var next=Path.Combine(path,parts[i]);
+                                if(!Directory.Exists(next))dirs.Add(next);
+                                path=DirectoryUnder(path,parts[i],true);
+                            }
+                            path=Path.Combine(path,parts.Last());
+                            using(var output=new FileStream(path,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                                written.Add(path);
+                                using(var input=entry.Open())input.CopyTo(output);
+                                if(output.Length!=entry.Length)throw new InvalidDataException("SIZE");
+                            }
+                        }
+                    }
+                }
+                if(staged.Count!=targets.Count)throw new InvalidDataException("FORMAT");
+                File.WriteAllText(Path.Combine(tree,".biggoose-bundle"),bundleHash);
+                written.Add(Path.Combine(tree,".biggoose-bundle"));
+                stop.ThrowIfCancellationRequested();
+                Directory.Move(tree,dest);moved=true;
+                foreach(var rel in paths.AsEnumerable().Reverse()){
+                    File.Move(staged[rel],targets[rel]);
+                    published.Push(new KeyValuePair<string,string>(targets[rel],staged[rel]));
+                }
+                return 1;
+            }catch{
+                foreach(var p in published)File.Move(p.Key,p.Value);
+                if(moved)Directory.Move(dest,tree);
+                foreach(var path in written)File.Delete(path);
+                foreach(var dir in dirs.AsEnumerable().Reverse())if(Directory.Exists(dir))Directory.Delete(dir,false);
+                throw;
+            }
+        }
+    }
+    internal sealed partial class Plan : IDisposable {
         readonly string root,temp,route;
-        readonly CancellationToken stop;
+        CancellationToken stop;
+        internal void SetCommitToken(CancellationToken token){stop=token;}
         readonly Dictionary<string,string> contents=new Dictionary<string,string>(CI);
         readonly Dictionary<string,string> stagedHashes=new Dictionary<string,string>(CI);
         readonly List<string> files=new List<string>();
@@ -159,6 +285,8 @@ internal static class AddonFiles {
             }
         }
         void PluginInput(string name,Stream input,long length){
+            if(CI.Equals(name,"ultimate_dlc_unlock.dll"))throw new InvalidDataException("DARNER");
+            if(CI.Equals(name,"DeepPockets.asi")||CI.Equals(name,"ViceLiving.asi")||CI.Equals(name,"CharacterCreator.asi"))throw new InvalidDataException("BUNDLE");
             if(Reserved(name))throw new InvalidDataException("PROXY");
             if(contents.ContainsKey(name))throw new InvalidDataException("DUP");
             string path=Stage(input,length,128*MiB);CheckPlugin(path);contents.Add(name,path);
@@ -211,6 +339,7 @@ internal static class AddonFiles {
             if(!contents.ContainsKey(Model))throw new InvalidDataException("MODEL");
         }
         internal void Prepare(string provider,string local,Action<int> progress){
+            string archiveDigest=null;
             Package pkg=null;
             if(local==null){
                 pkg=Catalog(provider);
@@ -238,7 +367,12 @@ internal static class AddonFiles {
                     string hash=Digest(f,stop);
                     if(pkg!=null&&hash!=pkg.hash)throw new InvalidDataException("HASH");
                     f.Position=0;
-                    ReadArchive(f,hash==ViceHash);
+                    if(route==""&&(hash==Catalog("housing").hash||hash==Catalog("creator").hash||hash==Catalog("pocket").hash)){
+                        bundle=hash==Catalog("pocket").hash?"DeepPockets":hash==Catalog("housing").hash?"ViceLiving":"CharacterCreator";
+                        archivePath=local;bundleHash=hash;return;
+                    }
+                    archiveDigest=hash;
+                    ReadArchive(f,hash==ViceHash||hash==LegacyViceHash);
                 }else if(route!="")ModelInput(f,f.Length);
                 else if(Plugin(name))PluginInput(name,f,f.Length);
                 else throw new InvalidDataException("FORMAT");
@@ -246,9 +380,19 @@ internal static class AddonFiles {
             if(contents.Count==0)throw new InvalidDataException(route!=""?"MODEL":"FORMAT");
             if(route=="")foreach(var file in contents.Values)
                 using(var f=File.OpenRead(file))stagedHashes.Add(file,Digest(f,stop));
+            if(archiveDigest==ViceHash){
+                VerifyPinned("ViceHook.dll","81FAA8379DFF5AF0FBD7DE00AA120A9D9850E8A6C6912F29D3BA2862AC433ADC");
+                VerifyPinned("ViceMenu.asi","70635DB9961DF160E433FB4684884271099DCCD2FAA967A7B2664D231F9F7342");
+            }else if(archiveDigest==Catalog("radio").hash){
+                VerifyPinned("vi_radio.asi","4C50211473A668181EA306D74473DB579556193F0B48757C3FA7138B2694030C");
+            }
             stop.ThrowIfCancellationRequested();
         }
-        internal string[] Plugins(){return contents.Keys.Where(Plugin).ToArray();}
+        void VerifyPinned(string name,string expected){
+            string path;
+            if(!contents.TryGetValue(name,out path)||stagedHashes[path]!=expected)throw new InvalidDataException("HASH");
+        }
+        internal string[] Plugins(){if(bundle!=null)return new[]{bundle+".asi"};return contents.Keys.Where(Plugin).ToArray();}
         internal string[] Settings(){return contents.Keys.Where(k=>!Plugin(k)).ToArray();}
         internal void CommitModel(){
             var dest=Path.Combine(DirectoryUnder(root,Folder(route),true),Model);
@@ -262,12 +406,17 @@ internal static class AddonFiles {
         }
         internal int CommitMods(string[] selected,bool enable){
             if(route!=""||selected==null||selected.Length==0||selected.Distinct(CI).Count()!=selected.Length)throw new InvalidDataException("FORMAT");
+            if(bundle!=null){
+                if(selected.Length!=1||selected[0]!=bundle+".asi")throw new InvalidDataException("FORMAT");
+                return InstallBundle(enable);
+            }
             var folder=DirectoryUnder(root,"mods",true);
             var moves=new Dictionary<string,string>(CI);
             foreach(var item in selected){
                 // Resolve to the original vetted archive name, never use a caller path.
                 var name=Plugins().FirstOrDefault(n=>CI.Equals(n,item));
                 if(name==null)throw new InvalidDataException("FORMAT");
+                if(enable&&CI.Equals(name,"LivingVice.asi"))RequireFramework(root,"LivingVice");
                 var target=Path.Combine(folder,name);
                 if(Attributes(target).HasValue||Attributes(target+".disabled").HasValue)
                     throw new IOException("CONFLICT");
@@ -363,7 +512,7 @@ internal sealed partial class Launcher {
                 return new {installed=true,route=route};
             }
             addonPreview=plan;plan=null;
-            return new {id=addonPreview.id,plugins=addonPreview.Plugins(),settings=addonPreview.Settings()};
+            return new {id=addonPreview.id,bundle=addonPreview.bundle,plugins=addonPreview.Plugins(),settings=addonPreview.Settings()};
         }catch(Exception ex){
             if(token.IsCancellationRequested)return new {cancelled=true};
             if(ex is System.Net.WebException)throw new IOException("NETWORK");
@@ -376,13 +525,23 @@ internal sealed partial class Launcher {
             if(closeAfterAddon&&!IsDisposed)BeginInvoke(new Action(Close));
         }
     }
-    object InstallMods(Dictionary<string,object> req){
+    async Task<object> InstallMods(Dictionary<string,object> req){
         if(AddonLocked())throw new InvalidOperationException("BUSY");
         if(addonPreview==null||addonPreview.id!=Read(req,"id"))throw new IOException("STALE");
         var selected=json.Deserialize<string[]>(Read(req,"selection"));
         bool enable=Read(req,"mode")=="enable";
         if(enable&&Environment.GetEnvironmentVariable("LARP_NO_MODS")=="1")throw new IOException("NO_MODS");
-        int count=addonPreview.CommitMods(selected,enable);
+        int count;
+        if(addonPreview.bundle==null)count=addonPreview.CommitMods(selected,enable);
+        else{
+            addonJob=new CancellationTokenSource();
+            addonPreview.SetCommitToken(addonJob.Token);
+            try{count=await Task.Run(()=>addonPreview.CommitMods(selected,enable));}
+            finally{
+                addonJob.Dispose();addonJob=null;
+                if(closeAfterAddon&&!IsDisposed)BeginInvoke(new Action(Close));
+            }
+        }
         DropPreview();
         return new {count=count,enabled=enable};
     }

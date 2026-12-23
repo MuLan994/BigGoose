@@ -1,19 +1,31 @@
 .addon-panel{margin:0 0 18px;scroll-margin:18px;overflow:hidden}
 .addon-row{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:14px 22px;padding:17px 20px}
-.addon-row+.addon-row{border-top:1px solid var(--line)}
+#ws-options+.addon-row,.addon-row+.addon-row{border-top:1px solid var(--line)}
 .addon-row>div:first-child:not(.addon-actions){flex:1 1 250px;min-width:0}
 .addon-row strong{font-size:15px}
 .addon-row strong span{margin-left:5px;font-size:12px;font-weight:500;color:var(--accent)}
 .addon-row p,#addon-detail,#addon-files small{color:var(--muted);font-size:13px;line-height:1.6;margin:5px 0 0;overflow-wrap:anywhere}
 .addon-actions,.mod-tools,#mod-heading{display:flex;align-items:center;flex-wrap:wrap;gap:9px 15px}
 .addon-row button{font-size:13px;white-space:normal}
+.addon-row button[role=switch]{display:inline-flex;gap:9px;align-items:center;justify-content:center;min-width:96px}
+.addon-row button[role=switch]::after{content:"";width:30px;height:17px;border-radius:10px;background:radial-gradient(circle at 9px 50%,#fff 5px,transparent 6px),#556579}
+.addon-row button[aria-checked=true]::after{background:radial-gradient(circle at 21px 50%,#fff 5px,transparent 6px),#187e67}
+.addon-row button[aria-checked=true]{color:#94f6d8;background:#153c39}
 #nr-install,#mod-import,#nr-toggle{background:#234061;color:#dceeff;border-color:#456891}
 #nr-install:hover,#mod-import:hover,#nr-toggle:hover{background:#2c4f78}
 #nr-badge{border-radius:20px;background:#ffffff0b;color:var(--muted);font-size:12px;padding:5px 12px;font-weight:600}
 #nr-badge.verified{color:var(--mint);background:#78e5c414}
 #mod-result{margin:0;padding:8px 20px 15px;color:var(--mint)}
 #addon-dialog{width:min(540px,94vw);height:fit-content}
-#mod-shortcut{margin-top:8px;color:var(--accent);font-size:13px}
+#ws-options{background:#101a2a;padding:0 12px 10px}
+#ws-options .fields{padding:0 18px;grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr))}
+.ws-key,.ws-switch{display:inline-flex;align-items:center;gap:9px;font-size:13px;color:var(--muted)}
+.ws-key select{width:78px;min-height:34px}
+.ws-switch{cursor:pointer;justify-content:center;min-width:96px;padding:8px 10px;background:#1d2b40;border:1px solid #354659;border-radius:10px;color:inherit}
+.ws-switch:has(input:checked){background:#153c39;color:#94f6d8}
+.ws-switch input{margin:0;cursor:pointer;width:30px;height:17px;appearance:none;border:0;border-radius:10px;background:radial-gradient(circle at 9px 50%,#fff 5px,transparent 6px),#556579}
+.ws-switch input:checked{background:radial-gradient(circle at 21px 50%,#fff 5px,transparent 6px),#187e67}
+#ws-options[hidden]{display:none}
 #addon-dialog .sheet-actions,#update-sheet .sheet-actions{flex-wrap:wrap;gap:10px}
 #addon-dialog .sheet-actions{justify-content:flex-end}
 #addon-close{margin-right:auto}
@@ -25,3 +37,12 @@
 #addon-files input{flex:none;accent-color:var(--accent)}
 #display .display-nav{flex-wrap:wrap}
 @media(max-width:780px){.addon-row{padding:14px}.addon-actions,.mod-tools{gap:8px}.addon-row button{padding:8px 10px}}
+#modkeys{width:min(530px,94vw)}
+#modkeys .sheet-body{min-height:0}
+#modkeys-guide,#modkeys-note{font-size:13px;line-height:1.55}
+#modkeys-guide{color:var(--muted);margin:0 0 12px}
+#modkeys-note{color:#ffd087;margin:5px 22px 10px}
+#modkeys-note:empty{display:none}
+.modkey-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid #29384d}
+.modkey-row select{width:138px;flex:none}
+#modkeys-reset{margin-right:auto}

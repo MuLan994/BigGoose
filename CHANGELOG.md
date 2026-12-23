@@ -6,6 +6,14 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.4](https://github.com/MuLan994/BigGoose/releases/tag/v2.4) · 2026-12-23
+
+[Installation, verification and SHA-256](docs/release-v2.4.md)
+
+- Import ZIP, ASI or DLL files at the top of Mods. Edit supported keys, reset defaults and review conflicts. Mods remain opt-in.
+- WorldSmith fills missing vehicle and character lists when enabled and preserves existing files. The mod list explains requirements and controls.
+- Key previews load in one batch. New installs offer ViceHook 0.31.0 and Spotify Radio 0.3.3. Existing plugins are left in place.
+
 ## [2.3.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.3.5) · 2026-12-21
 
 [Installation, verification and SHA-256](docs/release-v2.3.5.md)

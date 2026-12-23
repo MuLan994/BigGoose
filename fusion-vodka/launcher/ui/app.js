@@ -1,7 +1,7 @@
 "use strict";
 const $ = id => document.getElementById(id);
 const native = window.chrome && window.chrome.webview;
-const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"修改器与模组",transfer:"数据迁移"};
+const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"模组",transfer:"数据迁移"};
 const preview={exists:true,values:{"display.resolution":"1920x1080","display.upscaler":"dlss","display.mode":"performance","frame.base_fps":"30","frame.generation":"off","frame.generator":"default","frame.reflex":"on","memory.texture_detail":"1 level down","title.object_detail_distance":"1","memory.stream_percent":"40","perf.quad_variant_wait":"off"}};
 const localOptions={"dlss-addon":"dlssAddon","trainer-lang":"trainerLanguage","trainer-corner":"trainerCorner","input-mode":"pad",workers:"workers","fsr-version":"fsr",prefetch:"prefetch",ghost:"ghost",overlay:"overlay"};
 // Preserve locally saved input and rendering preferences from the former default configuration.
@@ -54,7 +54,7 @@ function renderOptions(){
  return {consoleModel:$("console-model").value,workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
 }
 function call(op,extra={}) {
- return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","nrStatus"].includes(op)?0x7fffffff:45000);
+ return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","installMods","nrStatus"].includes(op)?0x7fffffff:45000);
  pending.set(ticket,{resolve,reject,timeout});native.postMessage({op,ticket,language,...(["launch","check"].includes(op)?renderOptions():{}),extension:$("dlss-addon").value,...extra});});
 }
 const config=()=>state.config||{};
@@ -108,10 +108,10 @@ function home(){
   if(modes.length)$("check-device").textContent+=" · "+modes.join(" / ");
  }
  $("target-fps").textContent="基础上限 "+friendly("base",value("frame.base_fps"))+"   /   帧生成 "+generationValue();
- $("trainer-dot").hidden=!$("trainer-enabled").checked;
+ $("trainer-dot").hidden=!$("trainer-enabled").checked&&!$("ultimate-enabled").checked;
  updateMachine();
  $("audit").classList.toggle("verified",!!audit?.ready&&!needsSetup);$("audit").classList.toggle("failed",audit?.ready===false);
- $("foot-note").textContent=state.busy?(state.activity||"进程运行中"):needsSetup?"启动前请先完成核验":$("trainer-enabled").checked?"WorldSmith 已开启 · F4":"游戏内   F9 性能显示   /   F10 设置";
+ $("foot-note").textContent=state.busy?(state.activity||"进程运行中"):needsSetup?"启动前请先完成核验":$("trainer-enabled").checked?localText("WorldSmith 已开启","WorldSmith enabled")+" · F"+$("ws-menu").value:"游戏内   F9 性能显示   /   F10 设置";
  updateActions();
 }
 function clearAudit(){
@@ -275,9 +275,10 @@ function updateActions(){
  $("launch").disabled=needsSetup||working||checking||dirty||!loaded||state.busy||heapPending||!generationValid();
  $("launch").lastChild.textContent=state.busy?"游戏运行中":"启动游戏";
  $("trainer-enabled").disabled=working;
+ $("ultimate-enabled").disabled=working||state.busy||!loaded;
  $("console-model").disabled=working||!loaded||checking||!!graphicsWrite;
  $("setup-fsr").hidden=$("gpu-hint").hidden;
- $("trainer-keys").disabled=working;
+ if(typeof addons!=="undefined")addons.refreshKeys();
  heapState();syncControls();syncWorkspace();
 }
 // Use the same gate for the button, keyboard actions and native confirmation.
@@ -373,7 +374,7 @@ function show(key){
  if(key==="trainer")showMods();
  if(key==="display")addons.inspect();
  home();
- if(key==="keymap")keyEditor();
+ if(key==="keymap"){sessionLog.stop();return keyEditor();}
  if(key==="logs"){readStats(true);sessionLog.start();}else sessionLog.stop();
 }
 let lastRefresh=0;
@@ -397,6 +398,7 @@ async function refresh(){
   if(first){
    $("console-model").value=next.consoleModel==="series-x"?"series-x":"series-s";
    $("trainer-enabled").checked=next.trainerEnabled===true;
+   $("ultimate-enabled").checked=next.ultimateEnabled===true;
   }
   if(first||(!dirty&&modified))fillForm();
   loaded=true;
@@ -436,9 +438,9 @@ async function operate(op){
    state=await call(op,{revision:formRevision});clearAudit();if(before!==config().directory)resetSearch();fillForm();loadAdvanced();
   }else if(op==="edit"){await call(op);}
   else {
-   state=await call(op,{trainerLanguage:$("trainer-lang").value==="follow"?language:"",trainerCorner:$("trainer-corner").value,trainerKeys:$("trainer-keys").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value});
+   state=await call(op,{trainerLanguage:$("trainer-lang").value==="follow"?language:"",trainerCorner:$("trainer-corner").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value});
    if(op==="launch"){
-    $("trainer-keys").value="keep";clearAudit();
+    clearAudit();
     if($("collapse").checked)call("collapse").catch(()=>{});
    }
    notify("游戏进程已启动。");
@@ -466,10 +468,12 @@ async function rememberLaunch(){
  home();
  if(!native)return;
  try{
-  await call("saveLaunch",{consoleModel:$("console-model").value,trainer:$("trainer-enabled").checked?"on":"off"});
- }catch{notify("当前窗口无法记住本机设置。");}
+  await call("saveLaunch",{ultimate:$("ultimate-enabled").checked?"on":"off",consoleModel:$("console-model").value,trainer:$("trainer-enabled").checked?"on":"off"});
+  state.ultimateEnabled=$("ultimate-enabled").checked;
+ }catch{$("ultimate-enabled").checked=state.ultimateEnabled===true;home();notify("当前窗口无法记住本机设置。");}
 }
 $("trainer-enabled").onchange=rememberLaunch;
+$("ultimate-enabled").onchange=()=>{clearAudit();return rememberLaunch();};
 $("console-model").onchange=()=>{clearAudit();return rememberLaunch();};
 $("validate").onclick=async()=>{
  if(working||checking||graphicsWrite)return;

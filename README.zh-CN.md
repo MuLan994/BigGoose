@@ -4,12 +4,12 @@
 
 BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检查硬件和所需组件，查找已有存档与管线缓存。进入游戏后，按 **F9** 查看性能，按 **F10** 调整即时生效的设置。
 
-**[下载 BigGoose 2.3.5（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.3.5/BigGoose-v2.3.5-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.3.5.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+**[下载 BigGoose 2.4（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.4/BigGoose-v2.4-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.4.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
 
-**2.3.5 更新**　降低启动时读取管线历史和导入缓存时的临时内存占用。无需清缓存。
+**2.4 更新**　在模组列表顶部导入本地文件、修改快捷键，启用 WorldSmith 时自动补齐缺失的车辆和角色列表。
 
 > [!IMPORTANT]
-> **正在使用 2.2 至 2.3.4？** 在「工具 → 检查更新」下载，退出游戏后点击「安装并重启」。2.1 及更早正式版请手动下载完整包，按[迁移说明](#migration)操作。
+> **正在使用 2.2 至 2.3.5？** 在「工具 → 检查更新」下载，退出游戏后点击「安装并重启」。2.1 及更早正式版请手动下载完整包，按[迁移说明](#migration)操作。
 
 ## 快速启动
 
@@ -42,7 +42,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 | `F9` | 在精简、详细、隐藏三种模式间循环切换。帧率默认隐藏，可在「画面与性能」中设置启动时的显示模式 |
 | `F10` | 在游戏内调整可以立即生效的选项 |
 | `Ctrl` + `F12` | 在日志中标记问题发生的时刻，随后尽快到「运行日志」导出报告 |
-| `F4` | 打开 WorldSmith 单人修改器。开关默认关闭，在「修改器」中启用后，每次启动游戏都会生效，直到手动关闭。仅限离线单人使用，启用前请备份存档 |
+| `F4` | 打开 WorldSmith 单人模组，可在「模组」改键。默认关闭，启用后，每次启动游戏都会生效，直到手动关闭。仅限离线单人使用，启用前请备份存档 |
 
 默认配置为 **1920 × 1080、FSR 平衡、基础帧率上限 30 FPS、帧生成关闭**。这是起始配置，实际表现取决于硬件、驱动和场景。比较设置时，建议在同一地点每次只调整一项，并用 F9 对比基础帧率和帧时间。
 
@@ -55,7 +55,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 ## 从旧版迁移
 
 1. 关闭游戏和启动器。使用 2.1 或 2.0 时，备份旧目录下的 `data` 和 `cache`。使用 1.5 时，备份 `%LOCALAPPDATA%\FusionLarp\data` 和旧安装目录下的 `cache`。
-2. 完整解压后，运行新目录 `BigGoose 2.3.5` 中的 `Biggoose.exe`。在「数据迁移」中核对来源和日期。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
+2. 完整解压后，运行新目录 `BigGoose 2.4` 中的 `Biggoose.exe`。在「数据迁移」中核对来源和日期。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
 3. 分别选择要导入的存档和管线缓存。**导入存档会替换对应目录，两个进度无法合并。** 兼容的管线记录可以合并去重，部分管线仍需重新编译。
 
 新版的存档和设置保存在 `data`，管线缓存位于 `cache`，导入前的备份位于 `migration-backups`。画面配置和默认键位文件分别是 `config/fusion.ini` 和 `bindings.ini`。
@@ -66,11 +66,11 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 
 **为什么 Windows 显示“未知发布者”？**
 
-启动器和内核尚无 Windows 发布者代码签名。请核对完整包的 [2.3.5 SHA-256 校验值](docs/release-v2.3.5.zh-CN.md#sha-256)。启动器内的联网更新会单独验证更新清单签名。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
+启动器和内核尚无 Windows 发布者代码签名。请核对完整包的 [2.4 SHA-256 校验值](docs/release-v2.4.zh-CN.md#sha-256)。启动器内的联网更新会单独验证更新清单签名。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
 
 **为什么导入缓存后还需要编译？**
 
-智能编译会参考导入的绘制记录。Windows 按显卡、驱动版本和 PIX 捕获模式分别保存驱动编译结果。2.3.5 会读取兼容的旧着色器翻译文件，新结果按分片和索引保存。请保留旧缓存，升级或更换驱动后仍可能需要重建部分管线。
+智能编译会参考导入的绘制记录。Windows 按显卡、驱动版本和 PIX 捕获模式分别保存驱动编译结果。2.4 会读取兼容的旧着色器翻译文件，新结果按分片和索引保存。请保留旧缓存，升级或更换驱动后仍可能需要重建部分管线。
 
 **个别物体忽明忽暗怎么办？**
 
@@ -88,7 +88,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 使用短路径，准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 和 Windows.winmd 的 Windows SDK、.NET Framework 和 Node.js。桌面编译需要完整包中的 WebView2 程序集、图形组件及界面资源。将 `$dist` 指向一份未运行过的解压副本。
 
 ```powershell
-$dist = (Resolve-Path -LiteralPath '../BigGoose 2.3.5').Path
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.4').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist

@@ -511,7 +511,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.3.5")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.4")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));

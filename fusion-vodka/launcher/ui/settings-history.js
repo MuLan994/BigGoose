@@ -40,7 +40,7 @@ const settingsHistory=(()=>{
   $("rename-settings").title=localText("将输入的名称用于选中快照","Use the name on the left for the selected snapshot");
   $("import-graphics").textContent=localText("导入画面","Import graphics");
   $("export-graphics").textContent=localText("导出画面","Export graphics");
-  $("export-graphics").title=localText("分享当前画面和机型，不包含路径、存档或修改器","Share current graphics and console only. Excludes paths, saves and trainer.");
+  $("export-graphics").title=localText("分享当前画面和机型，不包含路径、存档或模组","Share current graphics and console only. Excludes paths, saves and trainer.");
   $("tune-light").textContent=localText("流畅优先","Smooth");
   $("tune-light").title=localText("渲染质量设为性能，纹理至少降低一级。保留帧生成设置。","Performance rendering and at least one texture level down. Keeps frame generation.");
   $("tune-detail").textContent=localText("画质优先","Quality");
@@ -133,7 +133,6 @@ const settingsHistory=(()=>{
    previous=null;
    $("console-model").value=state.consoleModel;
    $("trainer-enabled").checked=state.trainerEnabled===true;
-   if(!shared)$("trainer-keys").value="keep";
    $("collapse").checked=localStorage.getItem(preference("collapse"))!=="off";
    clearAudit();fillForm();deviceOptionsUI.reload();resetSearch();
    await advancedEditor.load(true);

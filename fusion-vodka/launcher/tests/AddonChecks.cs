@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Collections.Generic;
 using System.IO.Compression;
 using System.Threading;
 using System.Linq;
@@ -22,7 +23,51 @@ internal static class AddonChecks {
         }
         return path;
     }
+    static void CheckModKeys(string root){
+        Reject(()=>new Launcher.ModKeys(root,"../mods"),"FORMAT");
+        foreach(string spec in new[]{
+            "wsfp data/settings.txt key_fp F8 key_fp=77",
+            "wspad data/settings.txt pad_act_combo LB+RB pad_act_combo=300",
+            "creator mods/CharacterCreator/settings.ini menu_key F6 menu_key=0x75",
+            "life mods/LivingVice.ini CarLockKey Z CarLockKey=0x5A",
+            "pocket plugins/DeepPockets.ini open F8 key_open_F8",
+            "coop launcher-data/Friendzone/app/mods/vicehook/Kerosene/settings.ini menu_key Home menu_key=Home",
+            "vice mods/ViceHook.ini reload_key F8 reload_key=F8",
+            "vicemenu mods/ViceMenu.ini open F3 open=F3",
+            "radio mods/vi_radio.toml controller_skip false controller_skip=false"}){
+            var parts=spec.Split(' ');
+            if(parts[0]=="wspad")parts[3]="LB + RB";
+            string file=Path.Combine(root,parts[0],parts[1]);
+            Directory.CreateDirectory(Path.GetDirectoryName(file));
+            var editor=new Launcher.ModKeys(Path.Combine(root,parts[0]),parts[0]);
+            editor.Edit();
+            Check(!File.Exists(file),"reading created "+file);
+            string source=parts[0]=="pocket"?"key open N\r\nloadout saved":
+                parts[0]=="life"?"[Hotkeys]\r\nCarLockKey=PageDown ; note\r\n[Other]\r\nCarLockKey=X":"# keep\r\n";
+            File.WriteAllText(file,source,Encoding.UTF8);
+            var initial=editor.Edit();
+            var revision=initial.GetType().GetProperty("revision");
+            var stamp=(string)revision.GetValue(initial,null);
+            var change=new Dictionary<string,object>{{parts[2],parts[3]}};
+            Reject(()=>editor.Edit(stamp,new Dictionary<string,object>{{parts[2],"Z\nother=1"}}),"KEYS");
+            if(parts[0]=="pocket")Reject(()=>editor.Edit(stamp,new Dictionary<string,object>{{"open","Q"}}),"KEYS");
+            Check(File.ReadAllText(file)==source,"rejected change modified config");
+            editor.Edit(stamp,change);
+            string saved=File.ReadAllText(file);
+            Check(saved.Contains(parts[0]=="pocket"?"key open F8":parts[4]),file+" encoding");
+            Check(File.ReadAllBytes(file).Take(3).SequenceEqual(Encoding.UTF8.GetPreamble()),"lost BOM");
+            if(parts[0]=="life")Check(saved==source.Replace("PageDown","0x5A"),"section and comments");
+            else if(parts[0]=="pocket")Check(saved==source.Replace("open N","open F8"),"inventory");
+            else Check(saved.StartsWith(source),"lost comment");
+            var read=editor.Edit();
+            var fields=(string[])read.GetType().GetProperty("fields").GetValue(read,null);
+            var keys=(string[])read.GetType().GetProperty("values").GetValue(read,null);
+            Check(keys[Array.IndexOf(fields,parts[2])]==parts[3],"round trip "+file);
+            Reject(()=>editor.Edit(stamp,change),"STALE");
+        }
+    }
     static void Offline(string root){
+        CheckModKeys(Path.Combine(root,"mod-keys"));
         Check(AddonFiles.Route("NVIDIA GeForce RTX 3060 Ti",true)=="openNR","legacy");
         Check(AddonFiles.Route("NVIDIA GeForce RTX 5090 Laptop GPU",true)=="nr","signed");
         Check(AddonFiles.Route("NVIDIA RTX PRO 6000 Blackwell Workstation Edition",true)=="nr","pro");
@@ -67,6 +112,8 @@ internal static class AddonChecks {
         };
         reject(Zip(root,dll,"../escape.asi"),"UNSAFE");
         reject(Zip(root,dll,"worldsmith.dll"),"PROXY");
+        reject(Zip(root,dll,"ultimate_dlc_unlock.dll","install.bat"),"DARNER");
+        reject(Zip(root,dll,"mods/DeepPockets.asi"),"BUNDLE");
         reject(Zip(root,dll,"bin/a.dll","A.DLL"),"DUP");
         reject(Zip(root,dll,"setup.exe"),"FORMAT");
         reject(Zip(root,new byte[200],"fake.asi"),"X64");
@@ -94,6 +141,73 @@ internal static class AddonChecks {
     }
     static void Main(string[] args){
         var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"fixture-"+Guid.NewGuid().ToString("N"))).FullName;
+        if(args.Length==2&&args[0]=="--plugins"){
+            foreach(var file in new[]{"vicehook.zip","GTA-VI-Spotify-Radio.zip","legacy.zip"}){
+                using(var plan=new AddonFiles.Plan(Path.Combine(root,file), "",CancellationToken.None)){
+                    plan.Prepare("modFile",Path.Combine(args[1],file),n=>{});
+                    var expected=file.StartsWith("GTA")?new[]{"vi_radio.asi"}:new[]{"ViceHook.dll","ViceMenu.asi"};
+                    Check(plan.Plugins().OrderBy(s=>s).SequenceEqual(expected),"unexpected plugin selection");
+                }
+            }
+            Console.WriteLine("PASS pinned framework and radio, legacy framework selection");
+            return;
+        }
+        if(args.Length==2&&args[0]=="--extras"){
+            using(var p=new AddonFiles.Plan(root,"",CancellationToken.None)){
+                p.Prepare("modFile",Path.Combine(args[1],"DeepPockets.zip"),n=>{});
+                Check(p.bundle=="DeepPockets","pinned inventory");
+                Reject(()=>p.CommitMods(p.Plugins(),true),"NEED_VISE");
+                p.CommitMods(p.Plugins(),false);
+                Check(File.Exists(Path.Combine(root,"plugins","DeepPockets","DeepPocketsPictures.exe")),"inventory tool");
+                File.WriteAllText(Path.Combine(root,"vise_core.dll"),"fixture");
+                File.WriteAllText(Path.Combine(root,"ViceHook.dll"),"fixture");
+                AddonFiles.ToggleBundle(root,"DeepPockets",true);
+                Check(File.Exists(Path.Combine(root,"plugins","DeepPockets.asi")),"VISE host");
+                AddonFiles.ToggleBundle(root,"DeepPockets",false);
+            }
+            using(var p=new AddonFiles.Plan(root,"",CancellationToken.None)){
+                p.Prepare("modFile",Path.Combine(args[1],"LivingVice.zip"),n=>{});
+                Reject(()=>p.CommitMods(p.Plugins(),true),"NEED_HOOK");
+                var config=Path.Combine(root,"mods","LivingVice.ini");
+                File.WriteAllText(config,"custom");
+                p.CommitMods(p.Plugins(),false);
+                Check(File.ReadAllText(config)=="custom"&&File.Exists(Path.Combine(root,"mods","LivingVice.asi.disabled")),"config kept");
+            }
+            Console.WriteLine("PASS inventory and immersion dependency checks, toggles, custom INI");
+            return;
+        }
+        if(args.Length==2&&args[0]=="--bundles"){
+            foreach(var name in new[]{"CharacterCreator","ViceLiving"}){
+                using(var plan=new AddonFiles.Plan(root,"",CancellationToken.None)){
+                    Console.WriteLine("Checking "+name);
+                    plan.Prepare("modFile",Path.Combine(args[1],name+".zip"),n=>{});
+                    Check(plan.bundle==name,"pinned offline bundle");
+                    Reject(()=>plan.CommitMods(plan.Plugins(),true),"NEED_HOOK");
+                    plan.CommitMods(plan.Plugins(),false);
+                    Reject(()=>plan.CommitMods(plan.Plugins(),false),"CONFLICT");
+                    Check(File.Exists(Path.Combine(root,"mods",name+".asi.disabled")),"parked");
+                    Check(File.Exists(Path.Combine(root,"mods",name,name=="ViceLiving"?"homes.txt":"creator-catalog.tsv")),"resources");
+                    Check(!File.Exists(Path.Combine(root,"Install.cmd")),"no installers");
+                }
+            }
+            File.WriteAllText(Path.Combine(root,"mods","ViceHook.dll"),"fixture");
+            Reject(()=>AddonFiles.ToggleBundle(root,"ViceLiving",true),"NEED_VISE");
+            File.WriteAllText(Path.Combine(root,"vise_core.dll"),"fixture");
+            File.WriteAllText(Path.Combine(root,"plugins","vise-luau.asi"),"fixture");
+            string phone=Path.Combine(root,"scripts","vice_living_phone.luau");
+            File.WriteAllText(phone,"custom");
+            Reject(()=>AddonFiles.ToggleBundle(root,"ViceLiving",true),"CONFLICT");
+            Check(File.ReadAllText(phone)=="custom"&&!File.Exists(Path.Combine(root,"mods","ViceLiving.asi")),"conflict preservation");
+            File.Delete(phone);
+            foreach(var name in new[]{"CharacterCreator","ViceLiving"}){
+                AddonFiles.ToggleBundle(root,name,true);
+                if(name=="ViceLiving")Check(File.Exists(phone)&&File.Exists(Path.Combine(root,"plugins","ViceLivingLink.asi")),"phone on");
+                AddonFiles.ToggleBundle(root,name,false);
+            }
+            Check(File.Exists(phone+".disabled")&&!File.Exists(phone),"phone off");
+            Console.WriteLine("PASS both official bundles, dependency gates, conflicts, resource trees and phone toggles");
+            return;
+        }
         if(args.Length==2&&args[0]=="--offline-update"){
             var verified=UpdateFeed.Import(args[1],null,new Version("2.2.0.0"),root,CancellationToken.None,n=>{});
             UpdateTrust.HashCheck(Path.Combine(root,"package.zip"),verified.Hash);

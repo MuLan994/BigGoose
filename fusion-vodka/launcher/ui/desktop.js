@@ -277,26 +277,36 @@ function connectDesktop(){
  $("backups").onclick=()=>openDesktop("backups",$("backups"));
  $("do-copy").onclick=copyData;
 }
+let modListSequence=0;
 async function showMods(){
+ const seq=++modListSequence;
+ void addons.loadKeys();
  const list=$("mods-list");
  if(!native){list.replaceChildren(node("p","empty","使用桌面启动器管理本机模组。"));return;}
  try{
-  const {items,off}=await call("mods");
+  const {items,off,coopFiles}=await call("mods");
+  if(seq!==modListSequence)return;
   list.replaceChildren();
   if(off)list.append(node("p","empty","环境变量已禁用外部模组。"));
-  if(!items.length)list.append(node("p","empty","尚未发现外部模组。内置修改器使用上方开关。"));
-  for(const item of items){
+  const remaining=addons.syncMods(items,off,coopFiles);
+  list.hidden=!remaining.length&&!off;
+  for(const item of remaining){
    const row=node("div","lib"),info=node("div"),toggle=node("button","secondary",item.enabled?"停用":"启用");
-   info.append(node("strong","",item.name),node("small","",item.status+" · "+item.path));row.append(info,toggle);
+   info.append(node("strong","",addons.pluginLabel(item.name)),node("small","",item.status+" · "+item.path));row.append(info,toggle);
+   if(/^ViceMenu\.asi(\.disabled)?$/i.test(item.name)&&!item.blocked){
+    const edit=node("button","link",transferText("按键","Keys"));
+    edit.disabled=state.busy;edit.onclick=()=>addons.editModKeys("vicemenu");
+    row.insertBefore(edit,toggle);
+   }
    toggle.disabled=item.blocked||state.busy||off;
    if(state.busy)toggle.title=transferText("退出游戏后可切换模组","Exit the game to switch mods");
    toggle.onclick=async()=>{
     toggle.disabled=true;
-    try{await call("toggleMod",{name:item.name});}
+    try{await call("toggleMod",{name:item.name,host:item.viaVise?"vise":"mods"});}
     catch(e){notify(e.message);}
     await showMods();
    };
    list.append(row);
   }
- }catch(e){list.replaceChildren(node("p","empty",e.message));}
+ }catch(e){if(seq===modListSequence){list.hidden=false;list.replaceChildren(node("p","empty",e.message));}}
 }

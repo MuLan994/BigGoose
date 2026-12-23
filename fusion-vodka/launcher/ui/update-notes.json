@@ -1,4 +1,4 @@
 {
-  "zh": "• 启动时分批读取管线历史，减少大缓存占用的临时内存。已完整写入的记录仍可在文件尾部损坏时使用。\n• 导入缓存时直接保存完整的 SHA-256 摘要用于去重，减少内存分配。重复导入不会重复追加相同记录。\n• 从 2.3.4 更新无需清理缓存。原有画质、帧生成、显卡兼容策略和存档保持不变。",
-  "en": "• Pipeline history now loads in batches to reduce temporary memory use at startup. Complete records remain usable if the last write was interrupted.\n• Cache imports keep full SHA-256 digests in a compact form to reduce allocations while checking for duplicate records.\n• Keep your 2.3.4 cache. This update preserves graphics settings, frame generation, GPU compatibility policies and saves."
+  "zh": "• 模组页顶部可直接导入 ZIP、ASI 或 DLL。支持改键、恢复默认和冲突提醒，模组保持手动开启。\n• WorldSmith 启用时自动补齐缺失的车辆和角色列表，保留已有文件。房产、捏脸、背包、驾驶、车载音乐和双人版提供中文说明。\n• 合并按键读取请求。新安装可选 ViceHook 0.31.0 和 Spotify Radio 0.3.3。不会自动替换现有模组。",
+  "en": "• Import ZIP, ASI or DLL files at the top of Mods. Edit supported keys, reset defaults and review conflicts. Mods remain opt-in.\n• WorldSmith fills missing vehicle and character lists when enabled and preserves existing files. The mod list explains requirements and controls.\n• Key previews load in one batch. New installs offer ViceHook 0.31.0 and Spotify Radio 0.3.3. Existing plugins are left in place."
 }

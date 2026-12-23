@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
-  <title>Biggoose 2.3.5</title>
+  <title>Biggoose 2.4</title>
   <link rel="stylesheet" href="style.css"><link rel="stylesheet" href="integration.css">
   <script src="updates.js" defer></script>
   <script src="settings-history.js" defer></script>
@@ -18,14 +18,14 @@
   <aside class="rail">
     <div class="brand" data-drag>
       <svg viewBox="0 0 42 42" width="39" height="39" aria-hidden="true"><path fill="#88c7ff" d="M3 17c6 3 11 3 16 1-3-9 2-15 9-15 5 0 9 3 9 8l-8 2c-1 4 6 8 5 15-2 12-25 14-30-2l10 1Q7 25 3 17Z"/><path fill="#ffc087" d="m34 9 8 4-9 2z"/><circle cx="29" cy="8.5" r="1.7" fill="#101829"/><path fill="#142339" d="M10 22q7 2 15-2-2 10-15 2Z"/></svg>
-      <div><strong>Biggoose</strong><small>LAUNCHER &nbsp; 2.3.5</small></div>
+      <div><strong>Biggoose</strong><small>LAUNCHER &nbsp; 2.4</small></div>
     </div>
     <nav aria-label="主导航">
       <span class="section-label">游戏</span>
       <button data-page="home" class="active"><b data-icon="home"></b>启动台</button>
       <button data-page="display"><b data-icon="display"></b>画面与性能</button>
       <button data-page="keymap"><b data-icon="keyboard"></b>按键映射</button>
-      <button data-page="trainer"><b data-icon="pad"></b>修改器与模组<i id="trainer-dot" hidden></i></button>
+      <button data-page="trainer"><b data-icon="pad"></b>模组<i id="trainer-dot" hidden></i></button>
       <span class="section-label">工具</span>
       <button data-page="transfer"><b data-icon="folder"></b>数据迁移</button>
       <button type="button" data-page="logs"><b data-icon="pulse"></b>运行日志</button>
@@ -166,37 +166,61 @@
         <p id="key-file"></p>
       </section>
       <section class="page" id="trainer" hidden>
-        <div class="hero trainer-cover"><div class="art"></div><div class="hero-inner">
-          <span class="edition">SINGLE PLAYER</span><h2>WorldSmith</h2>
-          <p>单人游戏内菜单 · worldsmith by worldsmithh</p>
-          <button class="link" id="mod-shortcut" data-jump="mod-heading"></button>
-        </div></div>
-        <div class="panel">
-          <label class="switch-row"><span><strong>启用单人修改器</strong><small>开启后每次启动游戏都会加载，直到手动关闭。</small></span><input type="checkbox" role="switch" id="trainer-enabled"></label>
-          <div class="fields trainer-options">
-            <div class="form-row"><label for="trainer-lang">菜单语言</label><select id="trainer-lang"><option value="keep">保留原设置</option><option value="follow">跟随启动器</option></select></div>
-            <div class="form-row"><label for="trainer-corner">菜单位置</label><select id="trainer-corner"><option value="keep">保留原设置</option><option value="0">左上角</option><option value="1">右上角</option><option value="2">左下角</option><option value="3">右下角</option></select></div>
-            <div class="form-row"><label for="trainer-keys">菜单快捷键</label><select id="trainer-keys"><option value="keep">保留原设置</option><option value="reset">恢复 F4 / F3</option></select></div>
-          </div>
-          <div class="lib"><strong>打开或关闭菜单</strong><kbd>F4</kbd></div>
-          <div class="lib"><strong>移动选项</strong><span><kbd>↑</kbd> <kbd>↓</kbd></span></div>
-          <div class="lib"><strong>确认 / 返回</strong><span><kbd>Enter</kbd> <kbd>Backspace</kbd></span></div>
-          <div class="lib"><strong>执行提示操作</strong><kbd>F3</kbd></div>
-        </div>
-        <p class="hint">上方为默认快捷键。修改器会保存应用后的菜单偏好。</p>
-        <div class="subhead" id="mod-heading"><h3>外部模组</h3><div class="mod-tools"><button class="link" id="mods-refresh">刷新</button><button class="link" id="mods-folder">打开模组目录 ↗</button></div></div>
+        <div class="subhead" id="mod-heading"><h3 id="mod-list-title">模组列表</h3><div class="mod-tools"><button class="link" id="mods-refresh">刷新</button><button class="link" id="mods-folder">打开模组目录 ↗</button></div></div>
         <section class="panel addon-panel" id="mod-store">
           <div class="addon-row">
             <div><strong id="mod-title"></strong><p id="mod-guide"></p></div>
             <button id="mod-import" class="secondary"></button>
           </div>
+          <div class="addon-row" id="ws-row">
+            <div><strong id="trainer-title">单人模组 · WorldSmith</strong><p id="trainer-summary"></p></div>
+            <div class="addon-actions">
+              <label class="ws-key"><span id="ws-menu-label">菜单键</span><select id="ws-menu" data-dropdown disabled><option value="1">F1</option><option value="2">F2</option><option value="3">F3</option><option value="4" selected>F4</option><option value="5">F5</option><option value="6">F6</option><option value="7">F7</option><option value="8">F8</option><option value="9">F9</option><option value="10">F10</option><option value="11">F11</option><option value="12">F12</option></select></label>
+              <button class="link" id="ws-more" aria-controls="ws-options" aria-expanded="false"></button>
+              <label class="ws-switch"><span id="ws-status"></span><input type="checkbox" role="switch" aria-labelledby="trainer-title" id="trainer-enabled"></label>
+            </div>
+          </div>
+          <div id="ws-options" hidden>
+            <div class="addon-row">
+              <div class="addon-actions"><label class="ws-key"><span id="ws-action-label">操作键</span><select id="ws-action" data-dropdown disabled><option value="1">F1</option><option value="2">F2</option><option value="3" selected>F3</option><option value="4">F4</option><option value="5">F5</option><option value="6">F6</option><option value="7">F7</option><option value="8">F8</option><option value="9">F9</option><option value="10">F10</option><option value="11">F11</option><option value="12">F12</option></select></label><button id="ws-reset" class="link"></button></div>
+            </div>
+          <div class="fields trainer-options">
+            <div class="form-row"><label for="trainer-lang">菜单语言</label><select id="trainer-lang"><option value="keep">保留原设置</option><option value="follow">跟随启动器</option></select></div>
+            <div class="form-row"><label for="trainer-corner">菜单位置</label><select id="trainer-corner"><option value="keep">保留原设置</option><option value="0">左上角</option><option value="1">右上角</option><option value="2">左下角</option><option value="3">右下角</option></select></div>
+          </div>
+          <div class="lib"><strong>移动选项</strong><span><kbd>↑</kbd> <kbd>↓</kbd></span></div>
+          <div class="lib"><strong>确认 / 返回</strong><span><kbd>Enter</kbd> <kbd>Backspace</kbd></span></div>
+          </div>
+          <div class="addon-row"><div><strong id="ultimate-title">终极版 DLC（已购）</strong><p id="ultimate-guide"></p></div>
+            <label class="ws-switch"><span id="ultimate-status"></span><input type="checkbox" role="switch" aria-labelledby="ultimate-title" id="ultimate-enabled"></label>
+          </div>
           <div class="addon-row">
-            <div><strong>ViceHook <span>0.14.2</span></strong><p id="vice-guide"></p></div>
+            <div><strong><b id="vice-title">ViceHook</b> <span>0.31.0</span></strong><p id="vice-guide"></p></div>
             <div class="addon-actions"><button class="link" id="vice-page"></button><button id="vice-install" class="secondary"></button></div>
           </div>
           <div class="addon-row">
-            <div><strong>Spotify Radio <span>0.3.2</span></strong><p id="radio-guide"></p></div>
+            <div><strong><b id="housing-title">Vice Living</b> <span>1.18</span></strong><p id="housing-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="housing-page"></button><button class="link" id="vise-page"></button><button class="secondary" id="housing-install"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong><b id="creator-title">Character Creator</b> <span>1.0</span></strong><p id="creator-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="creator-page"></button><button class="secondary" id="creator-install"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong><b id="radio-title">Spotify Radio</b> <span>0.3.3</span></strong><p id="radio-guide"></p></div>
             <div class="addon-actions"><button class="link" id="radio-page"></button><button id="radio-install" class="secondary"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong><b id="life-title"></b> <span>8.0.0</span></strong><p id="life-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="life-page"></button><button class="secondary" id="life-install"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong><b id="pocket-title"></b> <span>1.7.0</span></strong><p id="pocket-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="pocket-page"></button><button class="secondary" id="pocket-install"></button></div>
+          </div>
+          <div class="addon-row">
+            <div><strong><b id="coop-title"></b> <span>1.3.6</span></strong><p id="coop-guide"></p></div>
+            <div class="addon-actions"><button class="link" id="coop-page"></button><button class="secondary" id="coop-install"></button></div>
           </div>
           <p id="mod-result" role="status" hidden></p>
         </section>
@@ -317,7 +341,7 @@
     <div id="results" class="sheet-body"></div>
   </dialog>
   <dialog id="welcome" class="sheet" aria-labelledby="welcome-title">
-    <div class="sheet-title" data-drag><span class="edition">BIGGOOSE &nbsp; / &nbsp; 2.3.5</span><button data-exit class="link">退出启动器</button></div>
+    <div class="sheet-title" data-drag><span class="edition">BIGGOOSE &nbsp; / &nbsp; 2.4</span><button data-exit class="link">退出启动器</button></div>
     <div class="sheet-body">
       <div id="welcome-logo"></div>
       <div class="steps"><b>1</b> 语言 / Language <i></i> <span>2</span> 启动核验</div>
@@ -384,6 +408,19 @@
       <button class="primary" id="update-install" hidden></button>
     </div>
   </dialog>
+  <dialog id="modkeys" class="sheet" aria-labelledby="modkeys-title">
+    <div class="sheet-title"><h2 id="modkeys-title"></h2></div>
+    <div class="sheet-body">
+      <p id="modkeys-guide"></p>
+      <div id="modkeys-list"></div>
+    </div>
+    <p id="modkeys-note" role="status"></p>
+    <div class="sheet-actions">
+      <button class="link" id="modkeys-reset"></button>
+      <button class="secondary" id="modkeys-cancel"></button>
+      <button class="primary" id="modkeys-save"></button>
+    </div>
+  </dialog>
   <dialog id="addon-dialog" class="sheet" aria-labelledby="addon-title">
     <div class="sheet-title"><h2 id="addon-title"></h2></div>
     <div class="sheet-body">
@@ -394,8 +431,8 @@
     </div>
     <div class="sheet-actions">
       <button id="addon-close" class="link"></button>
-      <button id="addon-park" class="secondary" hidden></button>
-      <button id="addon-enable" class="primary" hidden></button>
+      <button id="addon-park" class="primary" hidden></button>
+      <button id="addon-enable" class="secondary" hidden></button>
     </div>
   </dialog>
   <div id="message" role="status" hidden></div>

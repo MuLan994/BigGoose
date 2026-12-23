@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.3.5.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.3.5.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.3.5")]
+[assembly: System.Reflection.AssemblyVersion("2.4.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.4.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.4")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -96,11 +96,11 @@ internal sealed partial class Launcher : Form {
             if (first) {
                 if(BeginUpdateSession())Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.3.5");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.4");
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.3.5";
+        Text = "Biggoose 2.4";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +247,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.3.5",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.4",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -272,7 +272,7 @@ internal sealed partial class Launcher : Form {
             Picker(rate,"rate","Frame generation","帧生成倍率");
             model.Items.AddRange(new[]{"Series S","Series X"});
             var preference=Row();
-            trainer.AutoSize=true;trainer.Name="trainer";Bind(trainer,"WorldSmith · Single player (F4)","WorldSmith · 单人修改器（F4）");
+            trainer.AutoSize=true;trainer.Name="trainer";Bind(trainer,"WorldSmith · Single player","WorldSmith · 单人模组");
             preference.Controls.Add(trainer);
             var hint=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue,Margin=new Padding(13,4,0,0)};
             Bind(hint,"Changes save automatically","选择后自动保存");preference.Controls.Add(hint);
@@ -482,7 +482,7 @@ internal sealed partial class Launcher : Form {
     internal sealed class LaunchSettings {
         readonly string path;
         internal string model="series-s",language="en";
-        internal bool trainer;
+        internal bool trainer,ultimate;
         internal LaunchSettings(string file){
             path=file;
             try{
@@ -491,20 +491,22 @@ internal sealed partial class Launcher : Form {
                 string value;
                 if(prefs.TryGetValue("launch.model",out value)&&value=="series-x")model=value;
                 if(prefs.TryGetValue("launch.language",out value)&&value=="zh-CN")language=value;
+                ultimate=prefs.TryGetValue("launch.ultimate",out value)&&value=="on";
                 trainer=prefs.TryGetValue("launch.trainer",out value)&&value=="on";
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        internal void Save(string selected,bool enabled,string locale=null){
+        internal void Save(string selected,bool enabled,string locale=null,bool? ownedUltimate=null){
             if(selected!="series-s"&&selected!="series-x")throw new InvalidDataException("Invalid console model.");
             locale=locale??language;
             if(locale!="en"&&locale!="zh-CN")throw new InvalidDataException("Invalid language.");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
-                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\nlanguage="+locale+"\r\n");
+                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\nultimate="+((ownedUltimate??ultimate)?"on":"off")+"\r\nlanguage="+locale+"\r\n");
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
                 model=selected;
                 trainer=enabled;
+                ultimate=ownedUltimate??ultimate;
                 language=locale;
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
@@ -561,7 +563,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.3.5.
+        // The completed setup schema is shared by 2.0 through 2.4.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -591,7 +593,7 @@ internal sealed partial class Launcher : Form {
         RunTrace run;
         lock(recentIssues)run=latestRun==null?null:latestRun.Snapshot();
         return new {
-            consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,
+            consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,ultimateEnabled=launchSettings.ultimate,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
@@ -730,6 +732,7 @@ internal sealed partial class Launcher : Form {
             var config=LaunchCommand(input,option("workers"),option("fsr"),option("prefetch"),
                 resolvedGenerator:report.generator,extension:report.extension,gpu:adapter,
                 model:options==null?launchSettings.model:Read(options,"consoleModel"));
+            ApplyOwnedUltimate(config,launchSettings.ultimate);
             if(config.EnvironmentVariables["LARP_MFG_UNLOCKER"]!=null){
                 if(adapter==null||!adapter.mfgCompatible)throw new InvalidDataException("MFG 需要 RTX 20 / 30 / 40。");
                 VerifyOptional("mfg/",1);
@@ -749,7 +752,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.3.5-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.4-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
@@ -891,12 +894,23 @@ internal sealed partial class Launcher : Form {
     }
     bool Busy() {
         if(child!=null && !child.HasExited) return true;
+        return RunningAt(Path.Combine(Root,"vodka.exe"));
+    }
+    static bool RunningAt(string executable){
         foreach(var p in Process.GetProcessesByName("vodka")) {
             using(p) { try {
-                if(String.Equals(p.MainModule.FileName,Path.Combine(Root,"vodka.exe"),StringComparison.OrdinalIgnoreCase)) return true;
+                if(String.Equals(p.MainModule.FileName,executable,StringComparison.OrdinalIgnoreCase)) return true;
             } catch(System.ComponentModel.Win32Exception) {} catch(InvalidOperationException) {} }
         }
         return false;
+    }
+    // XStore accepts the user's declared console purchases. Keep other add-ons intact.
+    internal static void ApplyOwnedUltimate(ProcessStartInfo cmd,bool enabled){
+        if(!enabled)return;
+        const string product="9PN4LLBR8RCH";
+        string current=cmd.EnvironmentVariables["LARP_OWNED"]??"";
+        if(!current.Split(',').Any(s=>String.Equals(s.Trim(),product,StringComparison.OrdinalIgnoreCase)))
+            cmd.EnvironmentVariables["LARP_OWNED"]=String.IsNullOrWhiteSpace(current)?product:current+","+product;
     }
     internal static ProcessStartInfo LaunchCommand(string input="auto",string workers="auto",string fsr="auto",string prefetch="auto",bool trainer=false,string ghost="0",string overlay="off",string trainerLanguage="",string trainerCorner="",bool trainerReset=false,string language="zh-CN",string resolvedGenerator="",string extension="stock",Adapter gpu=null,string model="series-s") {
         string config=ConfigPath;
@@ -977,6 +991,7 @@ internal sealed partial class Launcher : Form {
         var check=report??CheckSetup(input);
         if(!check.ready) throw new InvalidDataException(check.problem);
         var cmd=LaunchCommand(input,workers,fsr,prefetch,trainer,ghost,overlay,trainerLanguage,trainerCorner,trainerReset,language,check.generator,check.extension,adapter,model);
+        ApplyOwnedUltimate(cmd,launchSettings.ultimate);
         ghost=cmd.EnvironmentVariables["LARP_MVFG_GHOST"];
         ApplyDeviceOptions(cmd,req);
         var memory=SystemInfo.SampleMemory();
@@ -986,6 +1001,12 @@ internal sealed partial class Launcher : Form {
                 " low_memory="+(cmd.EnvironmentVariables["BIGGOOSE_LOW_MEMORY"]=="1"?"1":"0"));
         }
         EnsureDefaultBindings();
+        // Both launchers use this path. Optional catalogs must never block game startup.
+        try{
+            int restored=EnsureTrainerCatalogs(Root,trainer);
+            if(restored>0)RecordIssue("trainer","Restored local catalogs: "+restored);
+        }catch(IOException ex){RecordIssue("trainer","Catalog repair failed: "+ex.Message);}
+         catch(UnauthorizedAccessException ex){RecordIssue("trainer","Catalog access denied: "+ex.Message);}
         lock(recentIssues){
             latestRun.Bind(cmd);
         }
@@ -1063,6 +1084,7 @@ internal sealed partial class Launcher : Form {
                 case "logFolder":target=Path.Combine(Root,"logs");break;
                 case "backups":target=Path.Combine(Root,"migration-backups");break;
                 case "modsFolder":target=ModsDir();break;
+                case "coopFolder":target=Path.Combine(Root,"launcher-data","Friendzone");break;
                 default:throw new InvalidOperationException("未知操作。");
             }
         }
@@ -1127,7 +1149,8 @@ internal sealed partial class Launcher : Form {
                     break;
                 case "state":data=State();break;
                 case "saveLaunch":
-                    launchSettings.Save(Read(req,"consoleModel"),Read(req,"trainer")=="on");
+                    launchSettings.Save(Read(req,"consoleModel"),Read(req,"trainer")=="on",
+                        ownedUltimate:req.ContainsKey("ultimate")?(bool?)(Read(req,"ultimate")=="on"):null);
                     break;
                 case "previousGraphics":data=PreviousGraphics();break;
                 case "settingsSnapshot":data=SettingsSnapshot();break;
@@ -1180,7 +1203,7 @@ internal sealed partial class Launcher : Form {
                 case "drag":BeginInvoke(new Action(BeginDrag));break;
                 case "bindings":data=Bindings();break;
                 case "saveBindings":data=SaveBindings(req);break;
-                case "link":case "logFolder":case "modsFolder":case "backups":
+                case "link":case "logFolder":case "modsFolder":case "coopFolder":case "backups":
                     data=await OpenExternal(op,Read(req,"name"));break;
                 case "cancelUsage":++cacheRequest;break;
                 case "cacheUsage":{
@@ -1229,9 +1252,34 @@ internal sealed partial class Launcher : Form {
                 case "nrStatus":data=await NrStatus();break;
                 case "prepareAddon":data=await PrepareAddon(req);break;
                 case "cancelAddon":if(addonJob!=null)addonJob.Cancel();else DropPreview();break;
-                case "installMods":data=InstallMods(req);break;
+                case "installMods":data=await InstallMods(req);break;
+                case "modKeySummaries":{
+                    var groups=Read(req,"groups").Split(',');
+                    if(groups.Length>9)throw new InvalidDataException("FORMAT");
+                    data=await Task.Run(()=>ModKeys.Summaries(Root,groups));
+                    break;
+                }
+                case "modBindings":data=new ModKeys(Root,Read(req,"group")).Edit();break;
+                case "saveModBindings":{
+                    string group=Read(req,"group");
+                    if(AddonLocked()||Busy()||(group=="coop"&&RunningAt(Path.Combine(Root,"launcher-data","Friendzone","app","vodka.exe"))))
+                        throw new IOException("BUSY");
+                    object edits;
+                    if(!req.TryGetValue("changes",out edits)||!(edits is Dictionary<string,object>))throw new InvalidDataException("FORMAT");
+                    data=new ModKeys(Root,group).Edit(Read(req,"revision"),(Dictionary<string,object>)edits);
+                    break;
+                }
+                case "trainerBindings":data=TrainerKeys.ReadOrSave(Root);break;
+                case "saveTrainerBindings":{
+                    if(preparing||copying||Busy())throw new IOException("BUSY");
+                    int menu,action;
+                    if(!Int32.TryParse(Read(req,"menu"),out menu)||!Int32.TryParse(Read(req,"action"),out action))
+                        throw new InvalidDataException("KEYS");
+                    data=TrainerKeys.ReadOrSave(Root,Read(req,"revision"),menu,action);
+                    break;
+                }
                 case "mods":data=ListMods();break;
-                case "toggleMod":ToggleMod(Read(req,"name"));break;
+                case "toggleMod":ToggleMod(Read(req,"name"),Read(req,"host")=="vise");break;
                 case "liveLog":
                     string nextLog=Read(req,"cursor");
                     data=await Task.Run(()=>ReadLiveLog(nextLog));break;

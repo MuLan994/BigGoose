@@ -25,13 +25,28 @@ const {chromium}=require("playwright-core");
        adapter:{name:"NVIDIA GeForce RTX 3060 Ti",gib:8,nvidia:true,upscaler:"dlss",dlssMultiplier:2},
        components:{bindings:{ready:true},dlss:{ready:true},openNR:{ready:false}}};
      if(op==="state")data=state;
-     if(op==="mods")data={items:[],off:false};
+     if(op==="trainerBindings")data=window.mockTrainerBindings||{menu:4,action:3,revision:"v1"};
+     if(op==="saveTrainerBindings")data=window.mockTrainerBindings={menu:Number(req.menu),action:Number(req.action),revision:"v2"};
+     if(op==="modKeySummaries")data={pocket:{values:["N","Q"]}};
+     if(op==="modBindings"&&req.group==="pocket")data=window.mockPocket||{fields:["open","tab_prev"],values:["N","Q"],defaults:["N","Q"],options:["N","Q","F8"],revision:"r1"};
+     if(op==="saveModBindings")data=window.mockPocket={fields:["open","tab_prev"],values:[req.changes.open,"Q"],defaults:["N","Q"],options:["N","Q","F8"],revision:"r2"};
+     if(op==="mods")data={items:window.localMods||[],off:false,coopFiles:!!window.localMods};
+     if(op==="toggleMod"){
+      const item=window.localMods.find(m=>m.name===req.name);
+      item.name=item.enabled?item.name+".disabled":item.name.replace(/\.disabled$/,"");
+      item.enabled=!item.enabled;
+     }
      if(op==="advanced")data=adv;
      if(op==="saveAdvanced"){Object.assign(adv.values,req.changes);data=adv;}
      if(op==="nrStatus")data={route:backend,status:backend?(installed?"ready":"missing"):"unsupported"};
      if(op==="prepareAddon"){
       if(["nr","modelFile"].includes(provider)){
        window.installed=true;data={installed:true,route:backend};
+      }else if(provider==="pocket"){
+       data={id:"bag",bundle:"DeepPockets",plugins:["DeepPockets.asi"]};
+      }else if(["housing","creator"].includes(provider)){
+       const bundle=provider==="housing"?"ViceLiving":"CharacterCreator";
+       data={id:"bundle",bundle,plugins:[bundle+".asi"],settings:[]};
       }else if(provider==="radio")data={cancelled:true};
       else data={id:"a",plugins:["ViceHook.dll","ViceMenu.asi"],settings:["ViceMenu.ini"]};
      }
@@ -62,6 +77,66 @@ const {chromium}=require("playwright-core");
   assert.equal(await page.locator("#nr-install").isVisible(),false);
   await page.evaluate(()=>{setLanguage("en",false);show("trainer");});
   await capture("catalog","mod-store");
+  await page.evaluate(()=>setLanguage("zh-CN",false));
+  for(const id of ["trainer","housing","creator","vice","radio","life","pocket","coop"])
+   assert.match(await page.locator("#"+id+"-title").textContent(),/[一-龥]/);
+  assert.equal(await page.locator('[data-page="trainer"]').innerText(),"模组");
+  assert.equal(await page.locator("#ultimate-enabled").isChecked(),false);
+  await click("ultimate-enabled");
+  await page.waitForFunction(()=>requests.some(r=>r.op==="saveLaunch"&&r.ultimate==="on"));
+  await click("ultimate-enabled");
+  await page.waitForFunction(()=>requests.some(r=>r.op==="saveLaunch"&&r.ultimate==="off"));
+  await page.evaluate(async()=>{
+   window.localMods=[{name:"DeepPockets.asi.disabled",enabled:false,viaVise:true}];
+   await showMods();
+  });
+  assert.match(await page.locator("#coop-guide").textContent(),/运行库已就位/);
+  assert.equal(await page.evaluate(()=>$("mod-store").firstElementChild.contains($("mod-import"))),true);
+  assert.equal(await page.evaluate(()=>requests.filter(r=>r.op==="modBindings").length),0);
+  assert.ok(await page.evaluate(()=>requests.some(r=>r.op==="modKeySummaries"&&r.groups.includes("pocket"))));
+  await click("pocket-keys");
+  const openKey=page.locator("#modkeys select[name=open]");
+  await openKey.selectOption("Q");
+  assert.equal(await page.locator("#modkeys-save").isDisabled(),true);
+  await openKey.selectOption("F8");
+  await click("modkeys-save");
+  await page.waitForFunction(()=>!$("modkeys").open);
+  assert.deepEqual(await page.evaluate(()=>requests.find(r=>r.op==="saveModBindings").changes),{open:"F8"});
+  assert.match(await page.locator("#pocket-guide").textContent(),/F8/);
+  await click("pocket-keys");
+  assert.equal(await openKey.inputValue(),"F8");
+  await click("modkeys-reset");
+  assert.equal(await openKey.inputValue(),"N");
+  await click("modkeys-cancel");
+  assert.match(await page.locator("#pocket-guide").textContent(),/F8/);
+  assert.equal(await page.locator("#pocket-install").getAttribute("aria-checked"),"false");
+  await click("pocket-install");
+  await page.waitForFunction(()=>$("pocket-install").getAttribute("aria-checked")==="true");
+  assert.equal(await page.evaluate(()=>requests.find(r=>r.op==="toggleMod").host),"vise");
+  assert.equal(await page.evaluate(()=>requests.filter(r=>r.provider==="pocket").length),0);
+  await page.evaluate(async()=>{window.localMods=null;await showMods();});
+  assert.doesNotMatch(await page.locator("#coop-guide").textContent(),/运行库已就位/);
+  await click("pocket-install");
+  await page.locator("#addon-files input").waitFor();
+  assert.match(await page.locator("#addon-files").textContent(),/随身背包/);
+  await click("addon-close");
+  await page.evaluate(()=>setLanguage("en",false));
+  assert.equal(await page.locator("#ws-menu").inputValue(),"4");
+  await page.selectOption("#ws-menu","6");
+  await page.waitForFunction(()=>window.mockTrainerBindings?.menu===6&&!$("ws-menu").disabled);
+  await click("ws-more");
+  assert.equal(await page.locator("#ws-action option[value='6']").evaluate(option=>option.disabled),true);
+  await page.selectOption("#ws-action","8");
+  await page.waitForFunction(()=>window.mockTrainerBindings?.action===8&&!$("ws-reset").disabled);
+  await click("ws-reset");
+  await page.waitForFunction(()=>window.mockTrainerBindings?.action===3&&window.mockTrainerBindings.menu===4);
+  assert.equal(await page.locator("#catalog-add").count(),0);
+  for(const id of ["housing","creator"]){
+   await click(id+"-install");
+   await page.locator("#addon-files input").waitFor();
+   assert.match(await page.locator("#addon-detail").textContent(),/ViceHook/);
+   await click("addon-close");
+  }
   await click("mod-import");
   await capture("review","addon-dialog");
   await page.locator("#addon-files input").last().uncheck();
