@@ -4,6 +4,10 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.5.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.1) · 2026-12-28
+
+Windows 地区为中国大陆时优先使用 Gitee，其他地区优先使用 GitHub。可在「检查更新」页手动选择线路，失败时自动切换。 [SHA-256](docs/release-v2.5.1.zh-CN.md)
+
 ## [2.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.5) · 2026-12-28
 
 [SHA-256](docs/release-v2.5.zh-CN.md)

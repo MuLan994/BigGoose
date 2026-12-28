@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.5.0.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.5")]
+[assembly: System.Reflection.AssemblyVersion("2.5.1.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.5.1.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.5.1")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -99,7 +99,7 @@ internal sealed partial class Launcher : Form {
                 if(probeId==null && !CheckOverlay(null))return;
                 Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.5");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.5.1");
         }
     }
     static bool overlayAccepted;
@@ -152,7 +152,8 @@ internal sealed partial class Launcher : Form {
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.5";
+        DownloadRegion.Mode=launchSettings.downloadRoute;
+        Text = "Biggoose 2.5.1";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -299,7 +300,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.5",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.5.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -534,7 +535,7 @@ internal sealed partial class Launcher : Form {
     // revision or including personal preferences in the distribution.
     internal sealed class LaunchSettings {
         readonly string path;
-        internal string model="series-s",language="en";
+        internal string model="series-s",language="en",downloadRoute="auto";
         internal bool trainer,ultimate;
         internal LaunchSettings(string file){
             path=file;
@@ -544,23 +545,27 @@ internal sealed partial class Launcher : Form {
                 string value;
                 if(prefs.TryGetValue("launch.model",out value)&&value=="series-x")model=value;
                 if(prefs.TryGetValue("launch.language",out value)&&value=="zh-CN")language=value;
+                if(prefs.TryGetValue("launch.download_route",out value)&&DownloadRegion.Valid(value))downloadRoute=value;
                 ultimate=prefs.TryGetValue("launch.ultimate",out value)&&value=="on";
                 trainer=prefs.TryGetValue("launch.trainer",out value)&&value=="on";
             }catch(IOException){}catch(UnauthorizedAccessException){}
         }
-        internal void Save(string selected,bool enabled,string locale=null,bool? ownedUltimate=null){
+        internal void Save(string selected,bool enabled,string locale=null,bool? ownedUltimate=null,string route=null){
             if(selected!="series-s"&&selected!="series-x")throw new InvalidDataException("Invalid console model.");
             locale=locale??language;
             if(locale!="en"&&locale!="zh-CN")throw new InvalidDataException("Invalid language.");
+            route=route??downloadRoute;
+            if(!DownloadRegion.Valid(route))throw new InvalidDataException("Invalid download route.");
             Directory.CreateDirectory(Path.GetDirectoryName(path));
             var tmp=path+"."+Guid.NewGuid().ToString("N")+".tmp";
             try{
-                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\nultimate="+((ownedUltimate??ultimate)?"on":"off")+"\r\nlanguage="+locale+"\r\n");
+                File.WriteAllText(tmp,"[launch]\r\nmodel="+selected+"\r\ntrainer="+(enabled?"on":"off")+"\r\nultimate="+((ownedUltimate??ultimate)?"on":"off")+"\r\nlanguage="+locale+"\r\ndownload_route="+route+"\r\n");
                 if(File.Exists(path))File.Replace(tmp,path,null);else File.Move(tmp,path);
                 model=selected;
                 trainer=enabled;
                 ultimate=ownedUltimate??ultimate;
                 language=locale;
+                downloadRoute=route;
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
     }
@@ -650,6 +655,7 @@ internal sealed partial class Launcher : Form {
         lock(recentIssues)run=latestRun==null?null:latestRun.Snapshot();
         return new {
             consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,ultimateEnabled=launchSettings.ultimate,
+            downloadRoute=launchSettings.downloadRoute,chinaFirst=DownloadRegion.ChinaFirst,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             graphicsFault=run==null?null:run.graphicsFault,gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
@@ -1197,6 +1203,11 @@ internal sealed partial class Launcher : Form {
                     object manual;
                     data=await CheckForUpdate(req.TryGetValue("manual",out manual)&&Object.Equals(manual,true));break;
                 case "updateDownload":data=await DownloadUpdate(Read(req,"mode")=="local");break;
+                case "updateRoute":
+                    launchSettings.Save(launchSettings.model,launchSettings.trainer,route:Read(req,"route"));
+                    DownloadRegion.Mode=launchSettings.downloadRoute;
+                    data=new {downloadRoute=launchSettings.downloadRoute,chinaFirst=DownloadRegion.ChinaFirst};
+                    break;
                 case "updateCancel":if(download!=null)download.Cancel();break;
                 case "updateRelease":data=await OpenExternal("link","releases");break;
                 case "updateInstall":data=InstallUpdate(Read(req,"language")=="en");break;

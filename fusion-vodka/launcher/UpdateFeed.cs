@@ -16,6 +16,7 @@ using System.Web.Script.Serialization;
 internal static class UpdateFeed {
     internal const string Page="https://github.com/MuLan994/BigGoose/releases/latest";
     const string Api="https://api.github.com/repos/MuLan994/BigGoose/releases/latest";
+    const string MirrorApi="https://gitee.com/api/v5/repos/bigger-goose/BigGoose/releases/latest";
     const string Downloads="https://github.com/MuLan994/BigGoose/releases/download/";
     internal sealed class Notes {
         public string zh,en;
@@ -47,10 +48,11 @@ internal static class UpdateFeed {
     }
     internal static void ReadHttps(string address,Stream output,long limit,CancellationToken cancel,Action<int> progress){
         var uri=new Uri(address);
+        bool mirror=address.StartsWith(ReleaseDownload.MirrorBase,StringComparison.Ordinal);
         for(int attempt=0;attempt<3;attempt++){
             var req=(HttpWebRequest)WebRequest.Create(uri);
             req.UserAgent="BigGoose-Updater";
-            req.Accept=address==Api?"application/vnd.github+json":"application/octet-stream";
+            req.Accept=address==Api?"application/vnd.github+json":address==MirrorApi?"application/json":"application/octet-stream";
             req.AllowAutoRedirect=false;
             req.Timeout=progress==null?8000:25000;
             req.ReadWriteTimeout=req.Timeout;
@@ -59,12 +61,13 @@ internal static class UpdateFeed {
                 int code=(int)response.StatusCode;
                 if(code==301||code==302||code==307||code==308){
                     Uri next;
-                    if(address==Api||!Uri.TryCreate(uri,response.Headers["Location"],out next)||!AllowedRedirect(next))
+                    if(address==Api||address==MirrorApi||!Uri.TryCreate(uri,response.Headers["Location"],out next)||
+                        !(mirror?ReleaseDownload.AllowedGiteeRedirect(next):AllowedRedirect(next)))
                         throw new InvalidDataException("Unexpected redirect");
                     uri=next;
                     continue;
                 }
-                if(code!=200||response.ContentLength>limit)throw new IOException("Unexpected release response");
+                if(code!=200||response.ContentLength>limit||ReleaseDownload.IsHtml(response.ContentType))throw new IOException("Unexpected release response");
                 using(var source=response.GetResponseStream()){
                     byte[] buffer=new byte[65536];
                     long count=0;
@@ -94,9 +97,77 @@ internal static class UpdateFeed {
         return id<=0?null:"https://api.github.com/repos/MuLan994/BigGoose/releases/assets/"+id;
     }
     internal static Result Check(Version current,CancellationToken token){
-        var result=Parse(current,Fetch(Api,512*1024,token),
-            null,DateTimeOffset.UtcNow.ToUnixTimeSeconds(),token);
+        return CheckRelease(current,token,false);
+    }
+    internal static Result CheckRelease(Version current,CancellationToken token,bool manualCheck){
+        var result=CheckSources(DownloadRegion.ChinaFirst,token,(mirror,stop)=>{
+            var raw=Fetch(mirror?MirrorApi:Api,512*1024,stop);
+            var now=DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            if(!mirror)return Parse(current,raw,null,now,stop);
+            return ParseMirror(current,raw,(name,limit)=>Fetch(ReleaseDownload.MirrorBase+name,limit,stop),now,stop);
+        },manualCheck);
         if(result.status=="current")result.notes=InstalledNotes();
+        return result;
+    }
+
+    // Reserve time for a second host even when the preferred one stalls.
+    internal static Result CheckSources(bool chinaFirst,CancellationToken token,Func<bool,CancellationToken,Result> check,bool manualCheck=false){
+        Result manual=null,current=null;
+        for(int i=0;i<2;i++){
+            token.ThrowIfCancellationRequested();
+            using(var timeout=CancellationTokenSource.CreateLinkedTokenSource(token)){
+                if(i==0)timeout.CancelAfter(TimeSpan.FromSeconds(12));
+                else if(current!=null)timeout.CancelAfter(TimeSpan.FromSeconds(4));
+                try{
+                    var result=check(i==0?chinaFirst:!chinaFirst,timeout.Token);
+                    token.ThrowIfCancellationRequested();
+                    if(result.status=="available")return result;
+                    // Only a manual check consults a second host on an up-to-date
+                    // response. Routine checks stay on the selected regional host.
+                    if(result.status=="current"){
+                        if(i==1||!manualCheck)return manual??result;
+                        current=result;continue;
+                    }
+                    manual=result;
+                }catch(Exception ex){
+                    var web=ex as WebException;
+                    if(web!=null&&web.Response!=null)web.Response.Dispose();
+                    token.ThrowIfCancellationRequested();
+                    if(i==1&&manual==null&&current==null)throw;
+                }
+            }
+        }
+        return manual??current;
+    }
+
+    // Gitee lists names without reliable sizes. Never use a supplied download
+    // URL. The signed manifest determines the exact ZIP name, length and hash.
+    internal static Result ParseMirror(Version current,byte[] data,Func<string,int,byte[]> fetch,long now,CancellationToken token){
+        var release=new JavaScriptSerializer{MaxJsonLength=512*1024,RecursionLimit=16}
+            .Deserialize<ReleaseInfo>(new UTF8Encoding(false,true).GetString(data));
+        if(release==null||release.prerelease!=false||release.draft==true||release.assets==null)
+            throw new InvalidDataException("Expected a stable mirror release");
+        var tag=release.tag_name;
+        var version=UpdateTrust.Release(tag);
+        if(version<new Version(current.Major,current.Minor,current.Build,0))throw new InvalidDataException("Mirror is behind");
+        var names=new HashSet<string>(StringComparer.Ordinal);
+        foreach(var item in release.assets)
+            if(item==null||String.IsNullOrEmpty(item.name)||!names.Add(item.name))
+                throw new InvalidDataException("Invalid mirror listing");
+        if(!names.Contains("update.json")||!names.Contains("update.json.sig"))
+            throw new InvalidDataException("Missing mirror manifest");
+        if(version<=current)return new Result(current,"current");
+        token.ThrowIfCancellationRequested();
+        var next=UpdateTrust.Verify(fetch(tag+"/update.json",4096),fetch(tag+"/update.json.sig",384),current,now);
+        if(next.Tag!=tag)throw new InvalidDataException("Mirror tag mismatch");
+        for(int i=0;i*ReleaseDownload.MirrorPartBytes<next.Size;i++){
+            var path=ReleaseDownload.PartUri(tag,next.Asset,i).AbsolutePath;
+            if(!names.Contains(Path.GetFileName(path)))throw new InvalidDataException("Missing mirror volume");
+        }
+        var result=new Result(current,"available"){candidate=next,size=next.Size,version=next.Build.ToString()};
+        if(names.Contains("update-notes.json"))
+            result.notes=ReleaseNotes(next,new AssetInfo{name="update-notes.json",size=-1},fetch);
+        token.ThrowIfCancellationRequested();
         return result;
     }
 
@@ -123,10 +194,10 @@ internal static class UpdateFeed {
         }
     }
     static Notes ReleaseNotes(UpdateTrust next,AssetInfo asset,Func<string,int,byte[]> fetch){
-        if(asset.size<1||asset.size>NotesLimit||asset.name!="update-notes.json")return null;
+        if((asset.size<1&&asset.size!=-1)||asset.size>NotesLimit||asset.name!="update-notes.json")return null;
         try{
             var bytes=fetch(next.Tag+"/update-notes.json",NotesLimit);
-            if(bytes.Length!=asset.size)return null;
+            if(asset.size!=-1&&bytes.Length!=asset.size)return null;
             var envelope=NotesObject(bytes);
             if(envelope==null||envelope.Count!=2)return null;
             var payload=Convert.FromBase64String((string)envelope["payload"]);
@@ -251,7 +322,7 @@ internal static class UpdateFeed {
                 }
             }else{
                 try{
-                    ReleaseDownload.Get(url,AssetUrl(release.AssetId),release.Size,0,release.Size,release.Hash,work,archive,token,progress);
+                    ReleaseDownload.GetMirrored(url,AssetUrl(release.AssetId),release.Size,0,release.Size,release.Hash,work,archive,token,progress,release.Tag,release.Asset,DownloadRegion.ChinaFirst);
                 }catch(ReleaseDownload.NoRanges){
                     using(var file=new FileStream(archive,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
                         ReadHttps(url,file,release.Size,token,progress);

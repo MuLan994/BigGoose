@@ -1,4 +1,4 @@
 {
-  "zh": "全新深海绿界面，精简 F9 仅在顶部显示真实帧率。支持仅下次关闭帧生成、跳过常规模组或启动前备份。模组扩展包独立提供，可直接导入 ZIP 或在线安装，已有设置保留。",
-  "en": "New teal interface and single-line F9 counter for real FPS. Try one launch without frame generation or standard mods, or back up saves before play. Import the separate mod ZIP directly or install it online. Existing settings are preserved."
+  "zh": "新增下载线路选择。自动模式按 Windows 地区为中国大陆用户优先使用 Gitee，其他地区优先使用 GitHub，失败时自动切换。更新包和模组包均可续传，安装前校验完整性。已装模组无需重装。",
+  "en": "Automatic downloads prefer Gitee for Windows regions set to mainland China and GitHub elsewhere. Choose either source manually or let the launcher switch on failure. Updates and mod downloads resume and verify their contents before installation. Existing mods can stay installed."
 }

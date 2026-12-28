@@ -18,6 +18,11 @@
 #update-progress::-webkit-progress-value{border-radius:5px;background:linear-gradient(90deg,var(--accent),var(--mint))}
 #update-hint{color:var(--muted);font-size:13px;line-height:1.6;margin-top:12px}
 #update-hint:empty{display:none}
+.update-route{display:flex;align-items:center;flex-wrap:wrap;gap:8px 14px;margin-top:16px;font-size:13px}
+.update-route>div{flex:1 1 210px}
+#update-route-label{font-weight:600}
+#update-route-hint{margin-top:4px;color:var(--muted);font-size:12px;line-height:1.45}
+#update-route{width:auto;max-width:100%;padding:7px 9px;font-size:13px}
 #update-changes{margin-top:18px;border-top:1px solid var(--line);padding-top:16px}
 #update-caption{font-size:14px}
 #update-notes{margin:7px 0 4px;font-size:13px;line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap;max-height:26vh;overflow:auto;scrollbar-width:thin;color:#c8d3e9;user-select:text}

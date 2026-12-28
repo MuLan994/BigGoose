@@ -10,8 +10,8 @@ try {
     if($LASTEXITCODE){throw 'Update transaction test build failed.'}
     if($Distribution){& "$dir/transaction.exe" ([IO.Path]::GetFullPath($Distribution))}else{& "$dir/transaction.exe"}
     if($LASTEXITCODE){throw 'Update transaction tests failed.'}
-    $sources='UpdateFeed.cs','ReleaseDownload.cs','UpdateTransaction.cs','UpdateTrust.cs','tests/UpdateFeedChecks.cs' | ForEach-Object {Join-Path $src $_}
-    & $csc /nologo /platform:x64 /target:exe /reference:System.IO.Compression.dll /reference:System.Web.Extensions.dll "/resource:$src/UpdateKey.xml,BigGoose.UpdateKey.xml" "/resource:$src/ui/update-notes.json,BigGoose.UpdateNotes.json" "/out:$dir/feed.exe" $sources
+    $sources='UpdateFeed.cs','ReleaseDownload.cs','UpdateTransaction.cs','UpdateTrust.cs','tests/UpdateFeedChecks.cs','tests/ReleaseDownloadChecks.cs' | ForEach-Object {Join-Path $src $_}
+    & $csc /nologo /platform:x64 /target:exe /main:UpdateFeedChecks /reference:System.IO.Compression.dll /reference:System.Web.Extensions.dll "/resource:$src/UpdateKey.xml,BigGoose.UpdateKey.xml" "/resource:$src/ui/update-notes.json,BigGoose.UpdateNotes.json" "/out:$dir/feed.exe" $sources
     if($LASTEXITCODE){throw 'Update feed test build failed.'}
     if($Online){ & "$dir/feed.exe" --online }else{ & "$dir/feed.exe" }
     if($LASTEXITCODE){throw 'Update feed tests failed.'}

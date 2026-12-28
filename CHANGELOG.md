@@ -6,6 +6,10 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.5.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.1) · 2026-12-28
+
+Downloads prefer Gitee when the Windows region is mainland China and GitHub elsewhere. Change the preference under Check for updates. A failed transfer switches sources automatically. [SHA-256](docs/release-v2.5.1.md)
+
 ## [2.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.5) · 2026-12-28
 
 [SHA-256](docs/release-v2.5.md)

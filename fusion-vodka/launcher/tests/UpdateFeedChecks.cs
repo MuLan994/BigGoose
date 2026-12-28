@@ -35,6 +35,46 @@ internal static class UpdateFeedChecks {
         foreach(var url in new[]{"http://release-assets.githubusercontent.com/x","https://example.com","https://release-assets.githubusercontent.com.example.com/a","https://a@objects.githubusercontent.com/b","https://objects.githubusercontent.com:9000/a"})
             Check(!UpdateFeed.AllowedRedirect(new Uri(url)),"unsafe redirect");
         Check(UpdateFeed.AllowedRedirect(new Uri("https://release-assets.githubusercontent.com/x")),"GitHub redirect");
+        ReleaseDownloadChecks.Main();
+        foreach(bool first in new[]{true,false}){
+            int attempts=0;
+            var fallback=UpdateFeed.CheckSources(first,CancellationToken.None,(mirror,token)=>{
+                Check(mirror==(attempts==0?first:!first),"unexpected source order");
+                if(attempts++==0)throw new IOException("offline");
+                return new UpdateFeed.Result(Current,"available");
+            });
+            Check(attempts==2&&fallback.status=="available","fallback failed");
+            attempts=0;
+            UpdateFeed.CheckSources(first,CancellationToken.None,(mirror,token)=>{
+                attempts++;
+                return new UpdateFeed.Result(Current,"available");
+            });
+            Check(attempts==1,"redundant source request");
+            var stale=UpdateFeed.CheckSources(first,CancellationToken.None,(mirror,token)=>
+                new UpdateFeed.Result(Current,mirror==first?"current":"available"),true);
+            Check(stale.status=="available","manual check missed update on secondary");
+            var fresh=UpdateFeed.CheckSources(first,CancellationToken.None,(mirror,token)=>{
+                if(mirror!=first)throw new IOException();
+                return new UpdateFeed.Result(Current,"current");
+            },true);
+            Check(fresh.status=="current","secondary outage blocked current release");
+        }
+        using(var cancelled=new CancellationTokenSource()){
+            cancelled.Cancel();
+            try{
+                UpdateFeed.CheckSources(true,cancelled.Token,(mirror,token)=>{throw new Exception("ignored cancellation");});
+                throw new Exception("expected cancellation");
+            }catch(OperationCanceledException){}
+        }
+        object manifest=new{name="update.json"},sig=new{name="update.json.sig"};
+        var none=CancellationToken.None;
+        var same=Release("v2.3",false,manifest,sig);
+        Check(UpdateFeed.ParseMirror(installed,same,noDownload,0,none).status=="current","current mirror");
+        Reject(()=>UpdateFeed.ParseMirror(installed,Release("v2.4",true,manifest,sig),noDownload,0,none),"mirror preview");
+        Reject(()=>UpdateFeed.ParseMirror(installed,Release("v2.4",false,manifest),noDownload,0,none),"missing signature");
+        Reject(()=>UpdateFeed.ParseMirror(installed,Release("v2.4",false,manifest,sig,sig),noDownload,0,none),"duplicate signature");
+        Reject(()=>UpdateFeed.ParseMirror(installed,Release("v2.4",false,manifest,sig),(n,l)=>new byte[l],0,none),"forged mirror");
+        Reject(()=>UpdateFeed.ParseMirror(installed,Release("v2.3/../x",false,manifest,sig),noDownload,0,none),"mirror traversal");
         if(args.Length>0){
             using(var cancel=new CancellationTokenSource(TimeSpan.FromSeconds(28))){
                 var result=UpdateFeed.Check(Current,cancel.Token);

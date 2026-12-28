@@ -21,7 +21,7 @@ const {chromium}=require("playwright-core");
      const {op,ticket,provider}=req;
      window.requests.push(req);
      let data=null;
-     if(op==="open")data={config:{exists:true,game:true,values:{...preview.values}},engine:true,confirmed:true,
+     if(op==="open")data={downloadRoute:"auto",chinaFirst:true,config:{exists:true,game:true,values:{...preview.values}},engine:true,confirmed:true,
        adapter:{name:"NVIDIA GeForce RTX 3060 Ti",gib:8,nvidia:true,upscaler:"dlss",dlssMultiplier:2},
        components:{bindings:{ready:true},dlss:{ready:true},openNR:{ready:false}}};
      if(op==="state")data=state;
@@ -54,6 +54,7 @@ const {chromium}=require("playwright-core");
      }
      if(op==="installMods")data={count:JSON.parse(req.selection).length,enabled:req.mode==="enable"};
      if(op==="updateCheck")data=window.offline?{status:"offline"}:{status:"available",current:"2.3",version:"2.4",size:120000000};
+     if(op==="updateRoute")data={downloadRoute:req.route,chinaFirst:req.route!=="github"};
      if(op==="updateDownload")data=window.offline?{status:"ready",version:"2.4.0.0",size:120000000}:{status:"cancelled"};
      queueMicrotask(()=>listeners.forEach(fn=>fn({data:{ok:true,data,ticket}})));
     }
@@ -165,6 +166,19 @@ const {chromium}=require("playwright-core");
   await click("vice-install");await click("addon-enable");
   assert.equal(await page.evaluate(()=>requests.filter(r=>r.op==="installMods").at(-1).mode),"enable");
   await click("launcher-updates");
+  const route=page.locator("#update-route"),routeHint=page.locator("#update-route-hint");
+  assert.equal(await route.inputValue(),"auto");
+  assert.match(await routeHint.textContent(),/Gitee/);
+  for(const choice of ["github","gitee","auto"]){
+   await route.selectOption(choice);
+   await page.waitForFunction(value=>state.downloadRoute===value,choice);
+   assert.match(await routeHint.textContent(),choice==="github"?/GitHub/:/Gitee/);
+  }
+  for(const lang of ["en","zh-CN"]){
+   await page.evaluate(lang=>setLanguage(lang,false),lang);
+   assert.match(await routeHint.textContent(),lang==="en"?/automatically/:/自动切换/);
+   await capture("updates-"+lang,"update-sheet");
+  }
   await click("update-import");
   assert.equal(await page.evaluate(()=>requests.find(r=>r.op==="updateDownload").mode),"local");
   await click("update-download");

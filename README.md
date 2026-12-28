@@ -4,9 +4,9 @@
 
 BigGoose is a Windows x64 desktop launcher and compatibility runtime. On first launch it checks your hardware and components, then looks for existing saves and pipeline caches. In game, press **F9** to check performance or **F10** to adjust settings that take effect immediately.
 
-**[Download BigGoose 2.5 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.5/BigGoose-v2.5-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.5.md) · [All releases](https://github.com/MuLan994/BigGoose/releases)
+**[Download BigGoose 2.5.1 for Windows x64](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-windows-x64.zip)** · [Release notes and SHA-256](docs/release-v2.5.1.md) · [All releases](https://github.com/MuLan994/BigGoose/releases)
 
-**New in 2.5**　Teal interface, compact F9, one-launch diagnostics and backups. [Optional mod pack](https://github.com/MuLan994/BigGoose/releases/download/v2.5/BigGoose-v2.5-mods.zip) · Mods → Import pack. Keep the ZIP intact.
+**2.5.1**　Downloads prefer Gitee when the Windows region is mainland China and GitHub elsewhere. Change the preference under Check for updates. A failed transfer switches sources automatically. [Gitee](https://gitee.com/bigger-goose/BigGoose/releases/tag/v2.5.1) · [Optional mods](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-mods.zip)
 
 > [!IMPORTANT]
 > **On 2.2 through 2.4.x?** Choose **Updates**, download the package, close the game and select **Install and restart**. From 2.1 or earlier, download the full ZIP and follow the [migration steps](#migration).
@@ -62,7 +62,7 @@ The defaults are **1920 × 1080, FSR Balanced, a 30 FPS base cap and frame gener
 ## Migrating from an earlier release
 
 1. Close the game and launcher. Back up `data` and `cache` from 2.1 or 2.0. For 1.5, back up `%LOCALAPPDATA%\FusionLarp\data` and the old installation's `cache` folder.
-2. Extract the whole ZIP and run `Biggoose.exe` in the new `BigGoose 2.5` folder. In **Import data**, check the source and date. BigGoose looks for BigGoose, LARP, Fusion and Vodka folders. You can also choose one manually.
+2. Extract the whole ZIP and run `Biggoose.exe` in the new `BigGoose 2.5.1` folder. In **Import data**, check the source and date. BigGoose looks for BigGoose, LARP, Fusion and Vodka folders. You can also choose one manually.
 3. Select saves and pipelines separately. **Importing saves replaces the corresponding folders. Progress cannot be merged.** Compatible pipeline records can be merged and deduplicated. Some pipelines may still require compilation.
 
 In 2.5, `data` holds saves and settings, `cache` holds pipeline data and `migration-backups` holds backups made before import. Graphics settings are in `config/fusion.ini`. The default bindings path is `bindings.ini`.
@@ -73,7 +73,7 @@ In 2.5, `data` holds saves and settings, `cache` holds pipeline data and `migrat
 
 **Why does Windows show “Unknown publisher”?**
 
-The launcher and runtime lack a Windows publisher signature. Compare the ZIP's SHA-256 with the [2.5 checksum](docs/release-v2.5.md#sha-256). In-app updates verify a separate signature on the update manifest. Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
+The launcher and runtime lack a Windows publisher signature. Compare the ZIP's SHA-256 with the [2.5.1 checksum](docs/release-v2.5.1.md#sha-256). In-app updates verify a separate signature on the update manifest. Optional MFG and INT8 extensions are disabled by default. MFG 1.7.3 is unsigned and INT8 includes self-signed components.
 
 **Why are pipelines compiling after an import?**
 
@@ -95,7 +95,7 @@ If Home reports a GPU error, enable basic diagnostics for the next run and expor
 Use a short checkout path, PowerShell 7, Rust for Windows MSVC, Visual Studio C++ build tools, a Windows SDK with DXC and Windows.winmd, .NET Framework and Node.js. Point `$dist` to an unused copy of the extracted release for its WebView2 assemblies, graphics libraries and artwork.
 
 ```powershell
-$dist = (Resolve-Path -LiteralPath '../BigGoose 2.5').Path
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.5.1').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist

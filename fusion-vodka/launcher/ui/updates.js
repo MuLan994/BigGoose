@@ -2,7 +2,7 @@
 // All networking and verification belong to the launcher. The page only
 // requests operations and never sends it URLs, file names or version data.
 const launcherUpdates=(()=>{
- let stage="idle",release={},progress=0,automaticAttempted=false;
+ let stage="idle",release={},progress=0,automaticAttempted=false,savingRoute=false;
  const enabled=()=>$("update-auto").checked;
  const pendingDownload=()=>stage==="downloading"||stage==="cancelling";
  const installBlocked=()=>state.busy||working||copying||scanBusy||checking||heapPending||needsSetup;
@@ -48,7 +48,7 @@ const launcherUpdates=(()=>{
   $("update-version").textContent=current+next+size;
   $("update-progress").hidden=!pendingDownload();
   $("update-progress").value=progress;
-  $("update-hint").textContent=stage==="offline"?L("可直接导入带签名清单的离线更新包，无需连接 GitHub。","Import a signed offline update bundle without connecting to GitHub."):
+  $("update-hint").textContent=stage==="offline"?L("可切换下载线路后重新检查，或导入带签名清单的离线更新包。","Change the download source and check again, or import a signed offline update bundle."):
    stage==="current"?L("离线更新需要带签名清单的新版离线 ZIP。","Offline updates require a newer ZIP bundle with its signed manifest."):
    stage==="failed"&&!canDownload()?L("需要包含签名清单且版本更新的离线包。当前安装未改动。","Choose a newer offline bundle with a signed manifest. No changes made."):
    stage==="manual"?L("请在 GitHub 发布页下载完整安装包。","Download the full package from GitHub Releases."):
@@ -70,12 +70,22 @@ const launcherUpdates=(()=>{
    text.textContent=notes;
    text.scrollTop=0;
   }
+  const route=$("update-route"),preferred=state.chinaFirst?"Gitee":"GitHub";
+  $("update-route-label").textContent=L("下载线路","Download source");
+  route.options[0].textContent=L("自动 · Windows 地区","Auto · Windows region");
+  route.options[1].textContent=L("Gitee 优先","Gitee first");
+  route.options[2].textContent=L("GitHub 优先","GitHub first");
+  if(!savingRoute)route.value=state.downloadRoute||"auto";
+  route.disabled=savingRoute||pendingDownload()||stage==="checking"||stage==="installing";
+  $("update-route-hint").textContent=L("更新和模组包优先使用 "+preferred+"，失败后自动切换。",
+   "Updates and mod packs try "+preferred+" first and switch automatically on failure.");
   $("update-auto-label").textContent=L("每天自动检查更新","Check daily for updates");
-  $("update-release").textContent=L("查看发布页 ↗","GitHub Releases ↗");
+  $("update-release").textContent=L("GitHub 发布页 ↗","GitHub Releases ↗");
   $("update-check").textContent=stage==="checking"?L("检查中…","Checking…"):L("重新检查","Check again");
   $("update-check").hidden=pendingDownload()||staged();
-  $("update-check").disabled=stage==="checking";
+  $("update-check").disabled=stage==="checking"||savingRoute;
   $("update-download").hidden=!canDownload();
+  $("update-download").disabled=savingRoute;
   $("update-import").hidden=stage==="checking"||pendingDownload()||staged();
   $("update-import").textContent=canDownload()?L("导入 ZIP","Import ZIP"):L("离线更新","Offline update");
   $("update-download").textContent=stage==="failed"||stage==="cancelled"?L("继续下载","Resume"):L("下载更新","Download");
@@ -143,6 +153,16 @@ const launcherUpdates=(()=>{
  }
  function connect(){
   const preferenceKey=preference("daily-updates"),toggle=$("update-auto");
+  $("update-route").onchange=async e=>{
+   if(e.target.disabled)return;
+   savingRoute=true;sync();
+   try{
+    const result=await call("updateRoute",{route:e.target.value});
+    state.downloadRoute=result.downloadRoute;
+    state.chinaFirst=result.chinaFirst;
+   }catch{notify(L("无法保存下载线路，请检查目录权限。","Could not save the download source. Check folder permissions."));}
+   finally{savingRoute=false;sync();}
+  };
   toggle.checked=true;
   try{toggle.checked=localStorage.getItem(preferenceKey)!=="off";}catch{}
   toggle.onchange=()=>{

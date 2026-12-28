@@ -10,6 +10,28 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Web.Script.Serialization;
 
+// Use the Windows country/region, independent of UI language and number format.
+// No network lookup. Only a preference is selectable, never a custom URL.
+internal static class DownloadRegion {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll",CharSet=System.Runtime.InteropServices.CharSet.Unicode,ExactSpelling=true)]
+    static extern int GetUserDefaultGeoName(StringBuilder name,int size);
+    static string WindowsRegion(){
+        try{
+            var name=new StringBuilder(8);
+            return GetUserDefaultGeoName(name,name.Capacity)>0?name.ToString():null;
+        }catch(EntryPointNotFoundException){return null;}
+         catch(DllNotFoundException){return null;}
+         catch(System.Security.SecurityException){return null;}
+    }
+    static readonly string Region=WindowsRegion();
+    internal static volatile string Mode="auto";
+    internal static bool Valid(string mode){return mode=="auto"||mode=="gitee"||mode=="github";}
+    internal static bool PreferGitee(string mode,string region){
+        return mode=="gitee"||(mode=="auto"&&String.Equals(region,"CN",StringComparison.OrdinalIgnoreCase));
+    }
+    internal static bool ChinaFirst {get{return PreferGitee(Mode,Region);}}
+}
+
 // Shared by the launcher and the independent update worker. The public key is
 // embedded at compile time. Nothing in the network response selects a key.
 internal sealed class UpdateTrust {

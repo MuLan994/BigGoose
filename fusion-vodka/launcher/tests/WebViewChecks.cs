@@ -202,11 +202,18 @@ internal static class WebViewChecks {
                     if(File.ReadAllText(keyFile)!="lang=zh-CN\r\nkey_open=73\r\nkey_act=72\r\nother=keep")throw new Exception("WorldSmith settings preservation");
                     var path=Path.Combine(root,"launch-choice-test.ini");
                     var savedChoice=new Launcher.LaunchSettings(path);
+                    if(savedChoice.downloadRoute!="auto"||!DownloadRegion.PreferGitee("auto","CN")||
+                       DownloadRegion.PreferGitee("auto","HK")||DownloadRegion.PreferGitee("auto","US")||
+                       DownloadRegion.PreferGitee("auto",null)||DownloadRegion.PreferGitee("github","CN")||
+                       !DownloadRegion.PreferGitee("gitee","US"))throw new Exception("Download region selection");
                     if(savedChoice.trainer||savedChoice.ultimate||savedChoice.model!="series-s")throw new Exception("Unexpected first run preference");
-                    savedChoice.Save("series-x",true,ownedUltimate:true);
+                    savedChoice.Save("series-x",true,ownedUltimate:true,route:"gitee");
                     savedChoice.Save("series-x",true,"zh-CN");
+                    try{savedChoice.Save("series-x",true,route:"https://example.com");throw new Exception("Custom source accepted");}
+                    catch(InvalidDataException){}
                     for(int i=0;i<2;i++){
                         var again=new Launcher.LaunchSettings(path);
+                        if(again.downloadRoute!="gitee")throw new Exception("Download preference lost");
                         var repeated=Launcher.LaunchCommand(model:again.model,trainer:again.trainer);
                         if(!again.ultimate)throw new Exception("Owned DLC preference lost");
                         repeated.EnvironmentVariables["LARP_OWNED"]="OTHER";
@@ -221,8 +228,9 @@ internal static class WebViewChecks {
                     savedChoice.Save("series-s",false,ownedUltimate:false);
                     if(new Launcher.LaunchSettings(path).ultimate)throw new Exception("DLC preference did not reset");
                     if(new Launcher.LaunchSettings(path).trainer)throw new Exception("Trainer toggle off lost");
-                    File.WriteAllText(path,"[launch]\nmodel=wrong\ntrainer=unknown\n");
+                    File.WriteAllText(path,"[launch]\nmodel=wrong\ntrainer=unknown\ndownload_route=unknown\n");
                     var invalid=new Launcher.LaunchSettings(path);
+                    if(invalid.downloadRoute!="auto")throw new Exception("Corrupt download preference");
                     if(invalid.trainer||invalid.model!="series-s")throw new Exception("Corrupt options");
                     var additions=new System.Collections.Generic.Dictionary<string,object>{{"shadowSync","serial"},{"motionGuard","off"}};
                     var payload=new System.Collections.Generic.Dictionary<string,object>{{"deviceOptions",additions}};

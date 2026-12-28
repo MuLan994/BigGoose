@@ -85,7 +85,7 @@ internal sealed partial class Launcher {
             if(!manual&&age>=TimeSpan.Zero&&age<TimeSpan.FromDays(1))return new UpdateFeed.Result(build,"skipped");
             checkUpdate=new CancellationTokenSource(TimeSpan.FromSeconds(26));
             var token=checkUpdate.Token;
-            var result=await Task.Run(()=>UpdateFeed.Check(build,token));
+            var result=await Task.Run(()=>UpdateFeed.CheckRelease(build,token,manual));
             availableUpdate=result.candidate;
             StampCheck(local,DateTime.UtcNow);
             return result;

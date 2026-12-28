@@ -106,7 +106,9 @@ internal static class AddonFiles {
     }
     internal static bool PackInstalled(string root){return Attributes(Stamp(root)).HasValue;}
     const long PackBytes=303325351;
-    const string PackUrl="https://github.com/MuLan994/BigGoose/releases/download/v2.5/BigGoose-v2.5-mods.zip";
+    const string PackTag="v2.5.1";
+    const string PackName="BigGoose-"+PackTag+"-mods.zip";
+    const string PackUrl="https://github.com/MuLan994/BigGoose/releases/download/"+PackTag+"/"+PackName;
     static bool Matches(string path,string expected){
         if(!Attributes(path).HasValue)return false;
         using(var f=File.OpenRead(path))return Digest(f,CancellationToken.None)==expected;
@@ -144,7 +146,7 @@ internal static class AddonFiles {
         try{
             if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace<PackBytes+(128L<<20))throw new IOException("SPACE");
             Action<int> downloading=p=>progress(Math.Min(79,p*4/5));
-            try{ReleaseDownload.Get(PackUrl,null,PackBytes,0,PackBytes,OfflineHash,dir,tmp,stop,downloading);}
+            try{ReleaseDownload.GetMirrored(PackUrl,null,PackBytes,0,PackBytes,OfflineHash,dir,tmp,stop,downloading,PackTag,PackName,DownloadRegion.ChinaFirst);}
             catch(ReleaseDownload.NoRanges){
                 using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
                     UpdateFeed.ReadHttps(PackUrl,output,PackBytes,stop,downloading);
