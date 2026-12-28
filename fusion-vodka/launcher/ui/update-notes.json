@@ -1,4 +1,4 @@
 {
-  "zh": "新增下载线路选择。自动模式按 Windows 地区为中国大陆用户优先使用 Gitee，其他地区优先使用 GitHub，失败时自动切换。更新包和模组包均可续传，安装前校验完整性。已装模组无需重装。",
-  "en": "Automatic downloads prefer Gitee for Windows regions set to mainland China and GitHub elsewhere. Choose either source manually or let the launcher switch on failure. Updates and mod downloads resume and verify their contents before installation. Existing mods can stay installed."
+  "zh": "合并启动时重叠的检查请求，减少重复读取配置和校验。优化 GPU 提交后的写回范围合并和空读回检查。精简 F9 在帧率数字不变时复用显示内容，保留详细模式统计。2.5 以来的模组包可以继续使用。",
+  "en": "Coalesces overlapping launch checks and avoids reading the same settings twice. Reduces CPU work when merging GPU writeback ranges and checking empty readback queues. The mini FPS counter reuses unchanged output while preserving full statistics. Existing mod packs still work."
 }

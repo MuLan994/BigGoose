@@ -6,6 +6,16 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.5.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.2) · 2026-12-28
+
+[SHA-256](docs/release-v2.5.2.md#sha-256)
+
+- GPU writeback now reuses a single batch of ranges, indexes larger merges and skips empty readback queues.
+- The F9 mini counter sends only the displayed FPS number to the drawing thread and reuses the previous image when the number stays the same. Detailed mode retains the full statistics.
+- The launcher combines overlapping startup checks and simultaneous window refreshes. Each refresh reads the configuration once. Full checks still run before the game starts.
+- Fixed the version number on the pipeline compilation progress bar.
+- [Gitee](https://gitee.com/bigger-goose/BigGoose/releases/tag/v2.5.2) hosts the launcher in four volumes. GitHub offers the full ZIP and the [offline update](https://github.com/MuLan994/BigGoose/releases/download/v2.5.2/BigGoose-v2.5.2-offline.zip). The [2.5.1 mod pack](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-mods.zip) is unchanged. Existing mods can stay installed.
+
 ## [2.5.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.1) · 2026-12-28
 
 Downloads prefer Gitee when the Windows region is mainland China and GitHub elsewhere. Change the preference under Check for updates. A failed transfer switches sources automatically. [SHA-256](docs/release-v2.5.1.md)

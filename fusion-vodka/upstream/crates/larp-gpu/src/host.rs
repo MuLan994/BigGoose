@@ -6925,7 +6925,7 @@ const LATE_MOST: usize = 256;
 
 /// Per host copy, the ranges a submission's shaders may write, as declared
 /// (address, end).
-type Declared = (std::sync::Arc<crate::shadow::Shadow>, Vec<(usize, usize)>);
+type Declared<T = crate::shadow::Shadow> = (std::sync::Arc<T>, Vec<(usize, usize)>);
 
 /// Per host copy, ranges (address, end) a submission's card copies wrote
 /// from another host copy ([`refresh_late`]), and that copy: kept closed
@@ -6969,9 +6969,11 @@ fn closed_in_line(closed: &[Closed]) -> impl Iterator<Item = (usize, usize, usiz
 /// still in the air declared it is said (`crate::shadow::RACE` 0), and
 /// ranges that were released twice are counted (1) either way.
 fn release(flight: &Flight) {
-    let mut all: Vec<Declared> = flight.back.clone();
+    // Without additional closed ranges, the original declarations suffice.
+    let mut all = std::borrow::Cow::Borrowed(flight.back.as_slice());
     for (shadow, ranges, _) in &flight.closed {
-        match all.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
+        let entries = all.to_mut();
+        match entries.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
             Some((_, list)) => {
                 for range in ranges {
                     if list.contains(range) {
@@ -6982,10 +6984,10 @@ fn release(flight: &Flight) {
                     }
                 }
             }
-            None => all.push((shadow.clone(), ranges.clone())),
+            None => entries.push((shadow.clone(), ranges.clone())),
         }
     }
-    for (shadow, ranges) in &all {
+    for (shadow, ranges) in all.iter() {
         shadow.copy_back_done(ranges);
     }
     #[cfg(feature = "diagnostics")]
@@ -9041,6 +9043,46 @@ fn relay_worker() {
     }
 }
 
+/// Each flight already has one entry per copy ([`declared_writes`]). Borrow
+/// the only nonempty batch, and preserve first-use order when combining more.
+fn relay_declarations<'a, T: 'a>(
+    batches: impl Iterator<Item = &'a [Declared<T>]>,
+) -> std::borrow::Cow<'a, [Declared<T>]> {
+    use std::sync::Arc;
+    let mut batches = batches.filter(|b| !b.is_empty());
+    let first = batches.next().unwrap_or_default();
+    let Some(second) = batches.next() else { return std::borrow::Cow::Borrowed(first) };
+    let mut out = first.to_vec();
+    // Small batches need no auxiliary allocation. The index never chooses
+    // iteration order, and every indexed Arc stays alive in `out`.
+    let mut by_copy = FastMap::default();
+    for (shadow, ranges) in std::iter::once(second).chain(batches).flatten() {
+        let key = Arc::as_ptr(shadow) as usize;
+        let index = if out.len() < 32 {
+            out.iter().position(|(s, _)| Arc::ptr_eq(s, shadow))
+        } else {
+            if by_copy.is_empty() {
+                by_copy.extend(out.iter().enumerate().map(|(i, (s, _))| (Arc::as_ptr(s) as usize, i)));
+            }
+            by_copy.get(&key).copied()
+        };
+        if let Some(i) = index {
+            let all = &mut out[i].1;
+            for range in ranges {
+                if !all.contains(range) {
+                    all.push(*range);
+                }
+            }
+        } else {
+            if !by_copy.is_empty() {
+                by_copy.insert(key, out.len());
+            }
+            out.push((shadow.clone(), ranges.clone()));
+        }
+    }
+    std::borrow::Cow::Owned(out)
+}
+
 /// [`late`]: what shaders wrote to the declared ranges `back` of copies
 /// in the PC's memory goes into title memory. As [`hand_back`], each byte
 /// once, the pieces that differ found on several threads; but the merge is
@@ -9429,7 +9471,13 @@ fn read_backs(list: &HostList) {
     // what they held at its submission.
     #[cfg(feature = "diagnostics")]
     list.deferred().heap_constants.compare();
-    let texture_backs = std::mem::take(&mut list.deferred().texture_backs);
+    let texture_backs = {
+        let mut deferred = list.deferred();
+        if deferred.texture_backs.is_empty() && deferred.readback_backs.is_empty() && deferred.backs.is_empty() {
+            return;
+        }
+        std::mem::take(&mut deferred.texture_backs)
+    };
     if !texture_backs.is_empty() {
         crate::copyback::ran(texture_backs);
     }
@@ -12174,21 +12222,7 @@ impl Host {
                 }
                 let plans: Vec<&CardPlan> = flights.iter().filter_map(|f| f.card.as_ref()).collect();
                 self.relay_card_back(&plans, fetch);
-                let mut back: Vec<Declared> = Vec::new();
-                for flight in &flights {
-                    for (shadow, ranges) in &flight.back {
-                        match back.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
-                            Some((_, all)) => {
-                                for range in ranges {
-                                    if !all.contains(range) {
-                                        all.push(*range);
-                                    }
-                                }
-                            }
-                            None => back.push((shadow.clone(), ranges.clone())),
-                        }
-                    }
-                }
+                let back = relay_declarations(flights.iter().map(|f| f.back.as_slice()));
                 relay_hand_back(&back);
                 // Only now, and flight by flight: a range another flight
                 // in the air declared too stays closed to refreshes.
@@ -21633,6 +21667,74 @@ mod lazy_touch_and_submit_tests {
             linear_push_declared(&mut linear_fuzz, key, range);
         }
         assert_eq!(fast_fuzz, linear_fuzz);
+    }
+
+    // The old merge, retained as an independent reference for both paths.
+    fn linear_relay(groups: &[Vec<Declared<u8>>]) -> Vec<Declared<u8>> {
+        let mut out: Vec<Declared<u8>> = Vec::new();
+        for (shadow, ranges) in groups.iter().flatten() {
+            match out.iter_mut().find(|(s, _)| std::sync::Arc::ptr_eq(s, shadow)) {
+                Some((_, all)) => {
+                    for range in ranges {
+                        if !all.contains(range) {
+                            all.push(*range);
+                        }
+                    }
+                }
+                None => out.push((shadow.clone(), ranges.clone())),
+            }
+        }
+        out
+    }
+
+    fn relay_fixture(n: usize, width: usize) -> Vec<Vec<Declared<u8>>> {
+        // Distinct owners with equal values, shared across adjacent flights.
+        let owners: Vec<_> = (0..width * 2).map(|_| std::sync::Arc::new(0)).collect();
+        (0..n).map(|i| {
+            (0..width).map(|j| {
+                let owner = &owners[(i * (width / 2 + 1) + j) % owners.len()];
+                (owner.clone(), vec![(0, 8), (8, 12), (16 + i, 24 + i)])
+            }).collect()
+        }).collect()
+    }
+
+    #[test]
+    fn relay_declarations_borrow_and_match_linear_order() {
+        for n in [0, 1, 2, 7] {
+            for width in [0, 1, 8, 31, 32, 33, 128] {
+                let mut groups = relay_fixture(n, width);
+                groups.insert(0, vec![]);
+                groups.push(vec![]);
+                let merged = relay_declarations(groups.iter().map(Vec::as_slice));
+                assert_eq!(matches!(merged, std::borrow::Cow::Borrowed(_)), n <= 1 || width == 0);
+                let expected = linear_relay(&groups);
+                assert_eq!(merged.len(), expected.len());
+                for ((a, got), (b, want)) in merged.iter().zip(&expected) {
+                    assert!(std::sync::Arc::ptr_eq(a, b));
+                    assert_eq!(got, want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[ignore = "CPU microbenchmark; run optimized with --ignored --nocapture"]
+    fn relay_declarations_cost() {
+        use std::hint::black_box;
+        for (n, width) in [(1, 8), (1, 64), (4, 8), (4, 64), (4, 256)] {
+            let groups = relay_fixture(n, width);
+            let rounds = 1_000_000 / (n * width);
+            let measure = |f: &dyn Fn()| {
+                let started = std::time::Instant::now();
+                for _ in 0..rounds {
+                    f();
+                }
+                started.elapsed().as_nanos() / rounds as u128
+            };
+            let old = measure(&|| { black_box(linear_relay(black_box(&groups))); });
+            let new = measure(&|| { black_box(relay_declarations(black_box(&groups).iter().map(Vec::as_slice))); });
+            println!("relay {n} x {width}: linear {old} ns, merged {new} ns");
+        }
     }
 
     #[test]

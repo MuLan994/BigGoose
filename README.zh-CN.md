@@ -4,12 +4,14 @@
 
 BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检查硬件和所需组件，查找已有存档与管线缓存。进入游戏后，按 **F9** 查看性能，按 **F10** 调整即时生效的设置。
 
-**[下载 BigGoose 2.5.1（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.5.1.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
+**[下载 BigGoose 2.5.2（Windows x64 完整包）](https://github.com/MuLan994/BigGoose/releases/download/v2.5.2/BigGoose-v2.5.2-windows-x64.zip)** · [本版更新与 SHA-256](docs/release-v2.5.2.zh-CN.md) · [所有版本](https://github.com/MuLan994/BigGoose/releases)
 
-**2.5.1**　Windows 地区为中国大陆时优先使用 Gitee，其他地区优先使用 GitHub。可在「检查更新」页手动选择线路，失败时自动切换。 [Gitee](https://gitee.com/bigger-goose/BigGoose/releases/tag/v2.5.1) · [可选模组包](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-mods.zip)
+**2.5.2**　减少 GPU 数据写回、精简 F9 显示和启动核验中的重复工作。[Gitee 主包分卷](https://gitee.com/bigger-goose/BigGoose/releases/tag/v2.5.2) · [离线更新包](https://github.com/MuLan994/BigGoose/releases/download/v2.5.2/BigGoose-v2.5.2-offline.zip) · [可选模组包 2.5.1](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-mods.zip)
+
+启动器按 Windows 地区选择下载线路，中国大陆优先使用 Gitee，其他地区优先使用 GitHub。下载失败时自动切换，也可在「检查更新」中手动选择。2.5.2 沿用原模组包，已安装的模组无需重装。
 
 > [!IMPORTANT]
-> **正在使用 2.2 至 2.4.x？** 在「工具 → 检查更新」下载，退出游戏后点击「安装并重启」。2.1 及更早正式版请手动下载完整包，按[迁移说明](#migration)操作。
+> **正在使用 2.2 至 2.5.1？** 在「工具 → 检查更新」下载，退出游戏后点击「安装并重启」。2.1 及更早正式版请手动下载完整包，按[迁移说明](#migration)操作。
 
 ## 快速启动
 
@@ -55,7 +57,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 ## 从旧版迁移
 
 1. 关闭游戏和启动器。使用 2.1 或 2.0 时，备份旧目录下的 `data` 和 `cache`。使用 1.5 时，备份 `%LOCALAPPDATA%\FusionLarp\data` 和旧安装目录下的 `cache`。
-2. 完整解压后，运行新目录 `BigGoose 2.5.1` 中的 `Biggoose.exe`。在「数据迁移」中核对来源和日期。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
+2. 完整解压后，运行新目录 `BigGoose 2.5.2` 中的 `Biggoose.exe`。在「数据迁移」中核对来源和日期。自动查找支持 BigGoose、LARP、Fusion 和 Vodka。未找到时可手动指定目录。
 3. 分别选择要导入的存档和管线缓存。**导入存档会替换对应目录，两个进度无法合并。** 兼容的管线记录可以合并去重，部分管线仍需重新编译。
 
 新版的存档和设置保存在 `data`，管线缓存位于 `cache`，导入前的备份位于 `migration-backups`。画面配置和默认键位文件分别是 `config/fusion.ini` 和 `bindings.ini`。
@@ -66,7 +68,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 
 **为什么 Windows 显示“未知发布者”？**
 
-启动器和内核尚无 Windows 发布者代码签名。请核对完整包的 [2.5.1 SHA-256 校验值](docs/release-v2.5.1.zh-CN.md#sha-256)。启动器内的联网更新会单独验证更新清单签名。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
+启动器和内核尚无 Windows 发布者代码签名。请核对完整包的 [2.5.2 SHA-256 校验值](docs/release-v2.5.2.zh-CN.md#sha-256)。启动器内的联网更新会单独验证更新清单签名。可选的 MFG 和 INT8 扩展默认关闭。MFG 1.7.3 未签名，INT8 包含自签名组件。
 
 **为什么导入缓存后还需要编译？**
 
@@ -88,7 +90,7 @@ BigGoose 是 Windows x64 桌面启动器与兼容运行时。首次运行时检�
 使用短路径，准备 PowerShell 7、Rust MSVC 工具链、Visual Studio C++ 生成工具、含 DXC 和 Windows.winmd 的 Windows SDK、.NET Framework 和 Node.js。桌面编译需要完整包中的 WebView2 程序集、图形组件及界面资源。将 `$dist` 指向一份未运行过的解压副本。
 
 ```powershell
-$dist = (Resolve-Path -LiteralPath '../BigGoose 2.5.1').Path
+$dist = (Resolve-Path -LiteralPath '../BigGoose 2.5.2').Path
 ./fusion-vodka/build.ps1
 ./fusion-vodka/build-launcher.ps1 -Distribution $dist -UseBuiltRuntime
 ./fusion-vodka/verify.ps1 -Destination $dist

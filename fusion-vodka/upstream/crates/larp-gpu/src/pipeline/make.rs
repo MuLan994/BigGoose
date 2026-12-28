@@ -2747,6 +2747,15 @@ impl LoadingStage {
     }
 }
 
+fn loading_title(build: Option<&str>) -> String {
+    const NAME: &str = "\u{e000} Biggoose";
+    let version = build.and_then(|id| id.strip_prefix("Biggoose-")?.split_once("-vodka-"));
+    match version {
+        Some((v, _)) if !v.is_empty() && v.len() <= 16 && v.bytes().all(|b| b.is_ascii_digit() || b == b'.') => format!("{NAME}  {v}"),
+        _ => NAME.into(),
+    }
+}
+
 fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>, stage: LoadingStage) -> crate::overlay::Panel {
     use crate::overlay::{Band, Panel, Row, Span, Tone};
     const COLUMNS: u16 = 50;
@@ -2772,7 +2781,7 @@ fn progress_panel(made: u64, of: u64, pressure: Option<Pressure>, stage: Loading
             Row {
                 band: Band::Plain,
                 spans: vec![
-                    Span { column: 0, text: "\u{e000} Biggoose  2.3.2".into(), tone: Tone::Rgb([218, 234, 255]) },
+                    Span { column: 0, text: loading_title(option_env!("VODKA_BUILD_ID")), tone: Tone::Rgb([218, 234, 255]) },
                     Span { column: COLUMNS - percent.len() as u16, text: percent, tone: Tone::Rgb(MINT) },
                 ],
             },
@@ -5391,6 +5400,13 @@ mod tests {
             assert_eq!(limit.slots(8), count);
         }
         assert_eq!(BulkLimit::Critical.update(None), BulkLimit::Full);
+    }
+
+    #[test]
+    fn loading_title_uses_the_build_version_only() {
+        assert_eq!(loading_title(Some("Biggoose-2.5.2-vodka-0.7.7-release")), "\u{e000} Biggoose  2.5.2");
+        assert_eq!(loading_title(None), "\u{e000} Biggoose");
+        assert_eq!(loading_title(Some("Biggoose-local-vodka-dev")), loading_title(None));
     }
 
     #[test]

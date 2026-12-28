@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.5.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.5.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.5.1")]
+[assembly: System.Reflection.AssemblyVersion("2.5.2.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.5.2.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.5.2")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -99,7 +99,7 @@ internal sealed partial class Launcher : Form {
                 if(probeId==null && !CheckOverlay(null))return;
                 Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.5.1");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.5.2");
         }
     }
     static bool overlayAccepted;
@@ -153,7 +153,7 @@ internal sealed partial class Launcher : Form {
     }
     public Launcher() {
         DownloadRegion.Mode=launchSettings.downloadRoute;
-        Text = "Biggoose 2.5.1";
+        Text = "Biggoose 2.5.2";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -300,7 +300,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.5.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.5.2",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -579,7 +579,8 @@ internal sealed partial class Launcher : Form {
         Values(File.ReadAllText(ConfigPath)).TryGetValue("paths.game_dir",out dir);
         return Environment.GetEnvironmentVariable("LARP_GAME_DIR") ?? (dir ?? "").Trim('"');
     }
-    object CurrentConfig() {
+    object CurrentConfig(out string setupKey) {
+        setupKey=null;
         string path=ConfigPath;
         if(!File.Exists(path)) return new {exists=false};
         var bytes=File.ReadAllBytes(path);
@@ -587,6 +588,7 @@ internal sealed partial class Launcher : Form {
         string dir;
         if(!vals.TryGetValue("paths.game_dir",out dir)) dir="";
         dir=Environment.GetEnvironmentVariable("LARP_GAME_DIR") ?? dir.Trim('"');
+        setupKey=SetupKeyFor(dir);
         vals.Remove("paths.game_dir");
         bool gpuFallback=adapter!=null&&adapter.ResolveGraphics(vals);
         return new {exists=true, values=vals, gpuFallback=gpuFallback, file="fusion.ini", revision=Fingerprint(bytes), directory=dir, game=GameFiles.HasExe(dir), directoryOverridden=Environment.GetEnvironmentVariable("LARP_GAME_DIR")!=null};
@@ -623,9 +625,10 @@ internal sealed partial class Launcher : Form {
     // A WebView reload may reuse a scan, but cannot revive a superseded check.
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
+    static string SetupKeyFor(string directory){return "2.0-guided|"+directory;}
     string SetupKey(){
         // The completed setup schema is shared by 2.0 through 2.5.
-        return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
+        return File.Exists(ConfigPath)?SetupKeyFor(EffectiveDirectory()):null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
         int ticket=++checkSerial;
@@ -651,6 +654,10 @@ internal sealed partial class Launcher : Form {
     }
     object State() {
         var bounds=Screen.FromControl(this).Bounds;
+        // Keep the displayed directory and its confirmation on one INI snapshot.
+        // Explicit setup and launch checks always reopen the current file.
+        string setupKey;
+        var current=CurrentConfig(out setupKey);
         RunTrace run;
         lock(recentIssues)run=latestRun==null?null:latestRun.Snapshot();
         return new {
@@ -658,8 +665,8 @@ internal sealed partial class Launcher : Form {
             downloadRoute=launchSettings.downloadRoute,chinaFirst=DownloadRegion.ChinaFirst,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
             graphicsFault=run==null?null:run.graphicsFault,gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
-            adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
-            busy=Busy(),activity=activity,components=CheckedLibraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
+            adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=current,engine=File.Exists(Path.Combine(Root,"vodka.exe")),
+            busy=Busy(),activity=activity,components=CheckedLibraries(),confirmed=approvedDirectory!=null&&approvedDirectory==setupKey
         };
     }
     [System.Runtime.InteropServices.DllImport("kernel32.dll")]
@@ -814,7 +821,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.5-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.5.2-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);

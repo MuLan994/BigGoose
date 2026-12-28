@@ -4,6 +4,16 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.5.2](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.2) · 2026-12-28
+
+[SHA-256](docs/release-v2.5.2.zh-CN.md#sha-256)
+
+- GPU 提交结束后，只有一批写回范围时直接复用原列表。合并较大的批次时通过索引查找，读回队列为空时跳过处理。
+- F9 精简模式只传递显示所需的帧率数字。数字不变时复用已绘制的内容，详细模式仍保留完整统计。
+- 启动时合并重叠的核验请求，恢复窗口时合并同时触发的刷新。每次刷新只读取一次配置文件，启动游戏前仍执行完整核验。
+- 修正管线编译进度条显示的版本号。
+- [Gitee](https://gitee.com/bigger-goose/BigGoose/releases/tag/v2.5.2) 提供启动器完整包的四个分卷。GitHub 提供完整 ZIP 和[离线更新包](https://github.com/MuLan994/BigGoose/releases/download/v2.5.2/BigGoose-v2.5.2-offline.zip)。沿用 [2.5.1 模组包](https://github.com/MuLan994/BigGoose/releases/download/v2.5.1/BigGoose-v2.5.1-mods.zip)，已安装的模组无需重装。
+
 ## [2.5.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.5.1) · 2026-12-28
 
 Windows 地区为中国大陆时优先使用 Gitee，其他地区优先使用 GitHub。可在「检查更新」页手动选择线路，失败时自动切换。 [SHA-256](docs/release-v2.5.1.zh-CN.md)

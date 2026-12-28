@@ -472,6 +472,29 @@ internal sealed partial class Launcher {
             pressure.Replace("=3 ","=3.1 "),pressure.Replace("headroom_mb=0","headroom_mb=1")
         })VerifyLog(!PerformanceSample(true,pressure,newer).Contains("Checks to try"),"avoid stale, weak or inconsistent budget advice");
     }
+    static void CheckRefreshState(Launcher launcher){
+        string saved=Environment.GetEnvironmentVariable("LARP_GAME_DIR");
+        try{
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",null);
+            Func<bool> confirmed=()=>{
+                var state=launcher.State();
+                return (bool)state.GetType().GetProperty("confirmed").GetValue(state,null);
+            };
+            string original="[paths]\ngame_dir=\""+Root+"\"\n";
+            File.WriteAllText(ConfigPath,original,new UTF8Encoding(true));
+            launcher.approvedDirectory=launcher.SetupKey();
+            VerifyLog(confirmed(),"quoted setup folder with BOM");
+            File.WriteAllText(ConfigPath,"[paths]\ngame_dir=\n");
+            VerifyLog(!confirmed(),"refresh detects changed folder");
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",Root);
+            VerifyLog(confirmed(),"refresh respects environment override");
+            File.Delete(ConfigPath);
+            VerifyLog(!confirmed(),"missing INI invalidates approval");
+        }finally{
+            launcher.approvedDirectory=null;
+            Environment.SetEnvironmentVariable("LARP_GAME_DIR",saved);
+        }
+    }
     internal static void RunLogChecks() {
         CheckInputTiming();
         CheckPerformanceAdvice();
@@ -524,10 +547,11 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.5.1")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.5.2")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));
+            CheckRefreshState(launcher);
             File.WriteAllText(ConfigPath,"[display]\nupscaler=fsr\n[frame]\ngenerator=goosefg\n");
             VerifyLog(LaunchCommand().EnvironmentVariables["LARP_FRAME_GENERATION"]=="off","missing GooseFG rate stays off");
             File.WriteAllText(ConfigPath,"[display]\nupscaler = dlss\nresolution = 1920x1080 ; HiddenA\n"+

@@ -435,9 +435,25 @@ function show(key){
  if(key==="keymap"){sessionLog.stop();return keyEditor();}
  if(key==="logs"){readStats(true);sessionLog.start();}else sessionLog.stop();
 }
-let lastRefresh=0;
-async function refresh(){
+let lastRefresh=0,opening=null,wakePending=null;
+function refresh(){
  if(!native||working||graphicsWrite)return;
+ // "open" may verify the full package and query the driver. A second open
+ // before it returns would repeat both checks and invalidate the first reply.
+ if(loaded)return readState();
+ return opening??=readState().finally(()=>{opening=null;});
+}
+function wake(){
+ if(!native||document.hidden)return;
+ if(!loaded)return refresh();
+ // Restoring a window can fire focus and visibilitychange in the same frame.
+ // Clear the slot before reading so later changes still supersede this snapshot.
+ return wakePending??=new Promise(resolve=>setTimeout(()=>{
+  wakePending=null;
+  resolve(document.hidden?undefined:refresh());
+ },32));
+}
+async function readState(){
  const order=++lastRefresh;
  try{
   let remembered="";
@@ -568,12 +584,12 @@ $("gpu-action").onclick=()=>{
 };
 if(native)for(const el of document.querySelectorAll("aside,main,footer"))el.inert=true;
 sessionLog.connect();connectDesktop();connectWorkspace();launcherUpdates.connect();connectControls();fillForm();home();show("home");refresh();
-window.addEventListener("focus",refresh);
-document.addEventListener("visibilitychange",()=>{if(!document.hidden){refresh();if(page==="logs")readStats();}});
+window.addEventListener("focus",wake);
+document.addEventListener("visibilitychange",()=>{if(!document.hidden){wake();if(page==="logs")readStats();}});
 setInterval(async()=>{
  if(!native||document.hidden||working||checking||heapPending)return;
  const active=state.busy;
- await refresh();
+ await wake();
  if(page==="logs")readStats();
  if(page==="trainer"&&active!==state.busy)showMods();
 },5000);

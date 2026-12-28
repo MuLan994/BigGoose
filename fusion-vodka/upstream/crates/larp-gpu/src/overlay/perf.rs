@@ -440,6 +440,9 @@ mod sampler {
     struct Work {
         session: u32,
         output: Option<CornerOutput>,
+        // The mini HUD needs just the displayed integer. The sampler retains
+        // full history for F9, but none of those buffers cross the worker lock.
+        mini_rate: Option<u16>,
         pending: Option<Sampler>,
         spare: Option<Sampler>,
         drawn: Option<Prepared>,
@@ -449,6 +452,7 @@ mod sampler {
     static WORK: Mutex<Work> = Mutex::new(Work {
         session: 0,
         output: None,
+        mini_rate: None,
         pending: None,
         spare: None,
         drawn: None,
@@ -498,14 +502,31 @@ mod sampler {
         drop(previous);
     }
 
+    fn mini_rate(ms: Option<f32>) -> Option<u16> {
+        ms.filter(|v| v.is_finite() && *v > 0.0)
+            .map(|v| (1000.0 / v).min(9999.0).round_ties_even() as u16)
+    }
+
     fn stage(sampler: &Sampler) {
+        let simple = Size::of(sampler.toggles) == Size::Simple;
+        let rate = if simple { mini_rate(sampler.average_ms()) } else { None };
         let mut work = WORK.lock().unwrap_or_else(|e| e.into_inner());
         let new_session = work.session != sampler.toggles;
         work.session = sampler.toggles;
-        let mut figures = work.pending.take().or_else(|| work.spare.take())
-            .unwrap_or_else(|| Sampler::new(sampler.toggles, sampler.last));
-        figures.copy_from(sampler);
-        work.pending = Some(figures);
+        if simple {
+            // Output changes invalidate drawn() and wake the worker themselves.
+            // A failed upload must be retried, even at an unchanged rate.
+            if !new_session && work.drawn.is_some() && work.mini_rate == rate {
+                return;
+            }
+            work.mini_rate = rate;
+            work.pending = None;
+        } else {
+            let mut figures = work.pending.take().or_else(|| work.spare.take())
+                .unwrap_or_else(|| Sampler::new(sampler.toggles, sampler.last));
+            figures.copy_from(sampler);
+            work.pending = Some(figures);
+        }
         work.changed = true;
         WAKE.notify_one();
         drop(work);
@@ -517,14 +538,16 @@ mod sampler {
     fn draw_panels() {
         let mut panel = None;
         loop {
-            let (session, output, figures) = {
+            let (session, output, figures, rate) = {
                 let work = WORK.lock().unwrap_or_else(|e| e.into_inner());
                 let mut work = WAKE.wait_while(work, |work| !work.changed).unwrap_or_else(|e| e.into_inner());
                 work.changed = false;
-                (work.session, work.output, work.pending.take())
+                (work.session, work.output, work.pending.take(), work.mini_rate)
             };
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if let Some(figures) = &figures {
+                if Size::of(session) == Size::Simple {
+                    panel = Some((session, localized(compact_rate(rate), super::super::locale::chinese())));
+                } else if let Some(figures) = &figures {
                     panel = Some((session, figures.localized_panel()));
                 }
                 let (made_for, panel) = panel.as_ref()?;
@@ -670,8 +693,11 @@ mod sampler {
     // The mini counter always reports real frames. Keep output estimates,
     // timing percentiles and the generator name in the detailed view.
     fn compact(ms: Option<f32>) -> Panel {
-        let rate = ms.filter(|v| v.is_finite() && *v > 0.0)
-            .map_or_else(|| "-".into(), |v| format!("{:.0}", (1000.0 / v).min(9999.0)));
+        compact_rate(mini_rate(ms))
+    }
+
+    fn compact_rate(rate: Option<u16>) -> Panel {
+        let rate = rate.map_or_else(|| "-".into(), |v| v.to_string());
         Panel {
             columns: MINI_COLUMNS,
             rows: vec![Row {
@@ -796,7 +822,23 @@ mod sampler {
             localized(self.panel(), super::super::locale::chinese())
         }
 
+        fn average_ms(&self) -> Option<f32> {
+            let (mut n, mut sum) = (0u32, 0.0f32);
+            // At high frame rates the graph covers less than one second.
+            for &ms in self.minute.iter().rev() {
+                if sum >= RATE_OVER_MS {
+                    break;
+                }
+                (n, sum) = (n + 1, sum + ms);
+            }
+            (n > 0 && sum > 0.0).then(|| sum / n as f32)
+        }
+
         fn panel(&self) -> Panel {
+            let average = self.average_ms();
+            if Size::of(self.toggles) == Size::Simple {
+                return compact(average);
+            }
             // Keep the title's measured rate independent from presentations.
             let active = super::active_generation();
             let xess = active.and_then(|(name, mult)| (name == "XeSS").then_some(mult));
@@ -810,18 +852,6 @@ mod sampler {
                 }
                 _ => None,
             };
-            let (mut n, mut sum) = (0u32, 0.0f32);
-            // At high frame rates the graph covers less than one second.
-            for &ms in self.minute.iter().rev() {
-                if sum >= RATE_OVER_MS {
-                    break;
-                }
-                (n, sum) = (n + 1, sum + ms);
-            }
-            let average = (n > 0 && sum > 0.0).then(|| sum / n as f32);
-            if Size::of(self.toggles) == Size::Simple {
-                return compact(average);
-            }
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
             let mode = active.map(|(name, mult)| format!("{name} {mult}x"));
             let mut rows = headline(average, mode.as_deref(), shown, xess.is_some());
@@ -1054,6 +1084,25 @@ mod sampler {
                     assert_eq!(value.column as usize + value.text.len(), COLUMNS as usize);
                 }
             }
+        }
+
+        #[test]
+        fn mini_snapshot_matches_old_formatter_and_preserves_full_history() {
+            for ms in (1..=100_000).map(|n| n as f32 / 1000.0).chain([0.001, 16.0, 80.0, 2000.0]) {
+                let old = format!("{:.0}", (1000.0 / ms).min(9999.0));
+                assert_eq!(mini_rate(Some(ms)).unwrap().to_string(), old);
+            }
+            for ms in [None, Some(0.0), Some(-1.0), Some(f32::NAN), Some(f32::INFINITY)] {
+                assert_eq!(mini_rate(ms), None);
+            }
+            let mut s = Sampler::new(Size::Simple as u32, Instant::now());
+            s.minute.extend([10.0; 6000]);
+            s.times.extend([10.0; GRAPH]);
+            assert_eq!(mini_rate(s.average_ms()), Some(100));
+            s.switch_session(Size::Full as u32);
+            assert_eq!(s.minute.len(), 6000);
+            assert_eq!(s.times.len(), GRAPH);
+            assert_eq!(s.average_ms(), Some(10.0));
         }
 
         #[test]
