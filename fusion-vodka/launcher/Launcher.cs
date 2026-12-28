@@ -16,9 +16,9 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Reflection.AssemblyTitle("Biggoose")]
 [assembly: System.Reflection.AssemblyProduct("Biggoose")]
-[assembly: System.Reflection.AssemblyVersion("2.4.1.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.4.1.0")]
-[assembly: System.Reflection.AssemblyInformationalVersion("2.4.1")]
+[assembly: System.Reflection.AssemblyVersion("2.5.0.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.5.0.0")]
+[assembly: System.Reflection.AssemblyInformationalVersion("2.5")]
 
 // Install the resolver before the CLR compiles any code that touches the browser.
 // Normal installations use launcher/ via the EXE config. A renamed executable
@@ -94,13 +94,65 @@ internal sealed partial class Launcher : Form {
         bool first;
         using (var mutex = new System.Threading.Mutex(true, @"Local\FusionLauncher-" + InstallId, out first)) {
             if (first) {
-                if(BeginUpdateSession())Application.Run(new Launcher());
+                if(!BeginUpdateSession())return;
+                // An unattended update probe must never wait on a modal dialog.
+                if(probeId==null && !CheckOverlay(null))return;
+                Application.Run(new Launcher());
             }
-            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.4.1");
+            else MessageBox.Show("启动器窗口已打开。","Biggoose 2.5");
+        }
+    }
+    static bool overlayAccepted;
+    static bool GamePlusRunning() {
+        try {
+            int session;
+            using(var self=Process.GetCurrentProcess())session=self.SessionId;
+            foreach(var name in new[]{"GamePP","GPPPlatform"}) {
+                bool found=false;
+                foreach(var process in Process.GetProcessesByName(name)) {
+                    using(process) {
+                        try { if(process.SessionId==session)found=true; }
+                        catch(InvalidOperationException){} // exited during enumeration
+                        catch(System.ComponentModel.Win32Exception){}
+                    }
+                }
+                if(found)return true;
+            }
+        }catch(InvalidOperationException){}catch(System.ComponentModel.Win32Exception){}
+        return false;
+    }
+    // Run before the Launcher constructor probes DXGI or creates a browser.
+    static bool CheckOverlay(Launcher owner) {
+        if(overlayAccepted||!GamePlusRunning())return true;
+        bool en=(owner==null?ReadLaunchSettings():owner.launchSettings).language=="en";
+        using(var dialog=new Form()){
+            dialog.Text=en?"BigGoose · Game++ detected":"BigGoose · 检测到游戏加加";
+            dialog.StartPosition=owner==null?FormStartPosition.CenterScreen:FormStartPosition.CenterParent;
+            dialog.FormBorderStyle=FormBorderStyle.FixedDialog;
+            dialog.MaximizeBox=dialog.MinimizeBox=false;
+            dialog.AutoScaleMode=AutoScaleMode.Dpi;
+            dialog.AutoScaleDimensions=new SizeF(96,96);
+            dialog.ClientSize=new Size(490,190);
+            dialog.Font=SystemFonts.MessageBoxFont;
+            var message=new Label{Left=20,Top=18,Width=450,Height=115,Text=en?
+                "The Game++ overlay (GPP64.dll) can freeze or crash BigGoose.\r\n\r\nExit Game++ from the system tray. BigGoose will continue automatically. Closing its window may leave it running.":
+                "游戏加加的监控组件（GPP64.dll）可能导致启动器卡死或闪退。\r\n\r\n请右键点击任务栏托盘中的游戏加加图标，选择退出。只关窗口可能仍会在后台运行。退出后将自动继续。"};
+            var skip=new Button{Left=184,Top=141,Width=160,Height=34,Text=en?"Continue anyway":"仍然启动（仅本次）",DialogResult=DialogResult.Ignore};
+            var cancel=new Button{Left=354,Top=141,Width=114,Height=34,Text=en?"Cancel":"取消",DialogResult=DialogResult.Cancel};
+            dialog.Controls.AddRange(new Control[]{message,skip,cancel});
+            dialog.CancelButton=cancel;
+            dialog.ActiveControl=cancel;
+            using(var poll=new Timer{Interval=1000}){
+                poll.Tick+=(s,e)=>{if(!GamePlusRunning())dialog.DialogResult=DialogResult.OK;};
+                poll.Start();
+                var result=dialog.ShowDialog(owner);
+                overlayAccepted=result==DialogResult.Ignore;
+                return overlayAccepted||result==DialogResult.OK;
+            }
         }
     }
     public Launcher() {
-        Text = "Biggoose 2.4.1";
+        Text = "Biggoose 2.5";
         Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         BackColor = Color.FromArgb(13,18,29);
         StartPosition = FormStartPosition.CenterScreen;
@@ -247,7 +299,7 @@ internal sealed partial class Launcher : Form {
             Dock=DockStyle.Fill;FlowDirection=FlowDirection.TopDown;WrapContents=false;AutoScroll=true;
             ForeColor=Color.WhiteSmoke;Font=new Font("Segoe UI",10f);Padding=new Padding(Font.Height);
             var header=Row();
-            var name=new Label {AutoSize=true,Text="Biggoose  2.4.1",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
+            var name=new Label {AutoSize=true,Text="Biggoose  2.5",Font=new Font(Font.FontFamily,14f,FontStyle.Bold),ForeColor=Color.LightSkyBlue,Margin=new Padding(3,6,16,2)};
             header.Controls.Add(name);
             var language=ActionButton(header,"language","简体中文","English");
             var cause=new Label {AutoSize=true,ForeColor=Color.LightSteelBlue};
@@ -430,6 +482,7 @@ internal sealed partial class Launcher : Form {
                 host.ConfirmSetup(revision,"auto");
                 verified=true;
                 if(launch){
+                    if(!CheckOverlay(host))return;
                     host.BeginLaunch();
                     host.Launch("auto",trainer:host.launchSettings.trainer,report:report,model:host.launchSettings.model,language:host.launchSettings.language);
                     running=true;
@@ -511,8 +564,11 @@ internal sealed partial class Launcher : Form {
             }finally{if(File.Exists(tmp))File.Delete(tmp);}
         }
     }
-    readonly LaunchSettings launchSettings=new LaunchSettings(Path.Combine(Root,"launcher-data",
-        System.Security.Principal.WindowsIdentity.GetCurrent().User.Value,"launch.ini"));
+    static LaunchSettings ReadLaunchSettings(){
+        return new LaunchSettings(Path.Combine(Root,"launcher-data",
+            System.Security.Principal.WindowsIdentity.GetCurrent().User.Value,"launch.ini"));
+    }
+    readonly LaunchSettings launchSettings=ReadLaunchSettings();
     static string EffectiveDirectory() {
         string dir;
         Values(File.ReadAllText(ConfigPath)).TryGetValue("paths.game_dir",out dir);
@@ -563,7 +619,7 @@ internal sealed partial class Launcher : Form {
     int checkSerial;
     string approvedDirectory,checkedRevision,checkedInput,scannedDirectory;
     string SetupKey(){
-        // The completed setup schema is shared by 2.0 through 2.4.1.
+        // The completed setup schema is shared by 2.0 through 2.5.
         return File.Exists(ConfigPath)?"2.0-guided|"+EffectiveDirectory():null;
     }
     async Task<Report> InspectSetup(string input,string extension="stock",Dictionary<string,object> options=null) {
@@ -595,7 +651,7 @@ internal sealed partial class Launcher : Form {
         return new {
             consoleModel=launchSettings.model,trainerEnabled=launchSettings.trainer,ultimateEnabled=launchSettings.ultimate,
             lastRun=run==null?null:run.label,lastExit=run==null?null:run.exitCode,lastHadFg=run==null?null:run.hadFg,
-            gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
+            graphicsFault=run==null?null:run.graphicsFault,gpuEvidence=run==null?null:run.gpuEvidence,commitFailure=run!=null&&run.commitFailure,
             adapter=adapter,hardware=systemInfo,screen=bounds.Width+" × "+bounds.Height,config=CurrentConfig(),engine=File.Exists(Path.Combine(Root,"vodka.exe")),
             busy=Busy(),activity=activity,components=CheckedLibraries(),confirmed=approvedDirectory!=null&&approvedDirectory==SetupKey()
         };
@@ -752,7 +808,7 @@ internal sealed partial class Launcher : Form {
                     if(!process.HasExited)process.Kill();
                     throw new InvalidDataException("配置解析超时，请重试。");
                 }
-                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.4-") ||
+                if(process.ExitCode!=0 || !output.Result.Contains("Biggoose-2.5-") ||
                     (Choices["display.upscaler"].Contains(upscale) && !output.Result.Contains("LARP_UPSCALER="+upscale)))
                     throw new InvalidDataException("请检查内核版本与配置文件。"+error.Result.Trim().Split('\n').FirstOrDefault());
                 var switches=new HashSet<string>(output.Result.Split('\n').Select(line=>line.Trim()),StringComparer.Ordinal);
@@ -837,11 +893,12 @@ internal sealed partial class Launcher : Form {
                     System.Threading.Tasks.Task.Run(()=>{
                         bool commit=CommitFailure(Path.Combine(Root,"logs","last.log"),ended);
                         var evidence=new CrashEvidence();
-                        if(ended.exitCode.StartsWith("0x887A00",StringComparison.Ordinal))
+                        if(ended.exitCode!="0x00000000")
                             evidence.Read(Path.Combine(Root,"data","7952987A","crashes.log"),ended);
                         lock(recentIssues){
                             if(latestRun!=run)return;
                             run.gpuEvidence=evidence.Kind;
+                            run.graphicsFault=evidence.GraphicsFault;
                             run.commitFailure=commit;
                         }
                     });
@@ -931,7 +988,7 @@ internal sealed partial class Launcher : Form {
         cmd.EnvironmentVariables["BIGGOOSE_WORLDSMITH"]=trainer?"1":"0";
         foreach(string key in new[]{"LANG","CORNER","KEYS"})cmd.EnvironmentVariables.Remove("BIGGOOSE_TRAINER_"+key);
         if(trainer) {
-            if(trainerLanguage=="zh-CN"||trainerLanguage=="en")cmd.EnvironmentVariables["BIGGOOSE_TRAINER_LANG"]=trainerLanguage;
+            cmd.EnvironmentVariables["BIGGOOSE_TRAINER_LANG"]=cmd.EnvironmentVariables["BIGGOOSE_LANGUAGE"];
             if(Regex.IsMatch(trainerCorner,"^[0-3]$"))cmd.EnvironmentVariables["BIGGOOSE_TRAINER_CORNER"]=trainerCorner;
             if(trainerReset)cmd.EnvironmentVariables["BIGGOOSE_TRAINER_KEYS"]="reset";
         }
@@ -994,12 +1051,14 @@ internal sealed partial class Launcher : Form {
         ApplyOwnedUltimate(cmd,launchSettings.ultimate);
         ghost=cmd.EnvironmentVariables["LARP_MVFG_GHOST"];
         ApplyDeviceOptions(cmd,req);
+        if(req!=null)ApplySessionOptions(cmd,req);
         var memory=SystemInfo.SampleMemory();
         if(memory!=null){
             memory.Apply(cmd.EnvironmentVariables);
             RecordIssue("memory","free_ram_mb="+memory.physicalMiB+" free_commit_mb="+memory.commitMiB+
                 " low_memory="+(cmd.EnvironmentVariables["BIGGOOSE_LOW_MEMORY"]=="1"?"1":"0"));
         }
+        SyncModLanguage(language);
         EnsureDefaultBindings();
         // Both launchers use this path. Optional catalogs must never block game startup.
         try{
@@ -1014,6 +1073,18 @@ internal sealed partial class Launcher : Form {
         transfer.PauseScan();
         child=Process.Start(cmd); activity="游戏运行中";WatchSession(child);
         RecordIssue("launch","Started | run="+latestRun.label+" | console="+model+" | generator="+check.generator+" | language="+language+" | workers="+workers+" | input="+input+" | fsr="+fsr+" | prefetch="+prefetch+" | overlay="+overlay+" | ghost="+ghost+" | trainer="+trainer+" | audioTiming="+(cmd.EnvironmentVariables["LARP_AUDIO_TIMING"]=="1"));
+    }
+    static void ApplySessionOptions(ProcessStartInfo cmd,Dictionary<string,object> req){
+        var env=cmd.EnvironmentVariables;
+        if(Read(req,"skipMods")=="on"){
+            env["LARP_NO_MODS"]="1";
+            env["BIGGOOSE_WORLDSMITH"]="0";
+        }
+        if(Read(req,"skipFg")=="on"){
+            env["LARP_FRAME_GENERATION"]="off";
+            env.Remove("LARP_XESS_FG");
+            env.Remove("LARP_FRAME_GENERATOR");
+        }
     }
     bool PickGameDirectory(string revision,bool en){
         if(copying)throw new IOException("正在复制数据。");
@@ -1166,16 +1237,28 @@ internal sealed partial class Launcher : Form {
                 case "launch":
                     if(approvedDirectory==null||approvedDirectory!=SetupKey())throw new InvalidOperationException("请先完成启动核验。");
                     if(addonJob!=null||preparing||copying||Busy()) throw new InvalidOperationException("已有启动任务。");
-                    BeginLaunch();
-                    ++cacheRequest;
                     preparing=true;
                     try {
+                        // Leave the WebView callback before running a modal message loop.
+                        await Task.Yield();
+                        if(IsDisposed||Disposing)return;
+                        if(!CheckOverlay(this))throw new OperationCanceledException(launchSettings.language=="en"?"Launch cancelled.":"已取消启动。");
+                        BeginLaunch();
+                        ++cacheRequest;
                         string input=Read(req,"input");
                         string revision=Fingerprint(File.ReadAllBytes(ConfigPath));
                         string selectedExtension=Read(req,"extension");
                         var report=await Task.Run(()=>CheckSetup(input,selectedExtension,req));
                         if(IsDisposed||Disposing)return;
                         if(revision!=Fingerprint(File.ReadAllBytes(ConfigPath))) throw new InvalidDataException("核验期间配置有变动，请重新启动。");
+                        if(Read(req,"saveFirst")=="on"){
+                            var title=GameFiles.Title(EffectiveDirectory());
+                            copying=true;
+                            try{await Task.Run(()=>transfer.BackupSaves(title));}
+                            finally{copying=false;}
+                            if(IsDisposed||Disposing)return;
+                            if(revision!=Fingerprint(File.ReadAllBytes(ConfigPath)))throw new IOException("Settings changed during backup.");
+                        }
                         Launch(input,Read(req,"workers"),Read(req,"fsr"),Read(req,"prefetch"),Read(req,"trainer")=="on",report,Read(req,"ghost"),Read(req,"overlay"),Read(req,"trainerLanguage"),Read(req,"trainerCorner"),Read(req,"trainerKeys")=="reset",Read(req,"language"),req,Read(req,"consoleModel"));
                         data=State();
                     } finally {preparing=false;}
@@ -1204,6 +1287,7 @@ internal sealed partial class Launcher : Form {
                 case "bindings":data=Bindings();break;
                 case "saveBindings":data=SaveBindings(req);break;
                 case "link":case "logFolder":case "modsFolder":case "coopFolder":case "backups":
+                    if(op=="coopFolder"&&!AddonLocked())SyncModLanguage(Read(req,"language"));
                     data=await OpenExternal(op,Read(req,"name"));break;
                 case "cancelUsage":++cacheRequest;break;
                 case "cacheUsage":{
@@ -1280,7 +1364,26 @@ internal sealed partial class Launcher : Form {
                     data=TrainerKeys.ReadOrSave(Root,Read(req,"revision"),menu,action);
                     break;
                 }
-                case "mods":data=ListMods();break;
+                case "modLocale":{
+                    string locale=Read(req,"language");
+                    if(locale!="zh-CN"&&locale!="en")throw new InvalidDataException("FORMAT");
+                    if(launchSettings.language!=locale)launchSettings.Save(launchSettings.model,launchSettings.trainer,locale);
+                    if(!AddonLocked())SyncModLanguage(locale);
+                    break;
+                }
+                case "switchVise":
+                    if(AddonLocked())throw new IOException("BUSY");
+                    AddonFiles.SwitchVise(Root,Read(req,"enable")=="on");break;
+                case "mods":{
+                    if(!AddonLocked()&&AddonFiles.PendingPack(Root)){
+                        addonJob=new System.Threading.CancellationTokenSource();
+                        var packToken=addonJob.Token;
+                        try{await Task.Run(()=>AddonFiles.InstallOffline(Root,packToken),packToken);}
+                        finally{addonJob.Dispose();addonJob=null;if(closeAfterAddon&&!IsDisposed)BeginInvoke(new Action(Close));}
+                    }
+                    if(!AddonLocked())SyncModLanguage(Read(req,"language"));
+                    data=ListMods();break;
+                }
                 case "toggleMod":ToggleMod(Read(req,"name"),Read(req,"host")=="vise");break;
                 case "liveLog":
                     string nextLog=Read(req,"cursor");

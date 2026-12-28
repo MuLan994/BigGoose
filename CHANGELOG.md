@@ -6,6 +6,16 @@
 
 Dates use UTC. Each version links to the original download and release notes.
 
+## [2.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.5) · 2026-12-28
+
+[SHA-256](docs/release-v2.5.md)
+
+- A new teal interface with warm highlights, settings navigation and Ctrl+K shortcuts.
+- F9 Mini shows one line of real FPS at the top center with a partially transparent background. Full retains output and frame timing details.
+- For one launch, back up saves, disable frame generation or skip WorldSmith and the mods folder. Independent VISE plugins use their own switch.
+- Match graphics faults to the game process and session. Game++ warnings offer a wait or continue choice. These diagnostics do not guarantee a fix for driver crashes.
+- WorldSmith, ViceMenu and co-op menus follow the launcher language. Existing shortcuts are preserved.
+
 ## [2.4.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.4.1) · 2026-12-23
 
 [SHA-256](docs/release-v2.4.1.md)

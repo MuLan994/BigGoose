@@ -18,7 +18,7 @@ function focusPage(p,id){
  if(page!==p)show(p);
  if(page!==p)return;
  const el=$(id);
- const details=el?.closest("#device-options details");
+ const details=el?.closest("#device-options details,#session-tools");
  if(details&&!details.open)details.open=true;
  if(el&&!el.closest("[hidden]:not(select)"))scrollToOption(el);
  else if(id==="ghost"||id==="fsr-version"){
@@ -38,6 +38,9 @@ function commandList(){
  add(tr("导出运行日志"),"Biggoose","log",exportLog,"日志 反馈 导出 log export");
  add(tr("数据迁移"),tr("缓存与存档"),"folder",()=>show("transfer"),"import saves pipeline render 导入 渲染管线 存档 备份");
  add(tr("模组"),localText("载具与人物","WorldSmith")+" · F"+$("ws-menu").value,"pad",()=>show("trainer"),"trainer mods F4 模组");
+ add(localText("仅下次启动","Next launch only"),tr("启动台"),"shield",go("home","once-fg"),"排查 关闭帧生成 备份 跳过模组 recovery fg backup clean");
+ add(localText("导入模组包","Import mod pack"),tr("模组"),"download",go("trainer","pack-import"),"VISE Luau ViceHook 房产 宠物 模组包 mods pack housing");
+ add(localText("备份存档","Back up saves"),tr("数据迁移"),"folder",go("transfer","snapshot-new"),"存档 恢复 saves backup");
  add(localText("下载与导入模组","Download or import mods"),tr("模组"),"download",go("trainer","mod-import"),"mods zip dll asi ViceHook Spotify 模组 插件");
  add(localText("DLSS 5 神经渲染","DLSS 5 Neural Rendering"),group,"download",go("display","nr-refresh"),"nr opennr model runtime 模型 导入 下载");
  add(localText("主机档位","Console model"),tr("启动台"),"pad",go("home","console-model"),"Xbox Series S Series X 主机 机型 档位 console");
@@ -132,9 +135,14 @@ function syncGpuRecovery(dirty){
  const box=$("gpu-recovery"),code=state.lastExit;
  if((!code||state.busy)&&dismissedGpuRun==="unknown")dismissedGpuRun="";
  const memory=!!code&&state.commitFailure===true;
- box.hidden=!loaded||needsSetup||state.busy||(!memory&&!/^0x887a00(?:05|06|07|20)$/i.test(code))||
+ box.hidden=!loaded||needsSetup||state.busy||(!memory&&!state.graphicsFault&&!/^0x887a00(?:05|06|07|20)$/i.test(code))||
   dismissedGpuRun===(state.lastRun||"unknown");
  if(box.hidden)return;
+ const retry=$("retry-once");
+ retry.hidden=memory||!state.graphicsFault||state.lastHadFg===false;
+ retry.disabled=working||dirty||checking||!!graphicsWrite||heapPending;
+ retry.textContent=localText("仅本次关闭帧生成并重试","Retry once without FG");
+ retry.onclick=()=>{if(!retry.disabled&&!retry.hidden){$("once-fg").checked=true;$("session-tools").open=true;operate("launch");}};
  const fg=$("recovery-fg"),dred=$("recovery-dred"),rate=$("generation").value;
  if(memory){
   fg.hidden=dred.hidden=true;
@@ -147,6 +155,11 @@ function syncGpuRecovery(dirty){
  fg.hidden=$("generation").disabled||!(/^[2-6]x$/.test(rate)||rate==="default"&&state.lastHadFg===true);
  dred.hidden=["hw","on"].includes(readDeviceOptions().gpuCrashDiagnostics);
  fg.disabled=dred.disabled=working||checking||dirty||!!graphicsWrite||heapPending;
+ if(state.graphicsFault){
+  $("recovery-title").textContent=localText("上次运行发生图形异常 · ","Graphics exception · ")+state.graphicsFault;
+  $("recovery-note").textContent=localText("调用栈只能定位异常现场。建议保持画质不变，先单独复测帧生成。","The stack identifies where the fault occurred. Test frame generation separately with the same graphics settings.");
+  return;
+ }
  const reason={
   relay:["GPU 提交等待超时","GPU queue timed out"],pageFault:["GPU 页面错误","GPU page fault"],
   hung:["驱动报告 GPU 挂起","Driver reported a GPU hang"],reset:["驱动报告设备重置","Driver reported a reset"],

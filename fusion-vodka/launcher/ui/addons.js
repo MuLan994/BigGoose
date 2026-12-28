@@ -18,6 +18,9 @@ const addons=(()=>{
   return typeof label==="string"?L(label+" · "+file,file):file;
  }
  const errors={
+  VISE_OFF:["请先打开 VISE 开关。","Turn on VISE first."],
+  VISE_USED:["请先关闭背包和房产，再关闭 VISE。","Turn off Deep Pockets and Vice Living before disabling VISE."],
+  SPACE:["可用空间不足，无法展开内置模组。","Not enough space to unpack the bundled mods."],
   DARNER:["此补丁仅支持 Darner。已购用户请使用模组页的终极版 DLC 开关。","This Ultimate Edition patch is for Darner only. BigGoose uses Vodka. Nothing installed."],
   BUNDLE:["此模组需要完整资源，请使用对应的下载按钮。","Use the dedicated download button to include this mod’s resources."],
   NEED_HOOK:["请先安装并启用 ViceHook.dll，或选择安装但停用。","Enable ViceHook.dll first or install disabled."],
@@ -208,8 +211,9 @@ const addons=(()=>{
  const providers={vice:"vicehook.dll",housing:"viceliving.asi",creator:"charactercreator.asi",life:"livingvice.asi",pocket:"deeppockets.asi",radio:"vi_radio.asi"};
  const installed=new Map();
  let modsOff=false,toggling=false;
- let coopFiles=false;
- function syncMods(items,off,hasCoop){
+ let coopFiles=false,viseState="missing",offline=false;
+ function syncMods(items,off,hasCoop,vise,bundled){
+  viseState=vise||"missing";offline=!!bundled;
   coopFiles=hasCoop===true;
   installed.clear();modsOff=off;
   const others=[];
@@ -229,8 +233,9 @@ const addons=(()=>{
   if(toggling||state.busy||working||job||committing||modsOff)return;
   toggling=true;render();
   try{await call("toggleMod",{name:item.name,host:item.viaVise?"vise":"mods"});}
-  catch(e){notify(e.message);}
+  catch(e){notify(errors[e.message]?problem(e):english()?"Check the required frameworks and exit the game before switching mods.":e.message);}
   finally{await showMods();toggling=false;render();}
+
  }
  function render(){
   const text=(id,t)=>{if($(id).textContent!==t)$(id).textContent=t;};
@@ -262,6 +267,18 @@ const addons=(()=>{
   text("ultimate-title",L("终极版 DLC（已购）","Ultimate Edition DLC (owned)"));
   text("ultimate-guide",L("仅限已购买终极版升级的玩家。开启即声明已拥有，下次启动时生效。无需 Darner 补丁，不含额外游戏文件。","Enable only if you own the upgrade. This declares your purchase on the next launch. No Darner patch or game files included."));
   text("mod-list-title",L("模组列表","Mod list"));
+  text("mod-language-label",L("菜单语言","Menu language"));
+  text("mod-language-state",L("跟随启动器 · 简体中文","Follow launcher · English"));
+  text("vise-title",L("脚本框架 · VISE","Script framework · VISE"));
+  const available=viseState==="on"||viseState==="off";
+  text("vise-guide",available?L("已内置 Luau 和 ViceHook 桥接组件。房产和背包需要开启此项。","Includes Luau and the ViceHook bridge. Enable for housing and inventory."):
+    viseState==="conflict"?L("检测到其他版本或同名组件，已保留原文件。","Another version or conflicting files were preserved."):
+    L("请先在上方导入模组扩展包。","Import the mod pack above first."));
+  text("vise-switch",!available?L("不可用","Unavailable"):viseState==="on"?L("已开启","On"):L("已关闭","Off"));
+  $("vise-switch").setAttribute("aria-checked",String(viseState==="on"));
+  $("vise-switch").disabled=locked||toggling||!available||modsOff;
+  $("vise-page").hidden=available;
+
   text("trainer-title",L("单人模组 · WorldSmith","WorldSmith · Single player"));
   refreshKeys();
   for(const [k,labels] of Object.entries(titles))text(k+"-title",L(...labels));
@@ -271,17 +288,28 @@ const addons=(()=>{
    L("双人版和运行库已就位。打开目录中的 Friendzone.exe，点击 Play，进游戏按 "+currentKey("coop","F5")+" 开启合作。需 RTX 显卡和手柄，建议关闭帧生成。","Co-op files and runtimes are present. Open Friendzone.exe, choose Play and press "+currentKey("coop","F5")+" in game. Requires RTX and a controller. Turn frame generation off for split screen."):
    L("独立双人版，需 RTX 显卡和手柄。运行目录中的 Friendzone.exe，选择游戏目录并安装，进游戏按 "+currentKey("coop","F5")+" 开启合作。分屏会降低帧率。","Separate co-op edition. Requires RTX and a controller. Run Friendzone.exe in its folder, select the game and install. Press "+currentKey("coop","F5")+" in game. Split screen reduces FPS."));
   text("coop-install",L("打开双人版目录","Open co-op folder"));
-  text("housing-guide",L("购房、车库、家具、经营和宠物 · 203 MiB。启用 ViceHook 并安装 VISE 后，打开手机并翻到末页。","Homes, garages, furniture, businesses and pets · 203 MiB. Enable ViceHook and install VISE, then open the phone and go to the last phone page."));
+  text("housing-guide",L("购房、车库、家具、经营和宠物。开启 ViceHook 和 VISE 后，打开手机并翻到末页。","Homes, garages, furniture, businesses and pets. Enable ViceHook and VISE, then open the phone and go to the last phone page."));
   text("creator-guide",L("脸型、肤色、服饰和保存造型 · 945 KiB。启用 ViceHook 后按 "+currentKey("creator","End")+" 打开。","Face, skin, clothing and saved looks · 945 KiB. Enable ViceHook and press "+currentKey("creator","End")+"."));
   text("vise-page",L("VISE 依赖 ↗","Get VISE ↗"));
   text("housing-page",L("房产说明 ↗","Housing ↗"));
   text("creator-page",L("角色创建 ↗","Creator ↗"));
   text("mod-title",L("导入本地模组","Import local mods"));
+  text("mod-language-help",L("WorldSmith、ViceMenu 和双人菜单下次启动时跟随中文。其他模组使用游戏语言或作者提供的文本。","WorldSmith, ViceMenu and the co-op menu use English on their next launch. Other plugins use game or author-provided text."));
+  for(const k of ["vice","radio","housing","creator","life","pocket","coop"]){
+   $(k+"-page").hidden=offline&&(k==="coop"?coopFiles:installed.has(k));
+  }
 
   text("mod-guide",state.busy?L("退出游戏后可安装或切换模组。","Exit the game to install or switch mods."):
    L("ZIP 无需解压，也可单独选 x64 ASI 或 DLL。安装前可选择插件。","Choose a ZIP directly or a single x64 ASI or DLL. Review plugins before installing."));
   text("mod-import",L("选择文件","Choose file"));
-  text("vice-guide",L("启用房产、捏脸或沉浸驾驶前，请先打开此框架。可选菜单单独控制。","Turn this on before housing, character creation or immersive driving. The optional menu is separate."));
+  text("pack-title",offline?L("模组扩展包 · 已导入","Mod pack · imported"):L("模组扩展包 · 可选","Mod pack · optional"));
+  text("pack-guide",offline?L("重新导入只补缺失文件，保留现有开关和设置。","Reimport to fill gaps. Your switches and settings stay intact."):
+    L("含 VISE、Luau、ViceHook、房产等。直接选模组 ZIP，无需解压。新模组默认关闭。","Includes VISE, Luau, ViceHook, housing and more. Select the ZIP as is. New mods start disabled."));
+  text("pack-import",L("导入模组包","Import pack"));
+  text("pack-get",L("在线安装 · 289 MB","Install · 289 MB"));
+  $("pack-get").hidden=offline;
+  $("pack-get").disabled=$("pack-import").disabled=locked||toggling;
+  text("vice-guide",L("房产、捏脸和沉浸驾驶需要开启此项。独立菜单 ViceMenu 跟随启动器语言。","Enable for housing, character creation and immersive driving. ViceMenu follows the launcher language."));
   text("radio-guide",L("在车载电台里播放 Spotify。需要桌面客户端，插件自带更新功能。","Play Spotify on the car radio. Requires the desktop app. The plugin has its own updater."));
   for(const key of ["nr","vice","radio","life","pocket","coop"])text(key+"-page",L("发布页 ↗","Releases ↗"));
   for(const k of [...Object.keys(providers),"coop"]){
@@ -386,6 +414,10 @@ const addons=(()=>{
   const p=$("addon-progress");
   if(!Number.isFinite(percent))return;
   p.value=Math.max(0,Math.min(100,percent));
+  if((job==="pack"||job==="packFile"||job==="modFile")&&percent>=80&&percent<99){
+   $("addon-detail").textContent=percent===80?L("正在校验模组包…","Verifying mod pack…"):L("正在补齐模组文件…","Installing missing mod files…");
+   return;
+  }
   $("addon-detail").textContent=percent>=99?L("正在校验文件…","Verifying files…"):
    L("正在下载","Downloading")+" · "+p.value+"%"+(job==="nr"?L(" · 中断后可续传"," · resumable"):"");
  }
@@ -406,6 +438,12 @@ const addons=(()=>{
   try{
    const result=await call("prepareAddon",{provider});
    if(result.cancelled){d.close();return;}
+   if(result.pack){
+    d.close();await showMods();
+    const msg=$("mod-result");msg.hidden=false;
+    msg.textContent=L("已补齐 "+result.added+" 个文件。新模组默认关闭，已有设置保留。",result.added+" files added. New mods are off. Existing settings preserved.");
+    return;
+   }
    if(!modelRequest){review(result);return;}
    d.close();
    if(!result.installed)throw Error("MODEL");
@@ -434,8 +472,15 @@ const addons=(()=>{
   $("ws-reset").onclick=()=>saveKeys(true);
   void loadKeys();
   for(const key of Object.keys(providers))$(key+"-install").onclick=()=>chooseMod(key);
-  for(const [id,provider] of Object.entries({"nr-import":"modelFile","nr-install":"nr","mod-import":"modFile"}))
+  for(const [id,provider] of Object.entries({"nr-import":"modelFile","nr-install":"nr","mod-import":"modFile","pack-import":"packFile","pack-get":"pack"}))
    $(id).onclick=()=>prepare(provider);
+  $("vise-switch").onclick=async()=>{
+   if($("vise-switch").disabled)return;
+   toggling=true;render();
+   try{await call("switchVise",{enable:viseState==="on"?"off":"on"});}
+   catch(e){notify(problem(e));}
+   finally{toggling=false;await showMods();render();}
+  };
   $("coop-install").onclick=()=>openDesktop("coopFolder",$("coop-install"));
   for(const k of ["nr","vice","radio","housing","creator","vise","life","pocket","coop"]){
    const b=$(k+"-page");b.onclick=()=>openDesktop("link",b,k+"Source");
@@ -452,5 +497,5 @@ const addons=(()=>{
   render();
  }
  connect();
- return {render,inspect,route,reason,pluginLabel,syncMods,refreshKeys,loadKeys,editModKeys};
+ return {render,inspect,route,reason,pluginLabel,syncMods,refreshKeys,loadKeys,editModKeys,problem};
 })();

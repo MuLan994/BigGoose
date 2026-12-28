@@ -93,6 +93,118 @@ internal static class AddonFiles {
                 return f.Length>0&&f.Length<=276162560&&Digest(f,CancellationToken.None)==Expected(route)?"ready":"invalid";
         }catch(IOException){return "blocked";}catch(UnauthorizedAccessException){return "blocked";}catch(InvalidDataException){return "blocked";}
     }
+    const string OfflineHash="E65BC0205A327161F047DBE93A28BA3D293E33CAAF93508E6BAB22197DD8AF23";
+    const string ViseLoader="CCC77ABC8A6218F569892CDD03187A24827C39C20E79E6403F654E48FBC9DFDD";
+    internal static string OfflinePack(string root){
+        return Path.Combine(DirectoryUnder(root,"launcher",false),"offline-mods.zip");
+    }
+    static string Stamp(string root){
+        return Path.Combine(DirectoryUnder(root,"launcher-data",false),"modpack-"+OfflineHash.Substring(0,16)+".ready");
+    }
+    internal static bool PendingPack(string root){
+        return Attributes(OfflinePack(root)).HasValue&&!Attributes(Stamp(root)).HasValue;
+    }
+    internal static bool PackInstalled(string root){return Attributes(Stamp(root)).HasValue;}
+    const long PackBytes=303325351;
+    const string PackUrl="https://github.com/MuLan994/BigGoose/releases/download/v2.5/BigGoose-v2.5-mods.zip";
+    static bool Matches(string path,string expected){
+        if(!Attributes(path).HasValue)return false;
+        using(var f=File.OpenRead(path))return Digest(f,CancellationToken.None)==expected;
+    }
+    internal static string ViseState(string root){
+        string loader=Path.Combine(root,"xinput1_4.dll");
+        try{
+            bool active=Attributes(loader).HasValue;
+            if(!active&&!Attributes(loader+".disabled").HasValue)return "missing";
+            if(active&&Attributes(loader+".disabled").HasValue)return "conflict";
+            if(!Matches(active?loader:loader+".disabled",ViseLoader)||
+                !Matches(Path.Combine(root,"vise_core.dll"),"E6BE3DD322D589592863E6FE5FC70BD42A1553FD83CB18DC6ECC103776349CF3")||
+                !Matches(Path.Combine(root,"ViceHook.dll"),"4DCA0B91E0B6816043AE2F21292849BA566F6AFBCFDD2FFD352B56145A00DE35"))
+                return "conflict";
+            return active?"on":"off";
+        }catch(IOException){return "conflict";}catch(InvalidDataException){return "conflict";}catch(UnauthorizedAccessException){return "conflict";}
+    }
+    internal static void SwitchVise(string root,bool enable){
+        if(ViseState(root)!=(enable?"off":"on"))throw new IOException("CONFLICT");
+        if(!enable&&(File.Exists(Path.Combine(root,"plugins","DeepPockets.asi"))||
+            File.Exists(Path.Combine(root,"mods","ViceLiving.asi"))))throw new IOException("VISE_USED");
+        string loader=Path.Combine(root,"xinput1_4.dll");
+        File.Move(enable?loader+".disabled":loader,enable?loader:loader+".disabled");
+    }
+    // Only the pinned pack may populate these folders. Existing files, including
+    // active counterparts of disabled plugins, are never replaced.
+    internal static void InstallOffline(string root,CancellationToken stop){
+        if(!PendingPack(root))return;
+        InstallPack(root,OfflinePack(root),stop,null);
+    }
+    internal static int InstallPack(string root,string source,CancellationToken stop,Action<int> progress){
+        var dir=DirectoryUnder(root,"launcher-data",true);
+        if(source!=null)return ExtractPack(root,source,stop,progress);
+        string tmp=Path.Combine(dir,"mods-"+Guid.NewGuid().ToString("N")+".zip");
+        try{
+            if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace<PackBytes+(128L<<20))throw new IOException("SPACE");
+            Action<int> downloading=p=>progress(Math.Min(79,p*4/5));
+            try{ReleaseDownload.Get(PackUrl,null,PackBytes,0,PackBytes,OfflineHash,dir,tmp,stop,downloading);}
+            catch(ReleaseDownload.NoRanges){
+                using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None))
+                    UpdateFeed.ReadHttps(PackUrl,output,PackBytes,stop,downloading);
+            }
+            return ExtractPack(root,tmp,stop,progress);
+        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+    }
+    static int ExtractPack(string root,string source,CancellationToken stop,Action<int> progress){
+        if(progress!=null)progress(80);
+        using(var input=File.OpenRead(source)){
+            if(input.Length!=PackBytes||Digest(input,stop)!=OfflineHash)throw new InvalidDataException("HASH");
+            input.Position=0;
+            using(var archive=new ZipArchive(input,ZipArchiveMode.Read,true)){
+                if(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace<archive.Entries.Sum(e=>e.Length)+(128L<<20))
+                    throw new IOException("SPACE");
+                var known=new Dictionary<string,string>(CI);
+                var created=new Stack<string>();
+                bool coop=File.Exists(Path.Combine(root,"launcher-data","Friendzone","Friendzone.exe"));
+                bool external=ViseState(root)=="conflict"||(!File.Exists(Path.Combine(root,"xinput1_4.dll.disabled"))&&
+                    !File.Exists(Path.Combine(root,"xinput1_4.dll"))&&
+                    (File.Exists(Path.Combine(root,"vise_core.dll"))||File.Exists(Path.Combine(root,"ViceHook.dll"))));
+                try{
+                    int done=0;
+                    foreach(var e in archive.Entries){
+                        stop.ThrowIfCancellationRequested();
+                        if(progress!=null&&done++%100==0)progress(81+18*done/archive.Entries.Count);
+                        string name=SafeName(e.FullName);
+                        if(coop&&e.FullName.StartsWith("launcher-data/Friendzone/"))continue;
+                        if(external&&!(e.FullName.StartsWith("mods/")||e.FullName.StartsWith("launcher-data/")||
+                            e.FullName.StartsWith("plugins/DeepPockets")||e.FullName=="plugins/ViceLivingLink.asi.disabled"||
+                            e.FullName=="scripts/vice_living_phone.luau.disabled"))continue;
+                        string folder=root;
+                        var parts=e.FullName.Split('/');
+                        foreach(var part in parts.Take(parts.Length-1)){
+                            string key=Path.Combine(folder,part);
+                            if(!known.TryGetValue(key,out folder))known[key]=folder=DirectoryUnder(Path.GetDirectoryName(key),part,true);
+                        }
+                        string dest=Path.Combine(folder,name);
+                        if(Attributes(dest).HasValue||Attributes(name.EndsWith(".disabled",StringComparison.OrdinalIgnoreCase)?
+                            dest.Substring(0,dest.Length-9):dest+".disabled").HasValue)continue;
+                        string tmp=Path.Combine(folder,Guid.NewGuid().ToString("N")+".tmp");
+                        try{
+                            using(var src=e.Open())
+                            using(var output=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write,FileShare.None)){
+                                src.CopyTo(output);
+                                if(output.Length!=e.Length)throw new IOException("SIZE");
+                            }
+                            File.Move(tmp,dest);created.Push(dest);
+                        }finally{if(File.Exists(tmp))File.Delete(tmp);}
+                    }
+                    stop.ThrowIfCancellationRequested();
+                    if(!PackInstalled(root))using(File.Open(Stamp(root),FileMode.CreateNew,FileAccess.Write,FileShare.None)){}
+                    return created.Count;
+                }catch{
+                    foreach(var path in created)try{File.Delete(path);}catch(IOException){}catch(UnauthorizedAccessException){}
+                    throw;
+                }
+            }
+        }
+    }
     internal static string SafeName(string path){
         if(String.IsNullOrWhiteSpace(path)||path.Length>512)throw new InvalidDataException("UNSAFE");
         var parts=path.Replace('\\','/').Split('/');
@@ -126,6 +238,7 @@ internal static class AddonFiles {
     static readonly string[] PhoneFiles={"plugins/ViceLivingLink.asi","scripts/vice_living_phone.luau"};
     static string BundleFolder(string name){return name=="DeepPockets"?"plugins":"mods";}
     internal static void RequireFramework(string root,string name){
+        if((name=="DeepPockets"||name=="ViceLiving")&&File.Exists(Path.Combine(root,"xinput1_4.dll.disabled")))throw new IOException("VISE_OFF");
         if(name=="DeepPockets"){
             if(!File.Exists(Path.Combine(root,"vise_core.dll"))||!File.Exists(Path.Combine(root,"ViceHook.dll")))throw new IOException("NEED_VISE");
             return;
@@ -491,17 +604,22 @@ internal sealed partial class Launcher {
         var token=addonJob.Token;
         try{
             string local=null;
-            if(provider=="modelFile"||provider=="modFile"){
+            bool pack=provider=="packFile"||provider=="pack";
+            if(provider=="modelFile"||provider=="modFile"||provider=="packFile"){
                 using(var picker=new OpenFileDialog()){
-                    picker.Filter=model?"DLSS 5 NR (*.zip, *.dll)|*.zip;*.dll":"Mods (*.zip, *.asi, *.dll)|*.zip;*.asi;*.dll";
+                    picker.Filter=pack?"BigGoose Mods (*.zip)|*.zip":model?"DLSS 5 NR (*.zip, *.dll)|*.zip;*.dll":"Mods (*.zip, *.asi, *.dll)|*.zip;*.asi;*.dll";
                     picker.RestoreDirectory=true;picker.CheckFileExists=true;
                     if(picker.ShowDialog(this)!=DialogResult.OK)return new {cancelled=true};
                     local=picker.FileName;
                 }
-            }else AddonFiles.Catalog(provider);
+            }else if(!pack)AddonFiles.Catalog(provider);
             addonJob.CancelAfter(TimeSpan.FromHours(4));
             plan=new AddonFiles.Plan(Root,route,token);
             var progress=new Progress<int>(p=>PostBrowserMessage(new {@event="addonProgress",job=Read(req,"ticket"),percent=p})) as IProgress<int>;
+            if(pack||(provider=="modFile"&&new FileInfo(local).Length==303325351&&Path.GetExtension(local).Equals(".zip",StringComparison.OrdinalIgnoreCase))){
+                int added=await Task.Run(()=>AddonFiles.InstallPack(Root,local,token,progress.Report),token);
+                return new {pack=true,added=added};
+            }
             await Task.Run(()=>plan.Prepare(provider,local,progress.Report),token);
             token.ThrowIfCancellationRequested();
             if(AdvancedLocked()||updateExit||changingHeap)throw new InvalidOperationException("BUSY");

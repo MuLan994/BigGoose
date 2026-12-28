@@ -234,6 +234,19 @@ internal sealed partial class Launcher {
             VerifyLog(report.Contains(expected),expected);
         VerifyLog(!report.Contains("Hidden")&&!report.Contains("0xDEADBEEF")&&!report.Contains("process 3210"),"no unmatched fault or private text");
         VerifyLog(report.Contains("frame=811 | white=158/160 | invalid=1 | streak=4"),"bounded white scene sample");
+        var video=new CrashEvidence();
+        string videoSite="larp: unhandled exception 0xc0000005 at nvwgf2umx.dll+0xa142d4 (read 0x123456)\n";
+        File.WriteAllText(file,mark(ended,3211)+videoSite+mark(ended,3210)+bad);
+        video.Read(file,run);
+        VerifyLog(video.GraphicsFault==null,"foreign GPU exception");
+        File.WriteAllText(file,mark(ended,3210)+videoSite+"  #23 libxess_fg.dll+0x21f965\n");
+        video.Read(file,run);
+        VerifyLog(video.GraphicsFault=="nvwgf2umx.dll+0xa142d4 · XeSS FG","same run GPU stack");
+        var one=new System.Diagnostics.ProcessStartInfo{UseShellExecute=false};
+        one.EnvironmentVariables["LARP_XESS_FG"]="2";
+        ApplySessionOptions(one,new System.Collections.Generic.Dictionary<string,object>{{"skipMods","on"},{"skipFg","on"}});
+        VerifyLog(one.EnvironmentVariables["LARP_XESS_FG"]==null&&one.EnvironmentVariables["LARP_FRAME_GENERATION"]=="off"&&
+            one.EnvironmentVariables["LARP_NO_MODS"]=="1"&&one.EnvironmentVariables["BIGGOOSE_WORLDSMITH"]=="0","one launch overrides");
         File.WriteAllText(file,mark(ended,3210)+"larp: host GPU failure: host GPU device removed after 13 submissions sent ahead of 209 lists; page fault at GPU address 0xDEAD1234; recently freed allocations it lay in: Hidden (heap); a list stopped at command 41 of 188 (op 6 Dispatch); device removed: GPU (0x887A0006)\n"+
             mark(ended,3210)+"larp: unhandled exception 0xc0000005 at HiddenModule\n");
         report=BuildRuntimeLog(false);
@@ -511,7 +524,7 @@ internal sealed partial class Launcher {
             FormatSystemCommit(true,1,2,0).EndsWith("unavailable",StringComparison.Ordinal),"missing or inconsistent commit data");
         using(var launcher=new Launcher()){
             string empty=launcher.BuildRuntimeLog(true);
-            VerifyLog(empty.Contains("Biggoose 2.4.1")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
+            VerifyLog(empty.Contains("Biggoose 2.5.0")&&empty.Contains("GPU (DXGI)")&&empty.Contains("No last.log yet.")&&empty.Contains("None recorded."),"missing log");
             VerifyLog(empty.Contains("System commit at export (crash-time usage unknown) | used ")&&
                 empty.Contains(" GiB | limit ")&&empty.Contains(" GiB | headroom "),"live system commit in English report");
             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath));

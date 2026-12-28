@@ -4,6 +4,16 @@
 
 以下日期按 GitHub 发布时间（UTC）记录。点击版本号可查看当时的安装说明、下载文件和完整变更。
 
+## [2.5](https://github.com/MuLan994/BigGoose/releases/tag/v2.5) · 2026-12-28
+
+[SHA-256](docs/release-v2.5.zh-CN.md)
+
+- 全局深海绿主题、暖色启动按钮、快捷搜索和画面导航。Ctrl+K 可查找模组包、备份和单次启动选项。
+- F9 精简模式在顶部居中显示一行真实 FPS，背景间隔透景。详细模式保留输出和帧时间数据。
+- 首页「仅下次启动」可选择备份存档、临时关闭帧生成或跳过 WorldSmith 和 mods 目录，独立 VISE 仍由其开关控制。
+- 图形异常按进程和时间匹配，显示已识别的图形模块及 XeSS FG 栈线索。检测到游戏加加时可等待退出或继续。
+- WorldSmith、ViceMenu 和双人菜单跟随启动器语言。保留已有快捷键。
+
 ## [2.4.1](https://github.com/MuLan994/BigGoose/releases/tag/v2.4.1) · 2026-12-23
 
 [SHA-256](docs/release-v2.4.1.zh-CN.md)

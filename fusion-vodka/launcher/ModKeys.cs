@@ -33,6 +33,12 @@ internal sealed partial class Launcher {
                 relative="data/settings.txt";
                 fields=new[]{"pad_fp_combo","pad_act_combo"};defaults=new[]{"None","None"};
                 options=new[]{"None","LB + ↓","RB + ↓","L3 + ↓","R3 + ↓","LB + RB"};break;
+            case "viceLocale":
+                relative="mods/ViceMenu.ini";section="menu";
+                fields=new[]{"language"};defaults=new[]{"auto"};options=new[]{"en","zh-CN"};break;
+            case "coopLocale":
+                relative="launcher-data/Friendzone/app/mods/vicehook/Kerosene/settings.ini";
+                fields=new[]{"language"};defaults=new[]{"auto"};options=new[]{"en-US","zh-CN"};break;
             case "creator":
                 relative="mods/CharacterCreator/settings.ini";
                 fields=new[]{"menu_key"};defaults=new[]{"End"};
@@ -89,6 +95,10 @@ internal sealed partial class Launcher {
                 foreach(string k in Fn.Concat(Special).Concat(Alpha))if(Code(k)==code&&options.Contains(k))return k;
             }
             return options.FirstOrDefault(k=>String.Equals(k,token,StringComparison.OrdinalIgnoreCase))??token;
+        }
+        internal void SyncLanguage(string language){
+            string code=language=="en"?(group=="coopLocale"?"en-US":"en"):"zh-CN";
+            Edit(Fingerprint(Bytes()),new Dictionary<string,object>{{"language",code}});
         }
         byte[] Bytes(){
             var info=new FileInfo(path);

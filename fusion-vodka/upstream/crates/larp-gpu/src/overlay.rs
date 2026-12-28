@@ -285,6 +285,10 @@ impl Look {
         Look { scale: scale as f32, margin: MARGIN, row: ROW_H, border: true }
     }
 
+    fn mini(scale: f32) -> Look {
+        Look { scale, margin: 4, row: 22, border: false }
+    }
+
     /// The corner panel: closer set, with a crisp launcher card border.
     fn corner(scale: f32) -> Look {
         Look { scale, margin: 12, row: 22, border: true }
@@ -1091,6 +1095,7 @@ mod copy {
         buffer: ID3D12Resource,
         footprint: D3D12_PLACED_SUBRESOURCE_FOOTPRINT,
         inset: u32,
+        strips: Option<std::sync::Arc<[D3D12_BOX]>>,
     }
 
     /// Between the corner's panel and the output's edges, before scaling.
@@ -1151,7 +1156,8 @@ mod copy {
     fn fit_corner(panel: &Panel, output: Output, dpi: u32, client_height: u32) -> Option<Look> {
         let Output { width, height, panel_percent, .. } = output;
         let at = |percent| scale_for(dpi, client_height, height, percent);
-        let mut look = Look::corner(at(panel_percent.unwrap_or(100)));
+        let style = if mini(panel) { Look::mini } else { Look::corner };
+        let mut look = style(at(panel_percent.unwrap_or(100)));
         let (w, h) = size(panel, &look);
         let fits = |look: Look| {
             look.px(w + 2 * CORNER_INSET) <= width && look.px(h + 2 * CORNER_INSET) <= height
@@ -1165,7 +1171,7 @@ mod copy {
         let requested = panel_percent?;
         for percent in [150, 125, 100, 75] {
             if percent < requested {
-                look = Look::corner(at(percent));
+                look = style(at(percent));
                 if fits(look) {
                     return Some(look);
                 }
@@ -1202,7 +1208,32 @@ mod copy {
         };
         // SAFETY: the new mapped buffer holds pitch bytes for each row.
         unsafe { encode(picture, texel, data, pitch as usize) };
-        Some(Prepared { buffer, footprint, inset })
+        Some(Prepared { buffer, footprint, inset, strips: None })
+    }
+
+    fn mini(panel: &Panel) -> bool {
+        panel.columns == 8 && panel.rows.len() == 1
+            && panel.rows[0].spans.last().is_some_and(|s| s.text == "FPS")
+    }
+
+    // COPY_DEST has no alpha blending. Leave every fourth background
+    // scanline untouched, preserving glyphs and a one-pixel dark outline.
+    // Compute boxes only when the counter changes, never during each present.
+    fn mini_strips(pic: &Picture) -> std::sync::Arc<[D3D12_BOX]> {
+        let mut boxes = Vec::new();
+        let w = pic.width;
+        for y in (0..pic.height).step_by(4) {
+            let row = &pic.pixels[(y*w) as usize..((y+1)*w) as usize];
+            let ink = |c: &[u8; 3]| *c != pic.pixels[0];
+            if let (Some(l), Some(r)) = (row.iter().position(ink), row.iter().rposition(ink)) {
+                boxes.push(D3D12_BOX { left: (l as u32).saturating_sub(1), right: (r as u32+2).min(w),
+                    top: y, bottom: y+1, front: 0, back: 1 });
+            }
+            if y+1 < pic.height {
+                boxes.push(D3D12_BOX { left: 0, right: w, top: y+1, bottom: (y+4).min(pic.height), front: 0, back: 1 });
+            }
+        }
+        boxes.into()
     }
 
     pub(super) fn prepare_corner(panel: &Panel, output: Output) -> Option<Prepared> {
@@ -1210,7 +1241,9 @@ mod copy {
         let format = output.format;
         let look = corner_look(panel, output)?;
         let picture = raster(panel, look);
-        prepare(host, &picture, format, texel(format)?, look.px(CORNER_INSET))
+        let mut ready = prepare(host, &picture, format, texel(format)?, look.px(CORNER_INSET))?;
+        if mini(panel) { ready.strips = Some(mini_strips(&picture)); }
+        Some(ready)
     }
 
     /// Records into `list` the copies of the panels shown into `back` (in
@@ -1286,6 +1319,7 @@ mod copy {
             // An unrenderable replacement must not freeze the old panel.
             // Keep retrying transient upload failures on the next present.
             d.panel = None;
+            let simple = place == Place::Corner && mini(&panel);
             let (picture, inset) = match place {
                 Place::Middle => (raster(&panel, menu_look(&panel, width, height)?), 0),
                 Place::Loading => (loading_strip(panel, width, height)?, 0),
@@ -1298,7 +1332,9 @@ mod copy {
                     (raster(&panel, look), look.px(CORNER_INSET))
                 }
             };
-            d.panel = Some(prepare(host, &picture, format, texel, inset)?);
+            let mut ready = prepare(host, &picture, format, texel, inset)?;
+            if simple { ready.strips = Some(mini_strips(&picture)); }
+            d.panel = Some(ready);
             d.number = number;
         }
         record_prepared(list, back, width, height, place, d.panel.as_ref()?)
@@ -1312,7 +1348,7 @@ mod copy {
         place: Place,
         panel: &Prepared,
     ) -> Option<(ID3D12Resource, [u32; 2])> {
-        let Prepared { buffer, footprint, inset } = panel;
+        let Prepared { buffer, footprint, inset, strips } = panel;
         let inset = *inset;
         let f = footprint.Footprint;
         if f.Width + inset > width || f.Height + inset > height {
@@ -1320,6 +1356,7 @@ mod copy {
         }
         let (x, y) = match place {
             Place::Middle => ((width - f.Width) / 2, (height - f.Height) / 2),
+            Place::Corner if strips.is_some() => ((width - f.Width) / 2, inset),
             Place::Corner => (inset, inset),
             Place::Marker => (width - f.Width - inset, inset),
             Place::Alert => (width - f.Width - inset, height - f.Height - inset),
@@ -1340,7 +1377,14 @@ mod copy {
         // SAFETY: an open list; the back buffer is a copy destination and
         // holds the footprint at (x, y); the caller keeps the buffer until
         // the list has run.
-        unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+        if let Some(regions) = strips {
+            for region in regions.iter() {
+                // SAFETY: each strip is clipped to the uploaded picture.
+                unsafe { list.CopyTextureRegion(&to, x + region.left, y + region.top, 0, &from, Some(region)) };
+            }
+        } else {
+            unsafe { list.CopyTextureRegion(&to, x, y, 0, &from, None) };
+        }
         Some((buffer.clone(), [f.Width, f.Height]))
     }
 

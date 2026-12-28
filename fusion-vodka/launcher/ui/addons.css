@@ -46,3 +46,6 @@
 .modkey-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:7px 0;border-top:1px solid #29384d}
 .modkey-row select{width:138px;flex:none}
 #modkeys-reset{margin-right:auto}
+#mod-language-help{display:block;color:var(--muted);line-height:1.5;margin:0 0 12px}
+#mods-progress{color:var(--mint);font-size:14px}
+#mod-language-state{font-size:13px;color:var(--mint)}

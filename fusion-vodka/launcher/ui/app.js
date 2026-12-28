@@ -3,7 +3,7 @@ const $ = id => document.getElementById(id);
 const native = window.chrome && window.chrome.webview;
 const pages={home:"启动台",display:"画面与性能",keymap:"按键映射",logs:"运行日志",trainer:"模组",transfer:"数据迁移"};
 const preview={exists:true,values:{"display.resolution":"1920x1080","display.upscaler":"dlss","display.mode":"performance","frame.base_fps":"30","frame.generation":"off","frame.generator":"default","frame.reflex":"on","memory.texture_detail":"1 level down","title.object_detail_distance":"1","memory.stream_percent":"40","perf.quad_variant_wait":"off"}};
-const localOptions={"dlss-addon":"dlssAddon","trainer-lang":"trainerLanguage","trainer-corner":"trainerCorner","input-mode":"pad",workers:"workers","fsr-version":"fsr",prefetch:"prefetch",ghost:"ghost",overlay:"overlay"};
+const localOptions={"dlss-addon":"dlssAddon","trainer-corner":"trainerCorner","input-mode":"pad",workers:"workers","fsr-version":"fsr",prefetch:"prefetch",ghost:"ghost",overlay:"overlay"};
 // Preserve locally saved input and rendering preferences from the former default configuration.
 const preference=key=>location.pathname+":standard:"+key;
 const setupKey=location.pathname+":biggoose2-setup";
@@ -54,7 +54,7 @@ function renderOptions(){
  return {consoleModel:$("console-model").value,workers:$("workers").value,prefetch:$("prefetch").value,fsr:$("upscaler").value==="fsr"?$("fsr-version").value:"auto",deviceOptions:readDeviceOptions()};
 }
 function call(op,extra={}) {
- return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","import","backupSaves","listBackups","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","installMods","nrStatus"].includes(op)?0x7fffffff:45000);
+ return new Promise((resolve,reject)=>{const ticket=sessionId+"-"+(++serial);const timeout=setTimeout(()=>{pending.delete(ticket);reject(new Error("窗口未收到运行时回复，请重试。"));},["directory","browse","mods","import","backupSaves","listBackups","heap","drag","exportLog","exportFeedback","updateDownload","readGraphicsShare","exportGraphicsShare","prepareAddon","installMods","nrStatus"].includes(op)?0x7fffffff:45000);
  pending.set(ticket,{resolve,reject,timeout});native.postMessage({op,ticket,language,...(["launch","check"].includes(op)?renderOptions():{}),extension:$("dlss-addon").value,...extra});});
 }
 const config=()=>state.config||{};
@@ -79,6 +79,12 @@ function storageWarning(report,en){
  return en?"Free space · "+low.join(" / ")+". Keep 20 GiB free if possible.":low.join(" / ")+" 可用，建议预留 20 GiB。";
 }
 function home(){
+ $("session-caption").textContent=localText("仅下次启动 · 排查与备份","Next launch only · Diagnostics and backup");
+ $("once-fg-label").textContent=localText("关闭帧生成","Disable frame generation");
+ $("once-mods-label").textContent=localText("跳过内置菜单和 mods 目录","Skip WorldSmith and the mods folder");
+ $("once-backup-label").textContent=localText("启动前备份存档","Back up saves before play");
+ $("once-help").textContent=localText("独立加载的 VISE 不受影响。备份失败时将暂停启动。","Independent VISE plugins remain active. A failed backup stops launch.");
+ for(const id of ["once-fg","once-mods","once-backup"])$(id).disabled=working||state.busy;
  const space=[storageWarning(audit,english()),memoryAdvice(audit?.memory,readDeviceOptions().lowMemory,english())].filter(Boolean).join("  ");
  $("space-hint").hidden=!space;
  $("space-hint").textContent=space;
@@ -444,7 +450,7 @@ async function refresh(){
   const folderChanged=state.config?.directory!==next.config?.directory;
   const modified=state.config?.revision!==next.config?.revision||state.config?.directory!==next.config?.directory||JSON.stringify(state.components)!==JSON.stringify(next.components)||state.engine!==next.engine;
   const activityChanged=state.activity!==next.activity||state.lastRun!==next.lastRun||
-   state.lastExit!==next.lastExit||state.lastHadFg!==next.lastHadFg||state.gpuEvidence!==next.gpuEvidence||state.commitFailure!==next.commitFailure;
+   state.lastExit!==next.lastExit||state.lastHadFg!==next.lastHadFg||state.graphicsFault!==next.graphicsFault||state.gpuEvidence!==next.gpuEvidence||state.commitFailure!==next.commitFailure;
   state=next;
   if(!first&&!busyChanged&&!modified&&!activityChanged&&loaded)return;
   if(first){
@@ -490,8 +496,9 @@ async function operate(op){
    state=await call(op,{revision:formRevision});clearAudit();if(before!==config().directory)resetSearch();fillForm();loadAdvanced();
   }else if(op==="edit"){await call(op);}
   else {
-   state=await call(op,{trainerLanguage:$("trainer-lang").value==="follow"?language:"",trainerCorner:$("trainer-corner").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value});
+   state=await call(op,{skipFg:$("once-fg").checked?"on":"off",skipMods:$("once-mods").checked?"on":"off",saveFirst:$("once-backup").checked?"on":"off",trainerCorner:$("trainer-corner").value,overlay:$("overlay").value,ghost:$("ghost").value,trainer:$("trainer-enabled").checked?"on":"off",input:$("input-mode").value});
    if(op==="launch"){
+    for(const id of ["once-fg","once-mods","once-backup"])$(id).checked=false;
     clearAudit();
     if($("collapse").checked)call("collapse").catch(()=>{});
    }

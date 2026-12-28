@@ -318,22 +318,27 @@ function connectDesktop(){
  $("snapshot-list").onclick=()=>localSaves(false);
  $("do-copy").onclick=copyData;
 }
-let modListSequence=0;
+let modListSequence=0,readingMods=null;
 async function showMods(){
  const seq=++modListSequence;
  void addons.loadKeys();
  const list=$("mods-list");
  if(!native){list.replaceChildren(node("p","empty","使用桌面启动器管理本机模组。"));return;}
  try{
-  const {items,off,coopFiles}=await call("mods");
+  $("mods-progress").hidden=false;
+  $("mods-progress").textContent=transferText("正在核对本地模组和框架…","Checking local mods and frameworks…");
+  $("mod-store").inert=true;
+  if(!readingMods)readingMods=call("mods").finally(()=>{readingMods=null;});
+  const {items,off,coopFiles,vise,bundled}=await readingMods;
   if(seq!==modListSequence)return;
   list.replaceChildren();
-  if(off)list.append(node("p","empty","环境变量已禁用外部模组。"));
-  const remaining=addons.syncMods(items,off,coopFiles);
+  if(off)list.append(node("p","empty",transferText("环境变量已禁用外部模组。","External mods disabled by the environment.")));
+  const remaining=addons.syncMods(items,off,coopFiles,vise,bundled);
   list.hidden=!remaining.length&&!off;
   for(const item of remaining){
-   const row=node("div","lib"),info=node("div"),toggle=node("button","secondary",item.enabled?"停用":"启用");
-   info.append(node("strong","",addons.pluginLabel(item.name)),node("small","",item.status+" · "+item.path));row.append(info,toggle);
+   const row=node("div","lib"),info=node("div"),toggle=node("button","secondary",item.enabled?transferText("停用","Disable"):transferText("启用","Enable"));
+   const status=transferText(item.status,({"已集成，外部文件将跳过":"Built in, external copy skipped","同时存在启用和停用文件":"Enabled and disabled copies coexist","同名文件优先从外部目录加载":"An external copy takes precedence"})[item.status]||(item.enabled?"Enabled":"Disabled"));
+   info.append(node("strong","",addons.pluginLabel(item.name)),node("small","",status+" · "+item.path));row.append(info,toggle);
    if(/^ViceMenu\.asi(\.disabled)?$/i.test(item.name)&&!item.blocked){
     const edit=node("button","link",transferText("按键","Keys"));
     edit.disabled=state.busy;edit.onclick=()=>addons.editModKeys("vicemenu");
@@ -344,10 +349,14 @@ async function showMods(){
    toggle.onclick=async()=>{
     toggle.disabled=true;
     try{await call("toggleMod",{name:item.name,host:item.viaVise?"vise":"mods"});}
-    catch(e){notify(e.message);}
+    catch(e){notify(english()?"Unable to switch plugin. Check its dependencies and file permissions.":e.message);}
     await showMods();
    };
    list.append(row);
   }
- }catch(e){if(seq===modListSequence){list.hidden=false;list.replaceChildren(node("p","empty",e.message));}}
+ }catch(e){
+  if(seq===modListSequence){list.hidden=false;list.replaceChildren(node("p","empty",addons.problem(e)));}
+ }finally{
+  if(seq===modListSequence){$("mod-store").inert=false;$("mods-progress").hidden=true;}
+ }
 }

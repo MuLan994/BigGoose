@@ -141,6 +141,40 @@ internal static class AddonChecks {
     }
     static void Main(string[] args){
         var root=Directory.CreateDirectory(Path.Combine(Path.GetTempPath(),"fixture-"+Guid.NewGuid().ToString("N"))).FullName;
+        if(args.Length==2&&args[0]=="--pack"){
+            var copy=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"launcher")).FullName,"offline-mods.zip");
+            File.WriteAllText(copy,"invalid");
+            Reject(()=>AddonFiles.InstallOffline(root,CancellationToken.None),"HASH");
+            File.Copy(args[1],copy,true);
+            string ini=Path.Combine(Directory.CreateDirectory(Path.Combine(root,"mods")).FullName,"ViceMenu.ini");
+            File.WriteAllText(ini,"[menu]\r\nlanguage=auto ; preserve\r\n[keys]\r\nopen=F8\r\n");
+            AddonFiles.InstallOffline(root,CancellationToken.None);
+            Check(!AddonFiles.PendingPack(root)&&AddonFiles.ViseState(root)=="off","inactive VISE");
+            Check(Launcher.CoopFilesPresent(root),"co-op offline");
+            foreach(string path in new[]{"mods/ViceHook.dll","mods/ViceMenu.asi","mods/CharacterCreator.asi","mods/ViceLiving.asi","mods/LivingVice.asi","mods/vi_radio.asi","plugins/DeepPockets.asi","plugins/ViceLivingLink.asi","scripts/vice_living_phone.luau"}){
+                Check(File.Exists(Path.Combine(root,path+".disabled"))&&!File.Exists(Path.Combine(root,path)),path);
+            }
+            Reject(()=>AddonFiles.ToggleBundle(root,"DeepPockets",true),"VISE_OFF");
+            AddonFiles.SwitchVise(root,true);
+            AddonFiles.ToggleBundle(root,"DeepPockets",true);
+            Reject(()=>AddonFiles.SwitchVise(root,false),"VISE_USED");
+            AddonFiles.ToggleBundle(root,"DeepPockets",false);
+            AddonFiles.SwitchVise(root,false);
+            var menu=new Launcher.ModKeys(root,"viceLocale");
+            var coop=new Launcher.ModKeys(root,"coopLocale");
+            foreach(string lang in new[]{"zh-CN","en","zh-CN"}){
+                menu.SyncLanguage(lang);coop.SyncLanguage(lang);
+                Check(File.ReadAllText(ini)=="[menu]\r\nlanguage="+lang+" ; preserve\r\n[keys]\r\nopen=F8\r\n","ViceMenu locale");
+                Check(File.ReadAllText(Path.Combine(root,"launcher-data/Friendzone/app/mods/vicehook/Kerosene/settings.ini")).Trim()=="language="+(lang=="en"?"en-US":lang),"co-op locale");
+            }
+            File.Delete(copy);
+            Check(AddonFiles.InstallPack(root,args[1],CancellationToken.None,null)==0,"repeat import");
+            File.Delete(Path.Combine(root,"plugins","vise-luau.asi"));
+            Check(AddonFiles.InstallPack(root,args[1],CancellationToken.None,null)==1,"repair Luau");
+            Check(File.ReadAllText(ini).Contains("open=F8"),"user binding");
+            Console.WriteLine("PASS offline pack, corrupted archive rejection, disabled defaults, VISE and menu languages");
+            return;
+        }
         if(args.Length==2&&args[0]=="--plugins"){
             foreach(var file in new[]{"vicehook.zip","GTA-VI-Spotify-Radio.zip","legacy.zip"}){
                 using(var plan=new AddonFiles.Plan(Path.Combine(root,file), "",CancellationToken.None)){

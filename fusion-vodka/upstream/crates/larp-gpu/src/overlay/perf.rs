@@ -41,7 +41,7 @@ pub(super) fn panel_open() -> bool {
     Size::of(toggles()) != Size::Off
 }
 
-/// The panel's size: off, simple (FPS, frame time, 1% low), or full.
+/// The panel's size: off, simple (base FPS only), or full.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Size {
     Off = 0,
@@ -368,7 +368,7 @@ mod sampler {
     /// The panel's width in characters. The graph has a bar for each three
     /// pixels of it before scaling ([`GRAPH`] frames).
     const COLUMNS: u16 = 30;
-    const MINI_COLUMNS: u16 = 24;
+    const MINI_COLUMNS: u16 = 8;
     const GRAPH: usize = COLUMNS as usize * 4;
     /// How often the panel is made anew.
     const REFRESH: Duration = Duration::from_millis(250);
@@ -667,20 +667,18 @@ mod sampler {
         rows
     }
 
-    fn compact(mut rows: Vec<Row>, low: Option<f32>) -> Panel {
-        let value = low.map_or_else(|| "-".into(), |ms| {
-            let time = if ms < 99.95 { format!("{ms:.1}") } else { format!("{ms:.0}") };
-            format!("{:.0} FPS  {time} ms", 1000.0 / ms.max(0.001))
-        });
-        rows.push(line("1% low", value, if low.is_some() { Tone::Value } else { Tone::Dim }));
-        for row in &mut rows {
-            if let Some(cell) = row.spans.last_mut()
-                && cell.column as usize + cell.text.len() == COLUMNS as usize
-            {
-                cell.column = cell.column.saturating_sub(COLUMNS - MINI_COLUMNS);
-            }
+    // The mini counter always reports real frames. Keep output estimates,
+    // timing percentiles and the generator name in the detailed view.
+    fn compact(ms: Option<f32>) -> Panel {
+        let rate = ms.filter(|v| v.is_finite() && *v > 0.0)
+            .map_or_else(|| "-".into(), |v| format!("{:.0}", (1000.0 / v).min(9999.0)));
+        Panel {
+            columns: MINI_COLUMNS,
+            rows: vec![Row {
+                band: Band::Plain,
+                spans: vec![span(4 - rate.len() as u16, rate, Tone::Heading), span(5, "FPS", Tone::Value)],
+            }],
         }
-        Panel { columns: MINI_COLUMNS, rows }
     }
 
     /// A frame time as the rate it makes and itself, in the columns every
@@ -820,19 +818,15 @@ mod sampler {
                 }
                 (n, sum) = (n + 1, sum + ms);
             }
+            let average = (n > 0 && sum > 0.0).then(|| sum / n as f32);
+            if Size::of(self.toggles) == Size::Simple {
+                return compact(average);
+            }
             let longest = self.times.iter().copied().fold(0.0f32, f32::max);
             let mode = active.map(|(name, mult)| format!("{name} {mult}x"));
-            let mut rows = headline((n > 0 && sum > 0.0).then(|| sum / n as f32), mode.as_deref(), shown, xess.is_some());
-            let simple = Size::of(self.toggles) == Size::Simple;
+            let mut rows = headline(average, mode.as_deref(), shown, xess.is_some());
             if let Some([rw, rh, ow, oh]) = crate::dlss::dispatch_sizes() {
-                rows.push(if simple {
-                    line("Res", format!("{rw}x{rh}>{ow}x{oh}"), Tone::Value)
-                } else {
-                    line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value)
-                });
-            }
-            if simple {
-                return compact(rows, super::frame_lows(self.minute.iter().copied()).map(|v| v[0]));
+                rows.push(line("Render", format!("{rw}x{rh} > {ow}x{oh}"), Tone::Value));
             }
             if let Some(d) = super::super::advisor::latest() {
                 rows.push(line("Limiter", d.hint(super::super::locale::chinese()), d.tone()));
@@ -986,10 +980,12 @@ mod sampler {
         fn compact_output_fits_both_languages_and_ultrawide_sizes() {
             use crate::overlay::locale::display_width;
             for zh in [false, true] {
-                let mut rows = headline(Some(8.0), Some("GooseFG"), Some(250.0), false);
-                rows.push(line("Res", "3440x1440>5120x2160", Tone::Value));
-                let panel = localized(compact(rows, Some(10.0)), zh);
-                assert_eq!(panel.columns, 24);
+                let panel = localized(compact(Some(8.0)), zh);
+                assert_eq!(panel.columns, 8);
+                assert_eq!(panel.rows.len(), 1);
+                assert_eq!(panel.rows[0].spans[0].text, "125");
+                assert_eq!(compact(None).rows[0].spans[0].text, "-");
+                assert_eq!(compact(Some(0.001)).rows[0].spans[0].text, "9999");
                 for row in &panel.rows {
                     let mut end = 0;
                     for (i, span) in row.spans.iter().enumerate() {
@@ -1015,10 +1011,8 @@ mod sampler {
         fn biggoose_preview_f9() {
             use crate::overlay::{Look, preview};
             for chinese in [false, true] {
-                let mut rows = headline(Some(20.0), Some("GooseFG 2x"), Some(100.0), false);
-                rows.push(line("Res", "1280x720>1920x1080", Tone::Value));
-                let panel = localized(compact(rows, Some(25.0)), chinese);
-                preview::save(&panel, Look::corner(1.0), "F9", chinese);
+                let panel = localized(compact(Some(20.0)), chinese);
+                preview::save(&panel, Look::mini(1.0), "F9", chinese);
                 let mut rows = headline(Some(20.0), Some("GooseFG 2x"), Some(100.0), false);
                 rows.push(line("Render", "1280x720 > 1920x1080", Tone::Value));
                 rows.push(line("Limiter", if chinese { "GPU 负载 92%" } else { "GPU 92% busy" }, Tone::Value));
@@ -1071,8 +1065,13 @@ mod sampler {
             s.minute.extend([5.0; 120]);
             s.times.extend([5.0; GRAPH]);
             let panel = s.panel();
-            assert!(panel.rows[0].spans[0].text.contains("Biggoose"));
-            let head = &panel.rows[1].spans;
+            assert_eq!(panel.rows.len(), 1);
+            assert_eq!(panel.rows[0].spans[0].text, "160");
+            assert_eq!(panel.rows[0].spans[1].text, "FPS");
+            s.toggles = Size::Full as u32;
+            let detail = s.panel();
+            assert!(detail.rows[0].spans[0].text.contains("Biggoose"));
+            let head = &detail.rows[1].spans;
             assert_eq!(head[0].text, "160");
             assert_eq!(head.last().unwrap().text, "6.2 ms");
 

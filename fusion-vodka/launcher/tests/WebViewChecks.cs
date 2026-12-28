@@ -250,7 +250,8 @@ internal static class WebViewChecks {
                         throw new Exception("Cannot restore original render path");
                     additions["motionGuard"]="1000";
                     try{Launcher.ApplyDeviceOptions(sync,payload);throw new Exception("Unchecked speed");}catch(InvalidDataException){}
-                    var prefs=Launcher.LaunchCommand(trainer:true,trainerLanguage:"en",trainerCorner:"3",trainerReset:true).EnvironmentVariables;
+                    if(Launcher.LaunchCommand(trainer:true,language:"zh-CN",trainerLanguage:"en").EnvironmentVariables["BIGGOOSE_TRAINER_LANG"]!="zh-CN")throw new Exception("stale trainer locale");
+                    var prefs=Launcher.LaunchCommand(trainer:true,language:"en",trainerCorner:"3",trainerReset:true).EnvironmentVariables;
                     if(prefs["BIGGOOSE_TRAINER_LANG"]!="en" || prefs["BIGGOOSE_TRAINER_CORNER"]!="3" || prefs["BIGGOOSE_TRAINER_KEYS"]!="reset"
                        || Launcher.LaunchCommand(trainer:false,trainerLanguage:"en").EnvironmentVariables["BIGGOOSE_TRAINER_LANG"]!=null)
                         throw new Exception("Trainer preferences");

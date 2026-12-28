@@ -30,7 +30,8 @@ const {chromium}=require("playwright-core");
      if(op==="modKeySummaries")data={pocket:{values:["N","Q"]}};
      if(op==="modBindings"&&req.group==="pocket")data=window.mockPocket||{fields:["open","tab_prev"],values:["N","Q"],defaults:["N","Q"],options:["N","Q","F8"],revision:"r1"};
      if(op==="saveModBindings")data=window.mockPocket={fields:["open","tab_prev"],values:[req.changes.open,"Q"],defaults:["N","Q"],options:["N","Q","F8"],revision:"r2"};
-     if(op==="mods")data={items:window.localMods||[],off:false,coopFiles:!!window.localMods};
+     if(op==="mods")data={items:window.localMods||[],off:false,coopFiles:!!window.localMods,vise:window.vise||"off",bundled:!!window.localMods};
+     if(op==="switchVise")window.vise=req.enable;
      if(op==="toggleMod"){
       const item=window.localMods.find(m=>m.name===req.name);
       item.name=item.enabled?item.name+".disabled":item.name.replace(/\.disabled$/,"");
@@ -40,7 +41,8 @@ const {chromium}=require("playwright-core");
      if(op==="saveAdvanced"){Object.assign(adv.values,req.changes);data=adv;}
      if(op==="nrStatus")data={route:backend,status:backend?(installed?"ready":"missing"):"unsupported"};
      if(op==="prepareAddon"){
-      if(["nr","modelFile"].includes(provider)){
+      if(["pack","packFile"].includes(provider)){data={pack:true,added:8};}
+      else if(["nr","modelFile"].includes(provider)){
        window.installed=true;data={installed:true,route:backend};
       }else if(provider==="pocket"){
        data={id:"bag",bundle:"DeepPockets",plugins:["DeepPockets.asi"]};
@@ -91,6 +93,16 @@ const {chromium}=require("playwright-core");
    await showMods();
   });
   assert.match(await page.locator("#coop-guide").textContent(),/运行库已就位/);
+  assert.equal(await page.locator("#vise-page").isHidden(),true);
+  assert.equal(await page.locator("#vise-switch").getAttribute("aria-checked"),"false");
+  await click("vise-switch");
+  await page.waitForFunction(()=>$("vise-switch").getAttribute("aria-checked")==="true");
+  await page.evaluate(()=>setLanguage("en",true));
+  await page.waitForFunction(()=>$("mod-language-state").textContent.includes("English")&&!$("mod-store").inert);
+  assert.match(await page.locator("#vise-guide").textContent(),/Luau/);
+  assert.ok(await page.evaluate(()=>requests.some(r=>r.op==="modLocale"&&r.language==="en")));
+  await page.evaluate(()=>setLanguage("zh-CN",true));
+  await page.waitForFunction(()=>$("mod-language-state").textContent.includes("简体中文")&&!$("mod-store").inert);
   assert.equal(await page.evaluate(()=>$("mod-store").firstElementChild.contains($("mod-import"))),true);
   assert.equal(await page.evaluate(()=>requests.filter(r=>r.op==="modBindings").length),0);
   assert.ok(await page.evaluate(()=>requests.some(r=>r.op==="modKeySummaries"&&r.groups.includes("pocket"))));
@@ -137,6 +149,8 @@ const {chromium}=require("playwright-core");
    assert.match(await page.locator("#addon-detail").textContent(),/ViceHook/);
    await click("addon-close");
   }
+  await click("pack-import");
+  await page.waitForFunction(()=>$("mod-result").textContent.includes("8"));
   await click("mod-import");
   await capture("review","addon-dialog");
   await page.locator("#addon-files input").last().uncheck();

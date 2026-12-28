@@ -19,7 +19,7 @@ internal sealed partial class Launcher {
         public int pid;
         public long endMs;
         public string exitCode;
-        public string gpuEvidence;
+        public string gpuEvidence,graphicsFault;
         public bool commitFailure;
         public bool? hadFg;
         bool bound;
@@ -173,6 +173,9 @@ internal sealed partial class Launcher {
         static readonly Regex Fence=new Regex(@"\bqueue=(graphics|compute) target=([0-9]{1,20}) graphics_done=([0-9]{1,20}) compute_done=([0-9]{1,20}) outstanding=([0-9]{1,20})(?: entries=([0-9]{1,10}) lists=([0-9]{1,10})| line=busy)(?:[; \r\n]|$)",RegexOptions.CultureInvariant);
         string fence;
         // 0x887A0005 by itself is the common host fatal exit, not a device diagnosis.
+        static readonly Regex VideoFault=new Regex(@"^larp: unhandled exception 0xc0000005 at (nvwgf2umx|atidxx64|amdxx64|igd12umd64|igc64|libxess_fg|dxgi|D3D12Core|sl\.interposer|nvngx_dlssg|amd_fidelityfx_framegeneration_dx12)\.dll\+(0x[0-9a-f]{1,12})(?: |$)",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        static readonly Regex XeFrame=new Regex(@"^  #[0-9]{1,3} +libxess_fg\.dll\+0x[0-9a-f]{1,12}\s*$",RegexOptions.IgnoreCase|RegexOptions.CultureInvariant);
+        public string GraphicsFault {get;private set;}
         public string Kind {
             get {
                 return pageFault?"pageFault":hung?"hung":deviceReset?"reset":driver?"driver":
@@ -250,7 +253,17 @@ internal sealed partial class Launcher {
                         int pid;
                         if(!m.Success||!Int32.TryParse(m.Groups[2].Value,out pid)||pid!=run.pid||
                             !Int64.TryParse(m.Groups[1].Value,out seconds)||seconds<run.startMs/1000||seconds>run.endMs/1000)continue;
-                        Observe(lines[i+1].TrimEnd('\r'));
+                        string first=lines[i+1].TrimEnd('\r');
+                        Observe(first);
+                        if(GraphicsFault!=null||first.Length>2048)continue;
+                        var match=VideoFault.Match(first);
+                        if(!match.Success)continue;
+                        GraphicsFault=match.Groups[1].Value+".dll+"+match.Groups[2].Value;
+                        for(int j=i+2;j<Math.Min(i+70,lines.Length);j++){
+                            string row=lines[j];
+                            if(row.Length>2048||!row.StartsWith("  ",StringComparison.Ordinal))break;
+                            if(XeFrame.IsMatch(row)){GraphicsFault+=" · XeSS FG";break;}
+                        }
                     }
                 }
             }catch(IOException){}catch(UnauthorizedAccessException){}
@@ -260,6 +273,7 @@ internal sealed partial class Launcher {
             output.AppendLine((en?"[Matched crash records | run=":"[同次运行崩溃记录 | run=")+run.label+"]");
             if(exception!=null)output.AppendLine((en?"Unhandled exception ":"未处理异常 ")+exception);
             if(panic)output.AppendLine(en?"Runtime panic recorded.":"记录到内核 panic。");
+            if(GraphicsFault!=null)output.AppendLine((en?"Graphics fault site / stack: ":"图形异常位置及调用栈：")+GraphicsFault);
             if(!gpu)return;
             output.AppendLine(en?"Host GPU failure. Device reason and observations below.":"宿主 GPU 故障。以下为设备报告和故障现场。");
             if(hung)output.AppendLine("DXGI_ERROR_DEVICE_HUNG (0x887A0006)");

@@ -1,4 +1,4 @@
-[CmdletBinding()] param([Parameter(Mandatory)][string]$Distribution,[switch]$Online,[string]$OfflineBundle,[string]$ModBundles,[string]$Extras,[string]$PluginArchives)
+[CmdletBinding()] param([Parameter(Mandatory)][string]$Distribution,[switch]$Online,[string]$OfflineBundle,[string]$ModBundles,[string]$Extras,[string]$PackFile,[string]$PluginArchives)
 $ErrorActionPreference='Stop'
 $source=(Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 $ui=(Resolve-Path -LiteralPath (Join-Path $Distribution 'launcher')).Path
@@ -17,6 +17,12 @@ try {
     if($LASTEXITCODE){throw 'AddonChecks compile failed.'}
     & $exe
     if($LASTEXITCODE){throw 'AddonChecks failed.'}
+    $pack=Join-Path $ui "offline-mods.zip"
+    if($PackFile){$pack=(Resolve-Path -LiteralPath $PackFile).Path}
+    if(Test-Path -LiteralPath $pack){
+        & $exe --pack $pack
+        if($LASTEXITCODE){throw 'Offline mod checks failed.'}
+    }
     if($PluginArchives){
         & $exe --plugins (Resolve-Path -LiteralPath $PluginArchives).Path
         if($LASTEXITCODE){throw 'Plugin archive checks failed.'}

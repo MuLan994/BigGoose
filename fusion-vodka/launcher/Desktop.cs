@@ -747,6 +747,17 @@ internal sealed partial class Launcher {
             return true;
         }catch(IOException){return false;}catch(UnauthorizedAccessException){return false;}
     }
+    void SyncModLanguage(string language){
+        foreach(var group in new[]{"viceLocale","coopLocale"}){
+            try{
+                if(group=="viceLocale"){
+                    var path=Path.Combine(Root,"mods","ViceMenu.asi");
+                    if(!File.Exists(path)&&!File.Exists(path+".disabled"))continue;
+                }else if(!CoopFilesPresent(Root)||RunningAt(Path.Combine(Root,"launcher-data","Friendzone","app","vodka.exe")))continue;
+                new ModKeys(Root,group).SyncLanguage(language);
+            }catch(Exception e){RecordIssue("mod-language",group+" "+e.Message);}
+        }
+    }
     static object ListMods(){
         string local=ModsDir();
         string extra=Environment.GetEnvironmentVariable("LARP_MODS_DIR");
@@ -778,7 +789,7 @@ internal sealed partial class Launcher {
             mods.Add(new {name=name,path=pocketDir,enabled=enabled,blocked=conflict,viaVise=true,
                 status=conflict?"同时存在启用和停用文件":enabled?"已启用":"已停用"});
         }
-        return new {items=mods,coopFiles=CoopFilesPresent(Root),off=Environment.GetEnvironmentVariable("LARP_NO_MODS")=="1"};
+        return new {items=mods,vise=AddonFiles.ViseState(Root),bundled=AddonFiles.PackInstalled(Root),coopFiles=CoopFilesPresent(Root),off=Environment.GetEnvironmentVariable("LARP_NO_MODS")=="1"};
     }
     // worldsmith by worldsmithh reads two distinct hexadecimal Windows F-key codes.
     internal sealed class TrainerKeys {
@@ -854,6 +865,7 @@ internal sealed partial class Launcher {
         if(Path.GetFileName(name)!=name||name.IndexOfAny(Path.GetInvalidFileNameChars())>=0||!IsPlugin(name)||
            Regex.IsMatch(name,@"^worldsmith\.(dll|asi)(\.disabled)?$",RegexOptions.IgnoreCase))throw new IOException("不可修改此文件。");
         if(addonJob!=null)throw new IOException("请先等待安装完成。");
+        if((viaVise||name=="ViceLiving.asi.disabled")&&name.EndsWith(".disabled")&&AddonFiles.ViseState(Root)=="off")throw new IOException("VISE_OFF");
         if(viaVise){
             if(name!="DeepPockets.asi"&&name!="DeepPockets.asi.disabled")throw new IOException("未知插件。");
             try{AddonFiles.ToggleBundle(Root,"DeepPockets",name.EndsWith(".disabled"));}
